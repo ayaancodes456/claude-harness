@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,9 +36,9 @@ describe('parseOps', () => {
     ]) assert.throws(() => parseOps(bad, W), /x: projects\[0\]: /, JSON.stringify(bad));
   });
   test('a bad ops block fails loadRegistry with the project named', async () => {
-    const { loadRegistry } = await import('../cos.mjs');
-    const { mkdtempSync, writeFileSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
+    const { loadRegistry } = await import(__u('../cos.mjs'));
+    const { mkdtempSync, writeFileSync } = await import(__u('node:fs'));
+    const { tmpdir } = await import(__u('node:os'));
     const dir = mkdtempSync(join(tmpdir(), 'ops-'));
     const file = join(dir, 'projects.json');
     writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: [], ops: { live: 'x' } }] }));

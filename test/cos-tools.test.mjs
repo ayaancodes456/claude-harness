@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -470,10 +472,10 @@ describe('cap and worker-model', () => {
 });
 
 describe('always-loaded text stays short, each rule in one place', async () => {
-  const { readFileSync: read } = await import('node:fs');
+  const { readFileSync: read } = await import(__u('node:fs'));
   const root = new URL('..', import.meta.url);
   const text = (p) => read(new URL(p, root), 'utf8');
-  const { NEVER_SHIP } = await import('../make-starter.mjs');
+  const { NEVER_SHIP } = await import(__u('../make-starter.mjs'));
   const covered = (f) => NEVER_SHIP.some((n) => (n.path.endsWith('/') ? f.startsWith(n.path) : n.path === f));
 
   test('size budgets', () => {

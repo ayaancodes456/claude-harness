@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -9,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
 const INSTALL = join(ROOT, 'install.sh');
-const { classifyPr, prBlockReason } = await import(COS);
+const { classifyPr, prBlockReason } = await import(__u(COS));
 const MAIN = realpathSync(
   join(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT }).toString().trim(), '..'),
 );
@@ -693,7 +695,7 @@ describe('new', () => {
 
 describe('findGh', () => {
   test('finds gh in ~/.local/bin when PATH lacks it, and GH_BIN wins', async () => {
-    const { findGh } = await import('../cos.mjs');
+    const { findGh } = await import(__u('../cos.mjs'));
     const home = mkdtempSync(join(tmpdir(), 'gh-home-'));
     mkdirSync(join(home, '.local/bin'), { recursive: true });
     writeFileSync(join(home, '.local/bin/gh'), '#!/bin/sh\n', { mode: 0o755 });

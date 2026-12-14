@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
-const { collect, capped, summarize, weigh, labelFolder, baselines, historyOf, readKind, readsReport } = await import(join(ROOT, 'usage-report.mjs'));
+const { collect, capped, summarize, weigh, labelFolder, baselines, historyOf, readKind, readsReport } = await import(__u(join(ROOT, 'usage-report.mjs')));
 
 const NOW = Date.parse('2026-11-07T12:00:00Z');
 const line = (id, at, usage, extra = {}) =>

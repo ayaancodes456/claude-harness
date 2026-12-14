@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs';
@@ -7,8 +9,8 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
-const { writeStateNote, extract } = await import(join(ROOT, 'state-note.mjs'));
-const { sizeWarning } = await import(join(ROOT, 'size-guard.mjs'));
+const { writeStateNote, extract } = await import(__u(join(ROOT, 'state-note.mjs')));
+const { sizeWarning } = await import(__u(join(ROOT, 'size-guard.mjs')));
 
 let tmp;
 before(() => { tmp = realpathSync(mkdtempSync(join(tmpdir(), 'note-'))); });
