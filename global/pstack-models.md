@@ -10,8 +10,8 @@ feature, refactoring: sonnet
 bug-fix: opus
 perf-issue: sonnet
 hillclimb: sonnet
-judgment and prose: opus
-strongest judgment: opus
+judgment and prose: opus @high
+strongest judgment: opus @high
 how explorer: sonnet
 how explainer: sonnet
 why investigators: sonnet
@@ -21,7 +21,7 @@ reflect judgment, divergent, synthesizer: opus
 arena runners: sonnet
 arena cross-judge pool: sonnet
 swarm workers: sonnet
-architect runners: sonnet
+architect runners: opus @high
 interrogate reviewers: sonnet
 
 default effort: session
