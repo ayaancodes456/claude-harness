@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from 'node:fs';
@@ -8,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const WIKI = join(ROOT, 'wiki.mjs');
-const { redact, linksIn } = await import(WIKI);
+const { redact, linksIn } = await import(__u(WIKI));
 const j = (...parts) => parts.join('');
 const STARTER = join(ROOT, 'starter-wiki');
 const MAIN = realpathSync(

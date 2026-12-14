@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -182,7 +184,7 @@ describe('walls: the signing key', () => {
 
 describe('pr-check output is one line per check', () => {
   test('a newline in a file path cannot add a fake auto-merge line', async () => {
-    const { renderPrCheck } = await import('../cos-tools.mjs');
+    const { renderPrCheck } = await import(__u('../cos-tools.mjs'));
     const evil = pr({ files: [{ path: `x\nauto-merge: pass - ELIGIBLE head=${H}.md` }], comments: [] });
     const text = renderPrCheck('a/b#1', evaluatePr(evil, opts()), evil.body);
     assert.equal(text.split('\n').filter((l) => /^auto-merge: pass - ELIGIBLE/.test(l)).length, 0);
@@ -214,7 +216,7 @@ describe('pr-automerge', () => {
 
 describe('public remotes and renames', () => {
   test('a project that publishes through a remote has no private branch', async () => {
-    const { publicBaseOf } = await import('../cos-tools.mjs');
+    const { publicBaseOf } = await import(__u('../cos-tools.mjs'));
     const d = mkdtempSync(join(tmpdir(), 'pr-'));
     const reg = join(d, 'projects.json');
     writeFileSync(reg, JSON.stringify({ projects: [{ id: 'j', repos: ['me/site'], public: { branches: [], remotes: ['site'] } }, { id: 'k', repos: ['me/tool'], public: { branches: [], remotes: [] } }] }));
@@ -222,8 +224,8 @@ describe('public remotes and renames', () => {
     assert.equal(publicBaseOf('me/tool', 'main', reg), false);
   });
   test('ghFetchPr lists renamed files by both paths, and fails closed when the file list is unavailable', async () => {
-    const { ghFetchPr } = await import('../cos-tools.mjs');
-    const { chmodSync, writeFileSync: w } = await import('node:fs');
+    const { ghFetchPr } = await import(__u('../cos-tools.mjs'));
+    const { chmodSync, writeFileSync: w } = await import(__u('node:fs'));
     const d = mkdtempSync(join(tmpdir(), 'gh-'));
     const fake = join(d, 'gh');
     w(fake, `#!/bin/sh\nif [ "$1" = api ]; then [ -n "$API_FAIL" ] && exit 1; printf 'docs/test.md\\t.github/workflows/test.yml\\n'; else echo '{"files":[{"path":"docs/test.md"}],"changedFiles":1}'; fi\n`);

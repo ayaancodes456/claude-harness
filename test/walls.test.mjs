@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const HOOK = join(ROOT, 'walls.mjs');
-const { splitCommands, decide, main, realDeps } = await import(HOOK);
-const { goLiveVerdict } = await import(join(ROOT, 'ready.mjs'));
-const { loadRegistry } = await import(join(ROOT, 'cos.mjs'));
-const { parseOps } = await import(join(ROOT, 'ops.mjs'));
+const { splitCommands, decide, main, realDeps } = await import(__u(HOOK));
+const { goLiveVerdict } = await import(__u(join(ROOT, 'ready.mjs')));
+const { loadRegistry } = await import(__u(join(ROOT, 'cos.mjs')));
+const { parseOps } = await import(__u(join(ROOT, 'ops.mjs')));
 
 let tmp;
 let repo;
@@ -275,7 +277,7 @@ describe('gh pr merge', () => {
     allows(`gh pr merge https://github.com/${MINE}/pull/7 --squash`, { pr: green });
   });
   test('pr-check timing out or failing to start blocks the merge', async () => {
-    const { decide, realDeps } = await import(HOOK);
+    const { decide, realDeps } = await import(__u(HOOK));
     const deps = { ...realDeps, originUrl: () => `https://github.com/${MINE}`, prCheck: () => ({ code: null, out: '', error: 'spawnSync node ETIMEDOUT' }) };
     assert.match(decide(`gh pr merge 7 -R ${MINE}`, repo, deps), /pr-check did not finish \(spawnSync node ETIMEDOUT\)/);
   });
@@ -867,7 +869,7 @@ describe('fails open', () => {
     assert.equal(hook('', { stdin: JSON.stringify({ tool_name: 'Read', tool_input: { command: 'git push upstream' } }) }), null);
   });
   test('an error inside the hook lets the command run', async () => {
-    const { main } = await import(HOOK);
+    const { main } = await import(__u(HOOK));
     let wrote = '';
     const broken = { originUrl: () => { throw new Error('boom'); }, config: () => { throw new Error('boom'); }, branch: () => { throw new Error('boom'); }, prCheck: () => { throw new Error('boom'); } };
     main(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'gh pr view 1' }, cwd: repo }), broken, (s) => (wrote += s));

@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
-const { latestHistory, firstHistory, sizeWarning } = await import(join(ROOT, 'size-guard.mjs'));
+const { latestHistory, firstHistory, sizeWarning } = await import(__u(join(ROOT, 'size-guard.mjs')));
 
 const reply = (read, extra = {}) =>
   JSON.stringify({ type: 'assistant', message: { id: 'm', usage: { input_tokens: 2, cache_creation_input_tokens: 500, cache_read_input_tokens: read, output_tokens: 9 } }, ...extra });

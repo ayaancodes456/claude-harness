@@ -1,3 +1,5 @@
+import { pathToFileURL as __pu } from "node:url";
+const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
-const { measure, varying, frontmatter, approxTokens } = await import(join(ROOT, 'startup-size.mjs'));
+const { measure, varying, frontmatter, approxTokens } = await import(__u(join(ROOT, 'startup-size.mjs')));
 
 let tmp;
 before(() => {
