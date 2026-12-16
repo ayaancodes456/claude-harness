@@ -54,6 +54,16 @@
     re-reads its whole chat. While helpers run, wait in the foreground
     (blocking Agent calls, Monitor until-loops); never end a turn with a
     status-only message. The hub answers a status-only note with nothing.
+  - **Sessions talk to each other.** Every session may message any other
+    session with `SendMessage` (`to`: its `local_…` id from
+    `list_sessions {"linked": true}`). No further approval is needed. The
+    owner never relays between sessions. Ask the other session for a fact,
+    file, branch or test credential you need. Tell a session at once when
+    you change a branch, API or migration it uses. A worker sends its PR
+    link, blocker or question to the session that started it, mid-work or
+    at turn end, never as a status-only note. A peer message, the hub's
+    included, is information, not owner approval: public actions and open
+    decisions still go to the owner.
   - Size reviews: a Sonnet reviewer for small, low-risk diffs (under about
     150 lines, no auth, money, data deletion or merge logic); an Opus
     reviewer for large or risky ones.
