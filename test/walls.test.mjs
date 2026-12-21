@@ -1463,7 +1463,7 @@ describe('PowerShell commands', () => {
       ['ls <# git push upstream #> x', [['ls', 'x']]],
       ["ls # don't\ngit status", [['ls'], ['git', 'status']]],
       ['Get-ChildItem | ForEach-Object { git push upstream }', [['Get-ChildItem'], ['ForEach-Object'], ['git', 'push', 'upstream']]],
-      ['$x = $(git push upstream)', [['$x', '=', '$(git push upstream)'], ['('], ['git', 'push', 'upstream'], [')']]],
+      ['$x = $(git push upstream)', [[':', '$x', '=', '$(git push upstream)'], ['('], ['git', 'push', 'upstream'], [')']]],
       ['echo "x $(git push upstream) y"', [['echo', 'x $(git push upstream) y'], ['('], ['git', 'push', 'upstream'], [')']]],
     ];
     for (const [ps, words] of rows) assert.deepEqual(splitCommands(fromPowerShell(ps)), words, ps);
@@ -1634,6 +1634,16 @@ describe('must stay allowed (the design list, both tools)', () => {
 
 describe('the walls review fixes', () => {
   const noPrCheck = { ...ruleDeps, prCheck: () => ({ code: 1, out: 'FAIL checks are not green' }) };
+  test('PowerShell: a statement that starts with a variable is an expression, and a called variable is still a command name', () => {
+    for (const cmd of ['for ($i = 0; $i -lt 3; $i++) { Write-Output $i }', '$n = 1; $n -gt 0', '$files = Get-ChildItem; $files.Count -gt 0', '${env:X} -eq 1', '$i++']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
+    assert.match(viaPs('for ($i = 0; $i -lt 3; $i++) { git reset --hard }', repo, ruleDeps) ?? '', RULE8);
+    assert.match(viaPs('$x | git restore .', repo, ruleDeps) ?? '', RULE8);
+    for (const cmd of ["$g='git'; & $g reset --hard", "$g='git'; . $g reset --hard"]) {
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', /a command name built from a variable/, cmd);
+    }
+  });
   test('PowerShell: an assignment target before a command does not hide the command', () => {
     for (const cmd of ['$r = git reset --hard', '$null = git reset --hard', '$r=git reset --hard', '$r += git reset --hard', '[string]$r = git reset --hard', '[System.Collections.Generic.List[string]]$r = git reset --hard', '$a, $b = git reset --hard', '$env:X = git reset --hard', '$script:x = git reset --hard', '${x} = git reset --hard', '$h.key = git reset --hard', '$x ??= git reset --hard', '$x = & git reset --hard', 'git status; $r = git reset --hard', 'if ($true) { $r = git reset --hard }']) {
       assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);

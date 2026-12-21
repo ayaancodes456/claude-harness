@@ -1534,9 +1534,12 @@ export function fromPowerShell(src) {
   let out = '';
   // At the start of a command, where `&` and `.` are operators and not words.
   let atStart = true;
+  // After the call operator `&` or the dot-source `.`, where the next word is a command name even when it is a variable.
+  let called = false;
   const word = (s) => {
     out += s;
     atStart = false;
+    called = false;
   };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
@@ -1550,6 +1553,8 @@ export function fromPowerShell(src) {
         continue;
       }
     }
+    // PowerShell runs a variable as a command only after `&` or `.`: any other statement that starts with one is an expression.
+    if (atStart && !called && c === '$' && /[\w{?]/.test(src[i + 1] ?? '')) out += ': ';
     const wordStart = i === 0 || /[\s;|&(){}]/.test(src[i - 1]);
     const here = c === '@' ? src.slice(i).match(/^@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/) : null;
     if (here) {
@@ -1602,11 +1607,15 @@ export function fromPowerShell(src) {
       // The call operator, or PowerShell 7's trailing background `&`: either way a command starts next.
       out += ' ; ';
       atStart = true;
-    } else if (c === '.' && atStart && /[\s'"]/.test(src[i + 1] ?? '')) out += ' ';
-    else if (c === '\\') word('/');
+      called = true;
+    } else if (c === '.' && atStart && /[\s'"]/.test(src[i + 1] ?? '')) {
+      out += ' ';
+      called = true;
+    } else if (c === '\\') word('/');
     else if (/[;|\n(]/.test(c)) {
       out += c;
       atStart = true;
+      called = false;
     } else if (/\s/.test(c)) out += c;
     else word(c);
   }
