@@ -13,6 +13,7 @@ import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
 import { baseRefOf, hasOpenWork, inspectWorktree, linkedWorktrees, removeWorktree, staleReason } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
+import { parseProtectedPaths } from './permissions.mjs';
 import { findProject, readyLines, readyOk, renderReady } from './ready.mjs';
 import { attachSecretsToStatus, parseSecrets, resolveSecrets, renderSecrets, secretsJson, writeSecretsPage } from './secrets.mjs';
 
@@ -50,7 +51,7 @@ Nothing is live yet. When this project gets a deploy, list here what makes it pu
 
 /**
  * @typedef {{branches: string[], remotes: string[], notes: string[]}} PublicSurface
- * @typedef {{id: string, name: string, what: string, checkouts: string[], aliases: string[], keywords: string[], public: PublicSurface | null, repos: string[], site: string | null, secrets: import('./secrets.mjs').SecretSpec[]}} Project
+ * @typedef {{id: string, name: string, what: string, checkouts: string[], aliases: string[], keywords: string[], public: PublicSurface | null, repos: string[], site: string | null, secrets: import('./secrets.mjs').SecretSpec[], protectedPaths: string[]}} Project
  */
 
 function expandHome(p) {
@@ -86,6 +87,7 @@ function parseProject(p, where) {
     site: typeof p.site === 'string' ? p.site : null,
     secrets: parseSecrets(p.secrets, where),
     ops: parseOps(p.ops, where),
+    protectedPaths: parseProtectedPaths(p.protectedPaths, where),
   };
 }
 
