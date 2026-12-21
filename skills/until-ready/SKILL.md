@@ -85,7 +85,7 @@ The independent reviewer writes a review record too (JSON; the shape is in
 `~/Projects/claude-harness/skills/cos/reference.md`, "Review record"). Check
 it with `node ~/Projects/claude-harness/cos.mjs review-record <file> --commit
 <head sha>` and paste the block it prints into the PR body. Without a record
-of the head commit, `pr-check` shows a FLAG and the PR cannot auto-merge. A
+of the head commit, `pr-check` shows a FLAG. A
 record with the verdict `findings` or a scope fail fails `pr-check` for that
 commit. To clear it, push a new
 commit and get a new review of it.

@@ -251,7 +251,6 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   if (harnessRepo) no.push("the harness's own repo is always the owner's call");
   if (tier.tier !== 'routine') no.push(`tier is needs-you: ${tier.why}`);
   if (!clean) no.push('latest commit has no clean review');
-  if (typed.status !== 'pass') no.push('no typed review record of the latest commit');
   if (!trusted.some((t) => String(t).toLowerCase() === String(pr?.author?.login ?? '').toLowerCase())) no.push('PR author is not the owner');
   if (pr?.isDraft) no.push('draft');
   if (pr?.mergeable !== 'MERGEABLE') no.push(`mergeable is ${String(pr?.mergeable ?? 'unknown').toLowerCase()}`);

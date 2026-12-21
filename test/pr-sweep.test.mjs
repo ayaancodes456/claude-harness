@@ -46,7 +46,7 @@ const me = (body) => ({ author: { login: 'acme' }, body });
 const clean = (commit = H) => me(reviewMarker({ commit, base: 'dev', verdict: 'pass', scope: 'pass', reviewer: 'sonnet' }));
 const record = (over = {}) => ({ version: 1, commit: H, base: 'dev', reviewer: 'sonnet', covers: ['correctness', 'scope', 'security'], verdict: 'pass', scope: 'pass', findings: [], ...over });
 const typed = (over) => me(writeBlock(record(over)));
-const pr = (over = {}) => ({ number: 7, title: 't', url: 'u', state: 'OPEN', isDraft: false, author: { login: 'acme' }, body: BODY, baseRefName: 'dev', headRefOid: H, mergeable: 'MERGEABLE', additions: 20, deletions: 5, files: [{ path: 'src/a.ts' }], statusCheckRollup: OK, comments: [clean(), typed()], ...over });
+const pr = (over = {}) => ({ number: 7, title: 't', url: 'u', state: 'OPEN', isDraft: false, author: { login: 'acme' }, body: BODY, baseRefName: 'dev', headRefOid: H, mergeable: 'MERGEABLE', additions: 20, deletions: 5, files: [{ path: 'src/a.ts' }], statusCheckRollup: OK, comments: [clean()], ...over });
 const opts = (over = {}) => ({ publicBase: false, trusted: ['acme'], ...over });
 const plan = (p, o) => planPr(p, opts(o));
 
@@ -57,17 +57,14 @@ describe('pr-check auto-merge line', () => {
     assert.equal(r.eligible, true);
     assert.match(line(r).note, new RegExp(`^ELIGIBLE head=${H}`));
   });
-  test('no passing typed record of the head: not eligible; a stranger\'s record does not help; the owner\'s does', () => {
+  test('a missing typed record leaves auto-merge as it was; a findings record of the head fails pr-check and blocks it', () => {
     const noRecord = evaluatePr(pr({ comments: [clean()] }), opts());
-    assert.equal(noRecord.eligible, false);
-    assert.match(line(noRecord).note, /no typed review record of the latest commit/);
     assert.equal(noRecord.ok, true, 'a missing record is a FLAG, not a FAIL');
-    const stranger = evaluatePr(pr({ comments: [clean(), { author: { login: 'stranger' }, body: writeBlock(record()) }] }), opts());
-    assert.equal(stranger.eligible, false);
-    assert.equal(evaluatePr(pr(), opts()).eligible, true);
+    assert.equal(noRecord.eligible, true);
     const findings = evaluatePr(pr({ comments: [clean(), typed({ verdict: 'findings', findings: [{ severity: 'low', area: 'correctness', file: 'a.js', line: 1, text: 'x' }] })] }), opts());
-    assert.equal(findings.eligible, false);
     assert.equal(findings.ok, false);
+    assert.equal(findings.eligible, false);
+    assert.match(line(findings).note, /a pr-check step fails/);
   });
   test('each missing condition makes it the owner\'s', () => {
     const no = (p, o, re) => {
