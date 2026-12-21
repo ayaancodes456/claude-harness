@@ -642,7 +642,8 @@ function checkDiscard(sub, rest, dir, deps) {
   if (!opts.some((a) => CHECKOUT_CONFLICT.test(a))) return discard(what, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
   const paths = checkoutPaths(rest);
   const unmerged = paths.length && dir !== null ? deps.unmergedFiles(dir, paths)?.map(plainPath) : null;
-  if (unmerged && paths.every((p) => unmerged.includes(plainPath(p)))) return null;
+  // git reads a path as a glob, so `h[1].txt` would also take `h1.txt`.
+  if (unmerged && paths.every((p) => !/[*?[]/.test(p) && unmerged.includes(plainPath(p)))) return null;
   return discard(what, 'overwrites every named path that is not an unmerged file with its saved version', `To resolve a conflict, name each conflicted file: \`git checkout --theirs <file>\` (\`git status\` lists them), never a folder or a glob. ${OWNER_RUNS_IT}`);
 }
 
@@ -785,9 +786,10 @@ const GREP_QUIET = /^--(quiet|silent|count|files-with-matches)$/;
 // For each, the short options that take a value: the letters after one are its value.
 const GREP_VALUE_LETTERS = { grep: 'efmABCdD', egrep: 'efmABCdD', fgrep: 'efmABCdD', rg: 'efmABCgtTMjEr' };
 // Long options of grep and rg that take no value. Any other long option without `=` may take the next word as its value.
-const GREP_FLAGS = new Set(['--extended-regexp', '--fixed-strings', '--basic-regexp', '--perl-regexp', '--ignore-case', '--no-ignore-case', '--word-regexp', '--line-regexp', '--no-messages', '--invert-match', '--byte-offset', '--line-number', '--with-filename', '--no-filename', '--only-matching', '--text', '--recursive', '--dereference-recursive', '--line-buffered', '--initial-tab', '--null', '--null-data', '--files-without-match', '--smart-case', '--case-sensitive', '--hidden', '--no-ignore', '--follow', '--no-line-number', '--multiline', '--pcre2', '--search-zip', '--unrestricted', '--no-heading', '--no-config']);
-// Options whose value is a file name pattern, not a file the command prints.
-const NAME_PATTERN_OPTIONS = { grep: ['--exclude', '--exclude-dir', '--include'], egrep: ['--exclude', '--exclude-dir', '--include'], fgrep: ['--exclude', '--exclude-dir', '--include'], rg: ['-g', '--glob'] };
+const GREP_FLAGS = new Set(['--extended-regexp', '--fixed-strings', '--basic-regexp', '--perl-regexp', '--ignore-case', '--no-ignore-case', '--word-regexp', '--line-regexp', '--no-messages', '--invert-match', '--byte-offset', '--line-number', '--with-filename', '--no-filename', '--only-matching', '--text', '--recursive', '--dereference-recursive', '--line-buffered', '--initial-tab', '--null', '--null-data', '--files-without-match', '--smart-case', '--case-sensitive', '--hidden', '--no-ignore', '--follow', '--no-line-number', '--multiline', '--pcre2', '--search-zip', '--unrestricted', '--no-heading', '--no-config', '--color', '--colour']);
+// grep options whose value names files to leave out, so it is not a file the command prints. The value of --include, and of
+// an rg glob, picks the files that are printed: it is read as a file.
+const GREP_EXCLUDES = ['--exclude', '--exclude-dir'];
 
 /**
  * True when the reader prints no content of its file: grep or rg with -q, -c or -l (or the long forms), or Select-String
@@ -822,11 +824,12 @@ function checkSecretRead(name, word0, args) {
   if (!FILE_READERS.has(reader) || printsNothing(reader, args)) return null;
   // `sed -i` edits the file in place and prints nothing.
   if (reader === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return null;
-  const patterns = NAME_PATTERN_OPTIONS[reader] ?? [];
+  const excludes = /^[ef]?grep$/.test(reader) ? GREP_EXCLUDES : [];
   for (let j = 0; j < args.length; j++) {
-    if (patterns.includes(args[j])) j++;
-    else if (!patterns.includes(args[j].split('=')[0])) {
-      const file = args[j].startsWith('-') ? args[j].replace(/^[^=:]*[=:]?/, '') : args[j];
+    if (excludes.includes(args[j])) j++;
+    else if (!excludes.includes(args[j].split('=')[0])) {
+      const glob = reader === 'rg' && /^-g./.test(args[j]) ? args[j].slice(2) : null;
+      const file = glob ?? (args[j].startsWith('-') ? args[j].replace(/^[^=:]*[=:]?/, '') : args[j]);
       if (isSecretEnvFile(file)) return secretRead(`${basename(word0)} ${file}`, file);
     }
   }
