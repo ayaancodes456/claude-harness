@@ -1655,6 +1655,31 @@ describe('the walls review fixes', () => {
       assert.ok(viaPs(cmd, repo, noPrCheck), cmd);
     }
   });
+  test('PowerShell: a backtick after the assignment, and a hashtable key, do not hide the command', () => {
+    for (const cmd of ['$x = `\ngit reset --hard', '$x = `\r\n  git reset --hard', '$x = `git reset --hard', '$h = @{ a = git reset --hard }', '$h = @{a=git reset --hard}', '[string] [int[]]$r = git reset --hard']) {
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    for (const cmd of ["$h = @{ a = 1; b = 'x' }", '[string]$r = 5', "[IO.File]::Exists('a')"]) assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('PowerShell: type literals before a command are read fast and do not hide the rest of the line', () => {
+    const t = Date.now();
+    assert.match(viaPs(`${'[a]'.repeat(40)}x; git push upstream main`) ?? '', /upstream/);
+    assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  });
+  test('no worst-case text makes one call take more than 1 second, and none throws', () => {
+    const runs = ['*', '?', '[a]', '{a,b}', '$(', '"', "'", '`', ';', '|', '('];
+    const cases = [];
+    for (const run of runs) for (const n of [10, 100, 2000]) for (const at of ['', 'cat ', '$x = ']) cases.push(at + run.repeat(n));
+    cases.push(`echo ${'a'.repeat(20000)}`);
+    for (const cmd of cases) {
+      for (const [tool, text] of [['Bash', () => cmd], ['PowerShell', () => fromPowerShell(cmd)]]) {
+        const t = Date.now();
+        decideRaw(text(), repo, ruleDeps);
+        const took = Date.now() - t;
+        assert.ok(took < 1000, `${tool}: ${cmd.slice(0, 30)}... (${cmd.length} characters) took ${took} ms`);
+      }
+    }
+  });
   test('PowerShell: an assignment of a value is not a command', () => {
     for (const cmd of ["$msg = 'git clean -fd'", '$msg = "git reset --hard"', '$env:FOO = "bar"', '$x = 5', '$x = -1', '$x = $true', '$files = Get-ChildItem', 'foreach ($f in $files) { git status }', 'if ($x -eq 1) { git status }', '$h = @{ a = 1; b = \'git reset --hard\' }', '@{ a = 1 }', 'git status 2>&1', "$m = @'\ngit clean -fd\n'@", 'git checkout main | Out-Null', '& git status', 'Get-ChildItem C:\\Users\\x | Select-Object Name']) {
       assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);

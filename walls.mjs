@@ -1577,11 +1577,43 @@ function psClose(src, at) {
 }
 
 const shQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-// An assignment target and its operator: `$x =`, `[string]$x +=`, `$env:X=`, `${x} ??=`, `$a, $b =`, `$h.key =`.
+// An assignment target and its operator, after any type literals: `$x =`, `$env:X=`, `${x} ??=`, `$a, $b =`, `$h.key =`.
 const PS_VAR = String.raw`(?:\$\{[^}]*\}|\$[\w?]+(?::[\w?]+)?)(?:\.\w+|\[[^\]]*\])*`;
-const PS_ASSIGN = new RegExp(String.raw`(?:\[[\w.,\[\] ]+\]\s*)*${PS_VAR}(?:\s*,\s*${PS_VAR})*\s*(?:\?\?|[-+*/%])?=(?!=)\s*`, 'y');
+const PS_ASSIGN = new RegExp(String.raw`${PS_VAR}(?:\s*,\s*${PS_VAR})*\s*(?:\?\?|[-+*/%])?=(?!=)\s*`, 'y');
+// A hashtable key and its `=`, as in `@{ a = git status }`.
+const PS_KEY = /[A-Za-z_][\w-]*\s*=(?!=)\s*/y;
 // A right side that PowerShell runs as a command: a bare word, `&`, or a script path such as `.\x.ps1`.
 const PS_COMMAND_START = /[A-Za-z_&]|\.\.?[\\/]|\.\s/y;
+
+/** Index after the type literals at `at` (`[string]`, `[int[]]`, `[System.Collections.Generic.List[string]]`) and the space after each. */
+function psTypesEnd(src, at) {
+  let i = at;
+  while (src[i] === '[') {
+    let depth = 0;
+    let j = i;
+    for (; j < src.length; j++) {
+      if (src[j] === '[') depth++;
+      else if (src[j] === ']') {
+        if (--depth === 0) break;
+      } else if (!/[\w., ]/.test(src[j])) return i;
+    }
+    if (j === src.length) return i;
+    for (i = j + 1; /\s/.test(src[i] ?? ''); i++);
+  }
+  return i;
+}
+
+/** True when a command starts at `at`. A backtick line join, or a backtick before a letter, is skipped first. */
+function psCommandAt(src, at) {
+  for (;;) {
+    const join = src[at] !== '`' ? 0 : src[at + 1] === '\n' ? 2 : src[at + 1] === '\r' && src[at + 2] === '\n' ? 3 : 0;
+    if (!join) break;
+    for (at += join; src[at] === ' ' || src[at] === '\t'; at++);
+  }
+  if (src[at] === '`' && /[A-Za-z]/.test(src[at + 1] ?? '')) at++;
+  PS_COMMAND_START.lastIndex = at;
+  return PS_COMMAND_START.test(src);
+}
 // What a backtick escape stands for inside a PowerShell double-quoted string.
 const PS_ESCAPES = { 0: '', a: '', b: '', e: '', f: ' ', n: '\n', r: '', t: '\t', v: ' ' };
 
@@ -1613,8 +1645,8 @@ function psDoubleQuoted(src, at) {
  * - The backtick is the escape: backtick + newline joins two lines; backtick + any other character is that character.
  * - A backslash is a plain character. It becomes `/`, so Windows paths resolve.
  * - The call operator `&` and the dot-source `.` before a command name are dropped.
- * - An assignment target before a command (`$r = gh pr create`) is dropped, so the command is read. A right side
- *   that is a value (`$x = 'text'`, `$x = 5`) stays as it is.
+ * - An assignment target before a command (`$r = gh pr create`), or a hashtable key (`@{ a = gh pr create }`), is
+ *   dropped, so the command is read. A right side that is a value (`$x = 'text'`, `$x = 5`) stays as it is.
  * - `<# ... #>` and `# ...` comments are dropped.
  * - `$(...)`, `@(...)` and `{ ... }` script blocks hold commands, so they are read as commands.
  * - `;`, `|`, `&&`, `||` and newlines separate commands, as in sh.
@@ -1633,13 +1665,12 @@ export function fromPowerShell(src) {
   };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
-    if (atStart && (c === '$' || c === '[')) {
-      PS_ASSIGN.lastIndex = i;
-      const target = PS_ASSIGN.exec(src);
-      PS_COMMAND_START.lastIndex = target ? i + target[0].length : 0;
-      if (target && PS_COMMAND_START.test(src)) {
+    if (atStart && /[$[A-Za-z_]/.test(c)) {
+      const pattern = c === '$' || c === '[' ? PS_ASSIGN : PS_KEY;
+      pattern.lastIndex = c === '[' ? psTypesEnd(src, i) : i;
+      if (pattern.exec(src) && psCommandAt(src, pattern.lastIndex)) {
         out += ' ';
-        i += target[0].length - 1;
+        i = pattern.lastIndex - 1;
         continue;
       }
     }
