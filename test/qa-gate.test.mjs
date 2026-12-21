@@ -160,7 +160,7 @@ describe('gate loop convergence', () => {
     const sid = session();
     const dead = join(repo, '.claude', 'loop', `${sid}.deadends.md`);
     output('not ok 1 - a\n');
-    assert.match(stop(sid), new RegExp(`append one line to ${dead.replace(/[.]/g, '\\.')}`));
+    assert.match(stop(sid), new RegExp(`append one line to ${dead.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     writeFileSync(dead, '- bumped the timeout: no change\n');
     output('not ok 2 - b\n');
     const retry = stop(sid);
