@@ -1738,4 +1738,40 @@ describe('the walls review fixes', () => {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
   });
+  test('checkout --ours, --theirs, -m, --merge and --conflict with paths run only while a conflict is in progress', () => {
+    const forms = ['git checkout --theirs .', 'git checkout --ours -- .', 'git checkout --theirs f', 'git checkout --ours -- f', 'git checkout -m src', 'git checkout --merge .', 'git checkout --conflict=diff3 f'];
+    const inConflict = { ...ruleDeps, conflictInProgress: () => true };
+    const noConflict = { ...ruleDeps, conflictInProgress: () => false };
+    for (const cmd of forms) {
+      assert.match(viaBash(cmd, repo, noConflict) ?? '', RULE8, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd, repo, noConflict) ?? '', RULE8, `PowerShell: ${cmd}`);
+      assert.equal(viaBash(cmd, repo, inConflict), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd, repo, inConflict), null, `PowerShell: ${cmd}`);
+    }
+    // An unknown folder can't be asked, so the path form is refused.
+    assert.match(viaBash('cd $X && git checkout --theirs .', repo, inConflict) ?? '', RULE8);
+    // A branch switch and the patch form never ask git about a conflict.
+    const asks = { ...ruleDeps, conflictInProgress: () => assert.fail('asked about a conflict') };
+    for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
+  });
+  test('real git tells whether a merge, rebase, cherry-pick or revert is in progress', () => {
+    const cr = join(tmp, 'conflict');
+    mkdirSync(join(cr, 'src'), { recursive: true });
+    sh(cr, 'init', '-q', '-b', 'main');
+    const gitDir = join(cr, '.git');
+    assert.match(viaBash('git checkout --theirs src', cr) ?? '', RULE8);
+    for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
+      writeFileSync(join(gitDir, marker), '0'.repeat(40));
+      assert.equal(viaBash('git checkout --theirs src', cr), null, marker);
+      assert.equal(viaPs('$null = git checkout --ours -- src', cr), null, marker);
+      rmSync(join(gitDir, marker));
+    }
+    for (const marker of ['rebase-merge', 'rebase-apply']) {
+      mkdirSync(join(gitDir, marker));
+      assert.equal(viaBash('git checkout --ours src', cr), null, marker);
+      rmSync(join(gitDir, marker), { recursive: true });
+    }
+    assert.match(viaBash('git checkout --merge src', cr) ?? '', RULE8);
+    assert.match(viaBash(`git -C ${cr} checkout --theirs src`, join(tmp, 'plain')) ?? '', RULE8);
+  });
 });
