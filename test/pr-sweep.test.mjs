@@ -246,7 +246,8 @@ describe('pr-automerge', () => {
     assert.equal(run(pr(), ['--dry-run']).calls.length, 0);
   });
   test('merges nothing for a public base, a risky diff or a findings review', () => {
-    assert.equal(run(pr({ baseRefName: 'main' })).calls.length, 0);
+    const forMain = [me(reviewMarker({ commit: H, base: 'main', verdict: 'pass', scope: 'pass', reviewer: 'sonnet' })), typed({ base: 'main' })];
+    assert.equal(run(pr({ baseRefName: 'main', comments: forMain })).calls.length, 0);
     assert.equal(run(pr({ files: [{ path: 'lib/auth.ts' }] })).calls.length, 0);
     assert.equal(run(pr({ comments: [me(reviewMarker({ commit: H, base: 'dev', verdict: 'findings', scope: 'pass', reviewer: 'opus' }))] })).code, 1);
   });
