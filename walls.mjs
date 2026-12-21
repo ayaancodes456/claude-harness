@@ -17,15 +17,17 @@
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
 //   8. Git commands that throw away work are refused: `reset --hard`, `clean`, `checkout` with paths (`--`, `.`, or a
 //      word that is a path and not a ref), `restore` and `stash drop`. `checkout -p` with paths stays allowed;
-//      --ours, --theirs, -m, --merge and --conflict with paths stay allowed only while a merge, rebase, cherry-pick or
-//      revert is in progress in that repo.
+//      --ours, --theirs, -m, --merge and --conflict stay allowed only when every named path is an unmerged file
+//      (`git ls-files -u`); a folder or a glob is refused.
 //   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template, or a glob that can match
-//      one) with a reader such as cat, grep, type or Get-Content is refused, also when a reader or tee gets it through
-//      `< file`. Rule 9 reads what the agent typed, not the text of a script file or package script it runs. Allowed:
-//      grep and rg with -q, -c or -l (or --quiet, --silent, --count, --files-with-matches), Select-String -Quiet,
-//      `< file` into a command that is not a reader (`while read l; do export "$l"; done < .env`), `source .env`,
-//      `set -a; . ./.env; set +a`, a program's --env-file flag, and cp, ls, test -f and writes. A reader piped
-//      into another command (`export $(cat .env | xargs)`) is refused: its output may reach the chat log.
+//      one) with a reader such as cat, grep, type or Get-Content is refused. `< file` and `$(< file)` are refused for
+//      every command, loops included (`while read l; do ...; done < .env`). Rule 9 reads what the agent typed, not the
+//      text of a script file or package script it runs. Allowed: grep and rg with -q, -c or -l (or --quiet, --silent,
+//      --count, --files-with-matches) and no long option that takes the next word, Select-String -Quiet, wc and such
+//      a quiet grep or rg on `< file`, a grep --exclude, --exclude-dir or --include or an rg -g or --glob that names
+//      the file, `source .env`, `set -a; . ./.env; set +a`, a program's --env-file flag, and cp, ls, test -f and
+//      writes. A reader piped into another command (`export $(cat .env | xargs)`) is refused: its output may reach
+//      the chat log.
 //   Rules 8 and 9 have no override: the owner runs such a command in their own terminal.
 // Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
 // (`echo '...' | bash`).
