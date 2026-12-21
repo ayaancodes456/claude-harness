@@ -1690,4 +1690,52 @@ describe('the walls review fixes', () => {
     }
     assert.equal(viaPs('Get-Content .env.ex*', repo, ruleDeps), null);
   });
+  test('rule 9: a form that prints no file content is allowed', () => {
+    for (const cmd of ['grep -q KEY .env', 'grep --quiet KEY .env', 'grep --silent KEY .env', 'grep -c KEY .env', 'grep --count KEY .env', 'grep -l KEY .env', 'grep --files-with-matches KEY .env', 'grep -qi key .env', 'grep -rl KEY .env', 'rg -q KEY .env', 'grep -c KEY < .env', 'grep -q KEY .env && echo yes']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+    for (const cmd of ['Select-String -Path .env -Pattern KEY -Quiet', 'sls KEY .env -q', 'Select-String KEY .env -Quiet:$true', 'if (Select-String -Path .env -Pattern KEY -Quiet) { 1 }']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
+    for (const cmd of ['grep -e -q .env', 'grep -C 3 KEY .env', 'grep -A1 KEY .env', 'grep -m1 KEY .env', 'rg -e -l .env', 'grep KEY .env -- -q']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    }
+    for (const cmd of ['Select-String KEY .env -CaseSensitive', 'Select-String -Path .env -Pattern KEY -Quiet:$false']) assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  });
+  test('rule 9: \`< file\` counts only when a reader (or tee) gets it', () => {
+    for (const cmd of ['while read l; do export "$l"; done < .env', 'while IFS== read -r k v; do export "$k=$v"; done < .env.local']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    for (const cmd of ['less < .env', 'sort < .env', 'cat < .env.local', 'tee < .env', 'sudo cat < .env', 'grep KEY < .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  });
+  test('rule 9: a reader whose output goes on to another command is still refused, and the deny names a load form that works', () => {
+    for (const cmd of ["export $(grep -v '^#' .env | xargs)", 'export $(cat .env | xargs)', 'cat .env | xargs -I{} echo {}']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    const ps = viaPs("Get-Content .env | ForEach-Object { $k,$v = $_ -split '=',2; Set-Item env:$k $v }", repo, ruleDeps);
+    assert.match(ps ?? '', RULE9);
+    assert.ok(ps.includes('set -a; . ./.env; set +a'));
+    assert.match(ps, /--env-file/);
+    assert.equal(viaBash('set -a; . ./.env; set +a', repo, ruleDeps), null);
+  });
+  test('rule 9 does not read the text of a script that runs; rule 8 still does', () => {
+    const app = join(tmp, 'app9');
+    mkdirSync(join(app, 'scripts'), { recursive: true });
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ scripts: { dev: "export $(grep -v '^#' .env | xargs) && node server.js", show: 'cat .env', clean: 'git clean -fdX dist' } }));
+    writeFileSync(join(app, 'scripts', 'dev.sh'), "#!/bin/sh\nexport $(cat .env | xargs)\nwhile read l; do echo $l; done < .env\nnode server.js\n");
+    for (const cmd of ['npm run dev', 'npm run show', 'bash scripts/dev.sh', './scripts/dev.sh']) {
+      assert.equal(viaBash(cmd, app), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd.replace(/\//g, '\\'), app), null, `PowerShell: ${cmd}`);
+    }
+    assert.match(viaBash('npm run clean', app) ?? '', RULE8);
+    assert.match(viaPs('npm run clean', app) ?? '', RULE8);
+    assert.match(viaBash('npm run dev && cat .env', app) ?? '', RULE9);
+  });
+  test('commands a shell reads on stdin from a heredoc or from echo are checked', () => {
+    for (const cmd of ["bash <<'EOF'\ngit reset --hard\nEOF", 'sh <<EOF\ngit clean -fd\nEOF', "bash -s <<-'EOF'\n\tgit stash drop\n\tEOF", "echo 'git reset --hard' | bash", "echo -e 'git clean -fd' | sh -s"]) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    assert.match(viaPs("echo 'git reset --hard' | bash", repo, ruleDeps) ?? '', RULE8);
+    assert.match(viaBash('bash <<EOF\ncat .env\nEOF', repo, ruleDeps) ?? '', RULE9);
+    assert.match(viaBash("echo 'cat .env' | sh", repo, ruleDeps) ?? '', RULE9);
+    for (const cmd of ["git commit -F - <<'EOF'\ngit reset --hard\nEOF", 'python3 <<EOF\ngit reset --hard\nEOF', "echo 'git status' | bash", "cat <<'EOF' > fix.sh\ngit reset --hard\nEOF", "bash fix.sh <<'EOF'\ngit reset --hard\nEOF", "echo 'git reset --hard' | tee notes.txt"]) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
 });
