@@ -1,7 +1,7 @@
 import { pathToFileURL as __pu } from "node:url";
 const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -121,8 +121,9 @@ describe('costFlags', () => {
   });
 });
 
-describe('the real projects.json', () => {
-  const registry = JSON.parse(readFileSync(join(ROOT, 'projects.json'), 'utf8'));
+const REAL = join(ROOT, 'projects.json');
+describe('the real projects.json', { skip: !existsSync(REAL) && 'no projects.json in this checkout: it is the owner\'s untracked file' }, () => {
+  const registry = existsSync(REAL) ? JSON.parse(readFileSync(REAL, 'utf8')) : { projects: [] };
   test('every active project has an ops block that parses', () => {
     for (const p of registry.projects) {
       assert.ok(p.ops, `${p.id} has no ops block`);
