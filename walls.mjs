@@ -1406,6 +1406,11 @@ function psClose(src, at) {
 }
 
 const shQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+// An assignment target and its operator: `$x =`, `[string]$x +=`, `$env:X=`, `${x} ??=`, `$a, $b =`, `$h.key =`.
+const PS_VAR = String.raw`(?:\$\{[^}]*\}|\$[\w?]+(?::[\w?]+)?)(?:\.\w+|\[[^\]]*\])*`;
+const PS_ASSIGN = new RegExp(String.raw`(?:\[[\w.,\[\] ]+\]\s*)*${PS_VAR}(?:\s*,\s*${PS_VAR})*\s*(?:\?\?|[-+*/%])?=(?!=)\s*`, 'y');
+// A right side that PowerShell runs as a command: a bare word, `&`, or a script path such as `.\x.ps1`.
+const PS_COMMAND_START = /[A-Za-z_&]|\.\.?[\\/]|\.\s/y;
 // What a backtick escape stands for inside a PowerShell double-quoted string.
 const PS_ESCAPES = { 0: '', a: '', b: '', e: '', f: ' ', n: '\n', r: '', t: '\t', v: ' ' };
 
@@ -1437,6 +1442,8 @@ function psDoubleQuoted(src, at) {
  * - The backtick is the escape: backtick + newline joins two lines; backtick + any other character is that character.
  * - A backslash is a plain character. It becomes `/`, so Windows paths resolve.
  * - The call operator `&` and the dot-source `.` before a command name are dropped.
+ * - An assignment target before a command (`$r = gh pr create`) is dropped, so the command is read. A right side
+ *   that is a value (`$x = 'text'`, `$x = 5`) stays as it is.
  * - `<# ... #>` and `# ...` comments are dropped.
  * - `$(...)`, `@(...)` and `{ ... }` script blocks hold commands, so they are read as commands.
  * - `;`, `|`, `&&`, `||` and newlines separate commands, as in sh.
@@ -1452,6 +1459,16 @@ export function fromPowerShell(src) {
   };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
+    if (atStart && (c === '$' || c === '[')) {
+      PS_ASSIGN.lastIndex = i;
+      const target = PS_ASSIGN.exec(src);
+      PS_COMMAND_START.lastIndex = target ? i + target[0].length : 0;
+      if (target && PS_COMMAND_START.test(src)) {
+        out += ' ';
+        i += target[0].length - 1;
+        continue;
+      }
+    }
     const wordStart = i === 0 || /[\s;|&(){}]/.test(src[i - 1]);
     const here = c === '@' ? src.slice(i).match(/^@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/) : null;
     if (here) {
@@ -1540,6 +1557,8 @@ function psCommandText(name, args) {
 
 // ---- the whole command ----
 
+// PowerShell and cmd names that move the folder as `cd` and `pushd` do.
+const PS_CD = new Set(['set-location', 'sl', 'chdir', 'push-location']);
 const SHELL_NAME = /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|source|\.|eval)$/;
 const STDIN_WRAPPERS = /^(env|command|builtin|exec|nice|nohup|time|timeout|sudo|doas|busybox|stdbuf|arch|noglob|caffeinate|setsid|ionice|gtimeout|su|pkexec|xargs|parallel|\w+=\S*)$/;
 // Fail closed: with quotes, backslashes and `${}` removed, a command that names vercel and feeds a
@@ -1661,12 +1680,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
-    if (name === 'popd') {
+    if (name === 'popd' || name.toLowerCase() === 'pop-location') {
       dir = null;
       continue;
     }
-    if (name === 'cd' || name === 'pushd') {
-      const target = args.find((a) => !a.startsWith('-') || a === '-');
+    if (name === 'cd' || name === 'pushd' || PS_CD.has(name.toLowerCase())) {
+      const target = args.map((a) => a.replace(/^-(literal)?path:/i, '')).find((a) => !a.startsWith('-') || a === '-');
       if (target === '-') {
         dir = null;
         continue;
