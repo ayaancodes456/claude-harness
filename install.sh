@@ -13,6 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 if COMMON=$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
   HARNESS=$(cd "$COMMON/.." && pwd -P)
 else
+  COMMON=
   HARNESS=$HERE
 fi
 CLAUDE_DIR="$HOME/.claude"
@@ -27,27 +28,109 @@ say() {
   if [ "$DRY" -eq 1 ]; then printf '[dry-run] %s\n' "$*"; else printf '%s\n' "$*"; fi
 }
 
+# How links are made. Where symlinks work (POSIX, or Windows with the symlink
+# right) every item is a symlink. Git Bash without that right silently makes a
+# deep copy for `ln -s`; nativestrict makes it fail, so the probe tells the truth.
+# Then a folder becomes a junction (no special right needed) and a file a copy.
+WIN=0
+case $(uname -s) in
+  MINGW* | MSYS* | CYGWIN*)
+    WIN=1
+    MSYS=winsymlinks:nativestrict CYGWIN=winsymlinks:nativestrict
+    export MSYS CYGWIN
+    ;;
+esac
+SYMLINKS=1
+if [ "$WIN" -eq 1 ]; then
+  probe=$(mktemp -d)
+  : >"$probe/f"
+  ln -s "$probe/f" "$probe/l" 2>/dev/null || SYMLINKS=0
+  rm -rf "$probe"
+fi
+
+# Git Bash prints the same folder as /c/x, /tmp/x or C:/x.
+same_path() {
+  [ "$1" = "$2" ] && return 0
+  [ "$WIN" -eq 1 ] && [ "$(cygpath -m "$1")" = "$(cygpath -m "$2")" ]
+}
+
+# "path<TAB>blob" for every committed version of REL (a file, or each file in a folder).
+versions() {
+  [ -n "$COMMON" ] || return 0
+  git -C "$HARNESS" log --all --format= --raw --no-abbrev --no-renames -- "$1" |
+    awk -F'\t' '{ split($1, a, " "); print $2 "\t" a[4] }'
+}
+
+# is_version FILE REL VERSIONS: FILE equals the harness file REL now or in any commit.
+# hash-object --path applies the same line-ending rules as a checkout of REL.
+is_version() {
+  cmp -s "$1" "$HARNESS/$2" && return 0
+  h=$(git -C "$HARNESS" hash-object --path="$2" "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$3" | awk -F'\t' -v p="$2" -v h="$h" '$1 == p && $2 == h { f = 1 } END { exit !f }'
+}
+
+# harness_copy DEST REL: DEST is a plain copy the harness made (an older install
+# without the symlink right). A folder qualifies only when it holds files and
+# every one is a version of the matching harness file; anything else is the owner's.
+harness_copy() {
+  v=$(versions "$2")
+  if [ ! -d "$1" ]; then
+    is_version "$1" "$2" "$v"
+    return
+  fi
+  [ -z "$(find "$1" ! -type d ! -type f)" ] || return 1
+  files=$(cd "$1" && find . -type f | sed 's#^\./##')
+  [ -n "$files" ] || return 1
+  printf '%s\n' "$files" | while IFS= read -r f; do
+    is_version "$1/$f" "$2/$f" "$v" || exit 1
+  done
+}
+
 # link TARGET DEST REPLACE_REAL_FILE_POLICY(refuse|warn)
 link() {
   target=$1 dest=$2 policy=$3
-  if [ -L "$dest" ] && [ "$(readlink "$dest")" = "$target" ]; then
-    printf 'already linked %s -> %s\n' "$dest" "$target"
-    return
+  rel=${target#"$HARNESS"/}
+  if [ "$SYMLINKS" -eq 1 ]; then how=linked
+  elif [ -d "$target" ]; then how=junction
+  else how=copied
   fi
-  # A real file, or a link to something else that still exists, belongs to the owner.
-  if [ -e "$dest" ]; then
-    if [ "$policy" = refuse ]; then
-      printf 'refusing: %s already exists, move it away first\n' "$dest"
-      STATUS=1
-    else
-      printf 'warning: %s already exists, left untouched\n' "$dest"
+  if [ -L "$dest" ]; then
+    if same_path "$(readlink "$dest")" "$target"; then
+      printf 'already linked %s -> %s\n' "$dest" "$target"
+      return
     fi
-    return
+    # A link to something else that still exists belongs to the owner.
+    [ -e "$dest" ] && { owned "$dest" "$policy"; return; }
+  elif [ -e "$dest" ]; then
+    if [ "$how" = copied ] && [ -f "$dest" ] && cmp -s "$dest" "$target"; then
+      printf 'already copied %s from %s\n' "$dest" "$target"
+      return
+    fi
+    harness_copy "$dest" "$rel" || { owned "$dest" "$policy"; return; }
+    say "replacing $dest, an older copy of $target"
   fi
-  say "linked $dest -> $target"
-  if [ "$DRY" -eq 0 ]; then
-    mkdir -p "$(dirname "$dest")"
-    ln -sfn "$target" "$dest"
+  case $how in
+    linked) say "linked $dest -> $target" ;;
+    junction) say "junction $dest -> $target" ;;
+    copied) say "copied $dest from $target: rerun install.sh after a harness update, or turn on Developer Mode for real links" ;;
+  esac
+  [ "$DRY" -eq 0 ] || return 0
+  mkdir -p "$(dirname "$dest")"
+  if [ -L "$dest" ] || [ -e "$dest" ]; then rm -rf "$dest"; fi
+  case $how in
+    linked) ln -sfn "$target" "$dest" ;;
+    junction) node -e 'require("node:fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$target" "$dest" ;;
+    copied) cp "$target" "$dest" ;;
+  esac
+}
+
+# A real file, or a link to something else, belongs to the owner: never touched.
+owned() {
+  if [ "$2" = refuse ]; then
+    printf 'refusing: %s already exists, move it away first\n' "$1"
+    STATUS=1
+  else
+    printf 'warning: %s already exists, left untouched\n' "$1"
   fi
 }
 
