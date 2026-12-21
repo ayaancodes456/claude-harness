@@ -2,7 +2,7 @@ import { pathToFileURL as __pu } from "node:url";
 const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -222,19 +222,42 @@ describe('install.sh', () => {
   const freshHome = () => mkdtempSync(join(tmp, 'home-'));
   const cosHooks = (settings) =>
     (settings.hooks?.UserPromptSubmit ?? []).flatMap((g) => g.hooks).filter((h) => h.command.includes('cos.mjs'));
+  // The hook commands use forward slashes (Git Bash hands node C:/x/y); on POSIX this is MAIN.
+  const HARNESS = MAIN.replaceAll('\\', '/');
+  // Windows without the symlink right (no Developer Mode) cannot make symlinks.
+  let symlinks;
+  const symlinksWork = () => {
+    if (symlinks === undefined) {
+      const d = mkdtempSync(join(tmp, 'probe-'));
+      writeFileSync(join(d, 'f'), '');
+      try {
+        symlinkSync(join(d, 'f'), join(d, 'l'));
+        symlinks = true;
+      } catch {
+        symlinks = false;
+      }
+    }
+    return symlinks;
+  };
+  // A symlink where symlinks work. Without them a folder is a junction and a file an equal copy.
+  const assertInstalled = (dest, target) => {
+    if (symlinksWork() || statSync(target).isDirectory()) return assert.equal(readlinkSync(dest), target);
+    assert.equal(lstatSync(dest).isSymbolicLink(), false);
+    assert.deepEqual(readFileSync(dest), readFileSync(target));
+  };
 
   test('links the skills and CLAUDE.md and adds the hooks', () => {
     const home = freshHome();
     const r = install(home);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(readlinkSync(join(home, '.claude/skills/cos')), join(MAIN, 'skills/cos'));
-    assert.equal(readlinkSync(join(home, '.claude/skills/until-ready')), join(MAIN, 'skills/until-ready'));
+    assertInstalled(join(home, '.claude/skills/cos'), join(MAIN, 'skills/cos'));
+    assertInstalled(join(home, '.claude/skills/until-ready'), join(MAIN, 'skills/until-ready'));
     const stop = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')).hooks.Stop.flatMap((g) => g.hooks);
-    assert.deepEqual(stop, [{ type: 'command', command: `node "${MAIN}/gate/qa-gate.mjs"`, timeout: 1800 }]);
-    assert.equal(readlinkSync(join(home, '.claude/CLAUDE.md')), join(MAIN, 'global/CLAUDE.md'));
+    assert.deepEqual(stop, [{ type: 'command', command: `node "${HARNESS}/gate/qa-gate.mjs"`, timeout: 1800 }]);
+    assertInstalled(join(home, '.claude/CLAUDE.md'), join(MAIN, 'global/CLAUDE.md'));
     const hooks = cosHooks(JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')));
     assert.equal(hooks.length, 1);
-    assert.equal(hooks[0].command, `node "${MAIN}/cos.mjs" hook`);
+    assert.equal(hooks[0].command, `node "${HARNESS}/cos.mjs" hook`);
     assert.equal(hooks[0].timeout, 5);
   });
 
@@ -269,7 +292,7 @@ describe('install.sh', () => {
     const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
     assert.deepEqual(settings.hooks.Stop, [
       ...original.hooks.Stop,
-      { hooks: [{ type: 'command', command: `node "${MAIN}/gate/qa-gate.mjs"`, timeout: 1800 }] },
+      { hooks: [{ type: 'command', command: `node "${HARNESS}/gate/qa-gate.mjs"`, timeout: 1800 }] },
     ]);
     assert.equal(settings.model, 'x');
     assert.equal(cosHooks(settings).length, 1);
@@ -280,10 +303,13 @@ describe('install.sh', () => {
     const home = freshHome();
     mkdirSync(join(home, '.claude'));
     writeFileSync(join(home, 'dotfiles.md'), 'dotfiles');
-    symlinkSync(join(home, 'dotfiles.md'), join(home, '.claude/CLAUDE.md'));
+    // Without the symlink right, a hard link is how the owner links a file.
+    (symlinksWork() ? symlinkSync : linkSync)(join(home, 'dotfiles.md'), join(home, '.claude/CLAUDE.md'));
     const r = install(home);
     assert.equal(r.status, 0);
-    assert.equal(readlinkSync(join(home, '.claude/CLAUDE.md')), join(home, 'dotfiles.md'));
+    if (symlinksWork()) assert.equal(readlinkSync(join(home, '.claude/CLAUDE.md')), join(home, 'dotfiles.md'));
+    else assert.equal(statSync(join(home, '.claude/CLAUDE.md')).ino, statSync(join(home, 'dotfiles.md')).ino);
+    assert.equal(readFileSync(join(home, '.claude/CLAUDE.md'), 'utf8'), 'dotfiles');
   });
 
   test('replaces a cos hook that points at an old folder', () => {
@@ -293,7 +319,7 @@ describe('install.sh', () => {
     writeFileSync(join(home, '.claude/settings.json'), JSON.stringify(old));
     install(home);
     const hooks = cosHooks(JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')));
-    assert.deepEqual(hooks.map((h) => h.command), [`node "${MAIN}/cos.mjs" hook`]);
+    assert.deepEqual(hooks.map((h) => h.command), [`node "${HARNESS}/cos.mjs" hook`]);
   });
 
   test('refuses to replace a real skill directory', () => {
@@ -302,6 +328,18 @@ describe('install.sh', () => {
     const r = install(home);
     assert.notEqual(r.status, 0);
     assert.match(r.stdout, /refusing/);
+  });
+
+  test('replaces a plain copy of a skill and leaves an edited copy alone', () => {
+    const home = freshHome();
+    cpSync(join(MAIN, 'skills/cos'), join(home, '.claude/skills/cos'), { recursive: true });
+    cpSync(join(MAIN, 'skills/wiki'), join(home, '.claude/skills/wiki'), { recursive: true });
+    writeFileSync(join(home, '.claude/skills/wiki/mine.md'), 'mine');
+    const r = install(home);
+    assert.notEqual(r.status, 0);
+    assertInstalled(join(home, '.claude/skills/cos'), join(MAIN, 'skills/cos'));
+    assert.match(r.stdout, /refusing: .*skills[\\/]wiki already exists/);
+    assert.equal(readFileSync(join(home, '.claude/skills/wiki/mine.md'), 'utf8'), 'mine');
   });
 
   test('dry run changes nothing', () => {
