@@ -14,7 +14,7 @@
 //      that merge a PR, and GraphQL the wall can't read, are refused, so every PR merge goes through rule 3.
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks all Bash.
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';

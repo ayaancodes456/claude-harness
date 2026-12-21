@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 
 const CLI_TIMEOUT_MS = 15_000;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -39,7 +39,7 @@ function findExecutable(name, env) {
   const override = env[`${name.toUpperCase()}_BIN`];
   if (override) return existsSync(override) ? override : null;
   const home = env.HOME || homedir();
-  const dirs = [...String(env.PATH || '').split(':'), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const dirs = [...String(env.PATH || '').split(delimiter), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   const cached = (() => {
     try {
       const root = join(home, '.npm/_npx');

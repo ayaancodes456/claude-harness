@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { accessSync, constants as fsConstants, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, uptime as osUptime } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_DESKTOP_DIR, DEFAULT_PROJECTS_DIR, findPaused, markResumed } from './limits.mjs';
 import { USER_FILES } from './starter-update.mjs';
@@ -137,7 +137,7 @@ function parseArgs(argv) {
 export function findGh(env = process.env) {
   if (env.GH_BIN) return env.GH_BIN;
   const home = env.HOME || homedir();
-  const dirs = [...String(env.PATH || '').split(':'), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const dirs = [...String(env.PATH || '').split(delimiter), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   for (const dir of dirs.filter((d) => d && isAbsolute(d))) {
     const p = join(dir, 'gh');
     try {

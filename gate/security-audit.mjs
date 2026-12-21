@@ -18,7 +18,7 @@
 // Exit 0 pass, 1 fail, 2 could not run. Results are cached by diff, so a gate
 // retry with no code change costs nothing. CLAUDE_BIN overrides the binary.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from '../run.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, lstatSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';

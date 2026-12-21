@@ -2,7 +2,7 @@
 // A project wiki kept by the LLM, after Karpathy's "LLM Wiki" pattern.
 // This script only checks, copies raw sources in, finds pages and searches.
 // The LLM writes the pages. See wiki/WIKI.md for the schema.
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';

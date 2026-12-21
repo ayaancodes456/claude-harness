@@ -10,7 +10,7 @@
 // ~/.claude/harness-queue. A child of a holder has HARNESS_QUEUE_HELD=1 and
 // runs without taking a slot, so nested calls can't deadlock.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "../run.mjs";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
