@@ -1703,6 +1703,15 @@ describe('the walls review fixes', () => {
     }
     assert.equal(viaPs('Get-Content .env.ex*', repo, ruleDeps), null);
   });
+  test('a long glob or brace word is read fast and does not hide the rest of the line', () => {
+    for (const cmd of [`cat .${'*'.repeat(40)}z; git push upstream main`, `cat ${'{a,b}'.repeat(30)}; git push upstream main`, `cat ${'{a,b}'.repeat(20000)}; git push upstream main`, `cat .en[v-[]${'*'.repeat(20)}; git push upstream main`]) {
+      const t = Date.now();
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', /upstream/, cmd.slice(0, 40));
+      assert.ok(Date.now() - t < 1000, `${cmd.slice(0, 40)} took ${Date.now() - t} ms`);
+    }
+    for (const w of [`.env${'{,}'.repeat(5000)}`, '.EN[A-Z]', '.e[m-o]v', '.env.[a-z]*']) assert.match(viaBash(`cat ${w}`, repo, ruleDeps) ?? '', RULE9, w.slice(0, 40));
+    for (const w of ['.en[!v]', '.env.[0-9]x', `.${'*'.repeat(30)}q`]) assert.equal(viaBash(`cat ${w}`, repo, ruleDeps), null, w);
+  });
   test('rule 9: a form that prints no file content is allowed', () => {
     for (const cmd of ['grep -q KEY .env', 'grep --quiet KEY .env', 'grep --silent KEY .env', 'grep -c KEY .env', 'grep --count KEY .env', 'grep -l KEY .env', 'grep --files-with-matches KEY .env', 'grep -qi key .env', 'grep -rl KEY .env', 'rg -q KEY .env', 'grep -c KEY < .env', 'grep -q KEY .env && echo yes', 'wc -l <.env', 'wc -l < sub/.env.local']) {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
