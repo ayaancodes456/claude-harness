@@ -1566,6 +1566,7 @@ describe('rule 8: git commands that throw away work', () => {
       assert.match(viaBash(cmd, repo, { ...ruleDeps, unmergedFiles: () => [] }) ?? '', RULE8, cmd);
       assert.match(viaBash(cmd, repo, { ...ruleDeps, unmergedFiles: () => null }) ?? '', RULE8, `git fails: ${cmd}`);
     }
+    assert.match(viaBash('git checkout --theirs "h[1].txt"', repo, { ...ruleDeps, unmergedFiles: () => ['h[1].txt'] }) ?? '', RULE8, 'git reads the path as a glob');
     for (const cmd of ['git checkout --theirs .', 'git checkout --ours -- src', 'git checkout --theirs "*.js"', 'git checkout --theirs f README.md']) {
       assert.match(viaBash(cmd, repo, fUnmerged) ?? '', /name each conflicted file/, cmd);
     }
@@ -1772,11 +1773,16 @@ describe('the walls review fixes', () => {
     }
     for (const cmd of ['grep --ignore-case -q KEY .env', 'grep --regexp=KEY -q .env', 'grep -q --max-count=1 KEY .env', 'rg --hidden -l KEY .env']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
   });
-  test('rule 9: the value of a grep --exclude, --exclude-dir or --include, or an rg -g or --glob, is a name pattern and not a file it prints', () => {
-    for (const cmd of ["grep -rn API_KEY --exclude='.env*' .", 'grep -rn KEY --exclude=.env .', 'grep -rn KEY --exclude .env .', 'grep -rn KEY --exclude-dir=.env --include .env.local .', "rg KEY -g '!.env' .", 'rg KEY --glob .env .', 'rg KEY --glob=.env* .']) {
+  test('rule 9: the value of a grep --exclude or --exclude-dir, or a negated rg glob, leaves files out and is not a file it prints', () => {
+    for (const cmd of ["grep -rn API_KEY --exclude='.env*' .", 'grep -rn KEY --exclude=.env .', 'grep -rn KEY --exclude .env .', 'grep -rn KEY --exclude-dir=.env --include=*.js .', "rg KEY -g '!.env' .", "rg KEY --glob='!.env*' .", "rg KEY -g '*.js' .", 'grep -q --color KEY .env']) {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
     for (const cmd of ['grep --file=.env x', 'grep --exclude=x KEY .env', 'rg -g x KEY .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  });
+  test('rule 9: the value of a grep --include, or an rg glob that is not negated, picks the files it prints', () => {
+    for (const cmd of ['grep -rn API_KEY --include=.env .', 'grep -r API_KEY --include=".env*" .', 'grep -rn KEY --exclude-dir=.env --include .env.local .', 'rg API_KEY -g .env .', 'rg -g .env KEY', 'rg API_KEY --hidden -g ".env*" .', 'rg KEY --glob .env .', 'rg KEY --glob=.env* .', 'rg KEY -g.env .']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    }
   });
   test('rule 9: a reader whose output goes on to another command is still refused, and the deny names a load form that works', () => {
     for (const cmd of ["export $(grep -v '^#' .env | xargs)", 'export $(cat .env | xargs)', 'cat .env | xargs -I{} echo {}']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
