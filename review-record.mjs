@@ -12,6 +12,7 @@ export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'nit'];
 export const MAX_FINDINGS = 32;
 export const MAX_NITS = 5;
 export const MAX_TEXT = 4000;
+const MAX_BLOCK = 60000; // GitHub refuses a body or comment above 65,536 characters
 
 const KEYS = ['version', 'commit', 'base', 'reviewer', 'covers', 'verdict', 'scope', 'findings'];
 const FINDING_KEYS = ['severity', 'area', 'file', 'line', 'text'];
@@ -64,7 +65,9 @@ const BLOCK = /<!--\s*harness-review-record[ \t]*\r?\n([\s\S]*?)-->/g;
 /** The block to paste. `>` and `<` are escaped inside the JSON so a finding's text can't close the comment. */
 export function writeBlock(record) {
   const json = JSON.stringify(parseReview(record), null, 2).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-  return `<!-- harness-review-record\n${json}\n-->`;
+  const block = `<!-- harness-review-record\n${json}\n-->`;
+  assert(block.length <= MAX_BLOCK, `review record block is ${block.length} characters, over the ${MAX_BLOCK} limit: shorten the finding texts`);
+  return block;
 }
 
 /**
@@ -92,25 +95,31 @@ export function readBlocks(text) {
   return found;
 }
 
-const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the PR body or a comment';
+const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the PR body or a comment of the PR author or a trusted login';
 
 /**
- * The pr-check `review-record` line, from the records of the PR body and every comment.
- * @returns {{status: 'pass' | 'FAIL', note: string, reviewer?: string}}
+ * The pr-check `review-record` line, from the records of the PR body and of the comments by the PR author or a trusted login.
+ * A missing record, or one of an older commit, is a FLAG; a record or broken block that names the head can FAIL.
+ * @param {string[]} [trusted] logins whose comments count (compared without case), besides the PR author
+ * @returns {{status: 'pass' | 'FLAG' | 'FAIL', note: string}}
  */
-export function reviewRecordLine(pr, head) {
+export function reviewRecordLine(pr, head, trusted = []) {
   const h = typeof head === 'string' ? head.toLowerCase() : '';
-  if (!/^[0-9a-f]{40}$/.test(h)) return { status: 'FAIL', note: 'head commit unknown' };
-  const texts = [pr?.body, ...(Array.isArray(pr?.comments) ? pr.comments : []).map((c) => c?.body)];
-  const blocks = texts.flatMap(readBlocks);
-  if (!blocks.length) return { status: 'FAIL', note: `no review record: ${HOW_TO}` };
+  if (!/^[0-9a-f]{40}$/.test(h)) return { status: 'FLAG', note: 'head commit unknown' };
+  const allowed = new Set([pr?.author?.login, ...trusted].filter(Boolean).map((l) => String(l).toLowerCase()));
+  const comments = (Array.isArray(pr?.comments) ? pr.comments : []).filter((c) => allowed.has(String(c?.author?.login ?? '').toLowerCase()));
+  const blocks = [pr?.body, ...comments.map((c) => c?.body)].flatMap(readBlocks);
+  if (!blocks.length) return { status: 'FLAG', note: `no review record: ${HOW_TO}` };
   const mine = blocks.filter((b) => b.commit === h || (b.commit === null && b.error));
   const bad = mine.find((b) => b.error);
   if (bad) return { status: 'FAIL', note: `review record for ${h.slice(0, 7)} is invalid: ${bad.error}` };
   if (!mine.length) {
     const old = blocks.at(-1).commit;
-    return { status: 'FAIL', note: `the review is of ${old ? old.slice(0, 7) : 'another commit'}, the head is ${h.slice(0, 7)}: review the new commit` };
+    return { status: 'FLAG', note: `the review is of ${old ? old.slice(0, 7) : 'another commit'}, the head is ${h.slice(0, 7)}: review the new commit` };
   }
+  const base = pr?.baseRefName;
+  const wrongBase = base ? mine.find((b) => b.record.base !== base) : null;
+  if (wrongBase) return { status: 'FAIL', note: `review record for ${h.slice(0, 7)} is for base "${wrongBase.record.base}", the PR base is "${base}"` };
   const worst = mine.map((b) => b.record).find((r) => r.verdict !== 'pass' || r.scope !== 'pass');
   if (worst) {
     const hard = worst.findings.filter(blocking);
@@ -121,7 +130,7 @@ export function reviewRecordLine(pr, head) {
   }
   const r = mine.at(-1).record;
   const nits = r.findings.filter((f) => f.severity === 'nit').length;
-  return { status: 'pass', reviewer: r.reviewer, note: `typed review of ${h.slice(0, 7)} by ${r.reviewer}: ${r.covers.join(', ')}; ${r.findings.length} findings, ${nits} nits` };
+  return { status: 'pass', note: `typed review of ${h.slice(0, 7)} by ${r.reviewer}: ${r.covers.join(', ')}; ${r.findings.length} findings, ${nits} nits` };
 }
 
 // ---- CLI ----

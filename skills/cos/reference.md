@@ -154,10 +154,24 @@ The reviewer saves the JSON to a file, then runs
 `node <H>/cos.mjs review-record <file> --commit <head sha>`. It prints the
 block to paste into the PR body or a PR comment. It exits 1 and names the
 broken rule when the record is invalid. `pr-check` reads the record from the
-body and from every comment. Its `review-record` line passes only for a valid
-pass record of the current head commit. A worker writes the record, so the
-line proves shape and commit, not who wrote it. Only the signed marker
-(below) counts for auto-merge.
+PR body. It reads a comment only when the PR author or a trusted login wrote
+it. It ignores a block in any other comment: that block gives neither a pass
+nor a fail.
+
+The `review-record` line has three results:
+
+- `pass`: a valid pass record names the head commit and the PR's base branch.
+- `FLAG`: no record, or only records of older commits. A FLAG does not fail
+  `pr-check`. It blocks auto-merge only.
+- `FAIL`: a record of the head has findings, a scope fail or a wrong base, or
+  a block of the head is invalid. A block that does not parse and names no
+  commit also fails, when an allowed author wrote it.
+
+A findings record, or a broken block, for a commit stays on that commit. A
+later pass record of the same commit does not clear it. The fix is a new
+commit and a new review of it. A worker writes the record, so the line proves
+shape and commit, not who wrote it. Only the signed marker (below) and a
+`pass` line together make a PR eligible for auto-merge.
 
 ## PR steward
 
@@ -173,6 +187,7 @@ key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands aw
 review counts for its own commit, and with no key nothing auto-merges.
 `pr-marker review --record` takes the commit, base, verdict, scope and reviewer
 from a valid review record, then prints the marker line and the record block.
+A block longer than 60,000 characters is refused: shorten the finding texts.
 
 `pr-check` prints a `required-checks` line. A project names its CI jobs in
 `requiredChecks` in `projects.json` (`resolveRequiredChecks` in
