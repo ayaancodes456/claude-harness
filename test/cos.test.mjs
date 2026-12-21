@@ -270,6 +270,8 @@ describe('install.sh', () => {
     const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
     assert.equal(cosHooks(settings).length, 1);
     assert.equal(settings.hooks.Stop.flatMap((g) => g.hooks).length, 1);
+    // The first run wrote settings.json, so it is not from before the install.
+    assert.equal(existsSync(join(home, '.claude/settings.json.before-harness')), false);
   });
 
   test('leaves a real CLAUDE.md untouched', () => {
