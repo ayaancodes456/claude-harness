@@ -56,6 +56,7 @@ link "$HARNESS/skills/wiki" "$CLAUDE_DIR/skills/wiki" refuse
 link "$HARNESS/skills/until-ready" "$CLAUDE_DIR/skills/until-ready" refuse
 link "$HARNESS/skills/security-audit" "$CLAUDE_DIR/skills/security-audit" refuse
 link "$HARNESS/skills/scope-review" "$CLAUDE_DIR/skills/scope-review" refuse
+link "$HARNESS/skills/acme-verify" "$CLAUDE_DIR/skills/acme-verify" refuse
 # Vendored emilkowalski/skills (MIT): one link per skill folder.
 for d in "$HARNESS"/skills/vendor/emilkowalski/*/; do
   [ -f "${d}SKILL.md" ] || continue
