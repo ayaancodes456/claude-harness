@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const HOOK = join(ROOT, 'walls.mjs');
-const { splitCommands, decide, main, realDeps } = await import(__u(HOOK));
+const { splitCommands, decide: decideRaw, main, realDeps } = await import(__u(HOOK));
 const { goLiveVerdict } = await import(__u(join(ROOT, 'ready.mjs')));
 const { loadRegistry } = await import(__u(join(ROOT, 'cos.mjs')));
 const { parseOps } = await import(__u(join(ROOT, 'ops.mjs')));
@@ -20,6 +20,14 @@ let repo;
 let fakeGh;
 let fakeVercel;
 const MINE = 'acme/widgets';
+
+// Bash reads a backslash as an escape, so a command must name a Windows folder the Git Bash
+// way (/c/Users/...), as Claude Code's commands do. A raw C:\Users\... path is a POSIX-only habit.
+const bash = (cmd) =>
+  process.platform === 'win32' && tmp
+    ? cmd.replace(new RegExp(`${tmp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\s'"\`;&|()<>]*`, 'gi'), (p) => p.replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`).replaceAll('\\', '/'))
+    : cmd;
+const decide = (cmd, ...rest) => decideRaw(bash(cmd), ...rest);
 
 const sh = (cwd, ...args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -71,7 +79,7 @@ function hook(command, { cwd = repo, pr, stdin } = {}) {
     writeFileSync(file, JSON.stringify(pr));
     env.FAKE_PR = file;
   }
-  const input = stdin ?? JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd });
+  const input = stdin ?? JSON.stringify({ tool_name: 'Bash', tool_input: { command: bash(command) }, cwd });
   const r = spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', env });
   assert.equal(r.status, 0, `hook exits 0 (stderr: ${r.stderr})`);
   if (!r.stdout) return null;
@@ -1339,5 +1347,57 @@ describe('git push to a public branch', () => {
     runs('git checkout main && git pull && git checkout feature && git push');
     refused('git checkout feature && git checkout main && git push');
     refused('git checkout notes.txt && git push');
+  });
+});
+
+describe('Git Bash folder words on Windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  // The live wall once read `cd /c/Users/...` as C:\c\Users\... and refused a `gh pr list` there.
+  // Each spy records the folders the wall asked about.
+  const spy = () => {
+    const seen = new Set();
+    const deps = {
+      ...realDeps,
+      originUrl: (dir) => (seen.add(dir), `https://github.com/${MINE}.git`),
+      branch: (dir) => (seen.add(dir), 'feature'),
+      config: () => null,
+      linked: (dir) => (seen.add(dir), false),
+    };
+    return { seen, deps };
+  };
+  const folders = (cmd, cwd) => {
+    const { seen, deps } = spy();
+    const reason = decideRaw(cmd, cwd, deps);
+    return { reason, seen: [...seen] };
+  };
+
+  test('cd and pushd read /c/... as C:\\...', () => {
+    for (const cmd of [`cd /c/Users/me/proj && gh pr list -R ${MINE}`, `pushd /c/Users/me/proj && gh pr list -R ${MINE}`]) {
+      assert.deepEqual(folders(cmd, 'D:\\elsewhere'), { reason: null, seen: ['C:\\Users\\me\\proj'] }, cmd);
+    }
+  });
+
+  test('env -C and --cwd read /c/... as C:\\...', () => {
+    assert.deepEqual(folders('env -C /c/Users/me/site vercel deploy', 'D:\\x').seen, ['C:\\Users\\me\\site']);
+    assert.deepEqual(folders('vercel deploy --cwd /c/Users/me/site', 'D:\\x').seen, ['C:\\Users\\me\\site']);
+  });
+
+  test('git -C reads another drive letter, and a bare /d is its root', () => {
+    assert.deepEqual(folders('git -C /d/work/app push', 'C:\\x'), { reason: null, seen: ['D:\\work\\app'] });
+    assert.deepEqual(folders('cd /d && git push', 'C:\\x').seen, ['D:\\']);
+  });
+
+  test('~ is HOME and /tmp is the temp folder, as Git Bash has them', () => {
+    const was = process.env.HOME;
+    try {
+      process.env.HOME = 'C:\\Users\\me';
+      assert.deepEqual(folders('cd ~/proj && git push', 'D:\\x').seen, ['C:\\Users\\me\\proj']);
+    } finally {
+      process.env.HOME = was;
+    }
+    assert.deepEqual(folders('cd /tmp/x && git push', 'D:\\x').seen, [join(tmpdir(), 'x')]);
+  });
+
+  test('a relative word still joins the current folder', () => {
+    assert.deepEqual(folders('cd sub && git push', 'C:\\work').seen, ['C:\\work\\sub']);
   });
 });
