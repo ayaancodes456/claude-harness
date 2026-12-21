@@ -104,6 +104,16 @@ describe('Windows resolution', { skip: !WIN && 'Windows only' }, () => {
     assert.throws(() => realpathSync(marker), { code: 'ENOENT' });
   });
 
+  test('an argument with a line break is refused, since cmd.exe would drop what follows it', () => {
+    const bin = join(tmp, 'linebreak');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'shim.cmd'), `@"${process.execPath}" "${echoJs}" %*\r\n`);
+    for (const arg of ['a\nb', 'a\r\nb', 'a\rb']) {
+      assert.throws(() => spawnSync('shim', [arg, 'tail'], { env: pathEnv(bin), encoding: 'utf8' }), /line break/);
+    }
+    assert.deepEqual(argsOf(spawnSync(process.execPath, [echoJs, 'a\nb', 'tail'], { encoding: 'utf8' })), ['a\nb', 'tail']);
+  });
+
   test('PATHEXT extensions come before the bare name, dir by dir', () => {
     const first = join(tmp, 'order-1');
     const second = join(tmp, 'order-2');
