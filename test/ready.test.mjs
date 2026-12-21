@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadRegistry } from '../cos.mjs';
@@ -11,6 +11,8 @@ import { RUNBOOK_HEADINGS, blocksGoLive, findProject, goLiveBlockMessage, goLive
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..');
 const TEMPLATE = readFileSync(join(ROOT, 'templates', 'runbook.md'), 'utf8');
 const W = 'x: projects[0]';
+// Fixture paths in the OS's own absolute form: the code under test resolves paths natively.
+const P = (p) => resolve(p);
 
 const full = {
   backup: { where: 'nightly dump on this Mac', lastRestoreTest: '2026-12-01' },
@@ -19,9 +21,9 @@ const full = {
   live: 'no',
   realData: 'yes',
 };
-const project = (ops = full, id = 'demo') => ({ id, name: 'Demo', checkouts: ['/work/demo', '/work/demo-hosted'], aliases: ['demo app'], ops: parseOps(ops, W) });
+const project = (ops = full, id = 'demo') => ({ id, name: 'Demo', checkouts: [P('/work/demo'), P('/work/demo-hosted')], aliases: ['demo app'], ops: parseOps(ops, W) });
 const fsWith = (files) => ({ exists: (p) => p in files, read: (p) => files[p] });
-const GOOD_FS = fsWith({ '/work/demo-hosted/docs/runbook.md': TEMPLATE });
+const GOOD_FS = fsWith({ [P('/work/demo-hosted/docs/runbook.md')]: TEMPLATE });
 const by = (lines, n) => lines.find((l) => l.name.startsWith(n));
 
 describe('readyLines', () => {
@@ -31,7 +33,7 @@ describe('readyLines', () => {
     assert.ok(readyOk(lines), JSON.stringify(lines));
     assert.match(by(lines, '1').note, /last restore test 2026-12-01/);
     assert.match(by(lines, '2').note, /Telegram bot.*2026-12-02/);
-    assert.match(by(lines, '4').note, /demo-hosted\/docs\/runbook\.md/);
+    assert.equal(by(lines, '4').note, P('/work/demo-hosted/docs/runbook.md'));
   });
   test('an empty ops block fails every line', () => {
     const lines = readyLines(project({}), GOOD_FS);
@@ -62,21 +64,21 @@ describe('readyLines', () => {
   test('runbook: missing path, missing file, missing headings, absolute path', () => {
     assert.match(by(readyLines(project({ ...full, runbook: null }), GOOD_FS), '4').note, /templates\/runbook\.md/);
     assert.match(by(readyLines(project(), fsWith({})), '4').note, /not found in any checkout/);
-    const thin = by(readyLines(project(), fsWith({ '/work/demo/docs/runbook.md': '# Runbook\n\n## Who to tell\n' })), '4');
+    const thin = by(readyLines(project(), fsWith({ [P('/work/demo/docs/runbook.md')]: '# Runbook\n\n## Who to tell\n' })), '4');
     assert.equal(thin.status, 'FAIL');
     assert.match(thin.note, /take the site down safely, restore, roll back, rotate a key/);
-    const abs = project({ ...full, runbook: '/work/demo/docs/abs.md' });
-    assert.equal(by(readyLines(abs, fsWith({ '/work/demo/docs/abs.md': TEMPLATE })), '4').status, 'PASS');
+    const abs = project({ ...full, runbook: P('/work/demo/docs/abs.md') });
+    assert.equal(by(readyLines(abs, fsWith({ [P('/work/demo/docs/abs.md')]: TEMPLATE })), '4').status, 'PASS');
   });
   test('a runbook outside every checkout fails, by absolute path or ..', () => {
-    const out = by(readyLines(project({ ...full, runbook: '/elsewhere/rb.md' }), fsWith({ '/elsewhere/rb.md': TEMPLATE })), '4');
+    const out = by(readyLines(project({ ...full, runbook: P('/elsewhere/rb.md') }), fsWith({ [P('/elsewhere/rb.md')]: TEMPLATE })), '4');
     assert.equal(out.status, 'FAIL');
     assert.match(out.note, /outside this project's checkouts/);
-    const up = by(readyLines(project({ ...full, runbook: '../secret/rb.md' }), fsWith({ '/work/secret/rb.md': TEMPLATE })), '4');
+    const up = by(readyLines(project({ ...full, runbook: '../secret/rb.md' }), fsWith({ [P('/work/secret/rb.md')]: TEMPLATE })), '4');
     assert.match(up.note, /outside this project's checkouts/);
   });
   test('a symlink pointing outside the checkout fails', () => {
-    const fs = { ...fsWith({ '/work/demo/docs/runbook.md': TEMPLATE }), real: (p) => (p === '/work/demo/docs/runbook.md' ? '/elsewhere/rb.md' : p) };
+    const fs = { ...fsWith({ [P('/work/demo/docs/runbook.md')]: TEMPLATE }), real: (p) => (p === P('/work/demo/docs/runbook.md') ? P('/elsewhere/rb.md') : p) };
     assert.match(by(readyLines(project(), fs), '4').note, /outside/);
   });
   test('dates must be real calendar dates, written YYYY-MM-DD, not in the future', () => {
@@ -86,7 +88,7 @@ describe('readyLines', () => {
     assert.equal(by(readyLines(project({ ...full, backup: { ...full.backup, lastRestoreTest: '2026-02-28' } }), GOOD_FS), '1').status, 'PASS');
   });
   test('projectForFolder ignores case on macOS', { skip: process.platform !== 'darwin' }, () => {
-    assert.equal(projectForFolder([project()], '/WORK/Demo/app').id, 'demo');
+    assert.equal(projectForFolder([project()], P('/WORK/Demo/app')).id, 'demo');
   });
   test('headings in plain text, not heading lines, do not count', () => {
     assert.equal(missingHeadings('who to tell\ntake the site down\nrestore\nroll back\nrotate a key').length, 5);
@@ -128,25 +130,25 @@ describe('render and lookup', () => {
   });
   test('projectForFolder maps a folder inside any checkout, not a sibling with the same prefix', () => {
     const list = [project()];
-    assert.equal(projectForFolder(list, '/work/demo').id, 'demo');
-    assert.equal(projectForFolder(list, '/work/demo/app/sub').id, 'demo');
-    assert.equal(projectForFolder(list, '/work/demo-hosted').id, 'demo');
-    assert.equal(projectForFolder(list, '/work/demo2'), null);
+    assert.equal(projectForFolder(list, P('/work/demo')).id, 'demo');
+    assert.equal(projectForFolder(list, P('/work/demo/app/sub')).id, 'demo');
+    assert.equal(projectForFolder(list, P('/work/demo-hosted')).id, 'demo');
+    assert.equal(projectForFolder(list, P('/work/demo2')), null);
     assert.equal(projectForFolder(list, null), null);
   });
 });
 
 describe('goLiveVerdict', () => {
   test('not live + real data: asks ready; live, unknown or unmapped: no rule', () => {
-    assert.equal(goLiveVerdict([project()], '/work/demo', GOOD_FS).ok, true);
-    assert.equal(goLiveVerdict([project()], '/work/demo', fsWith({})).ok, false);
-    assert.equal(goLiveVerdict([project({ ...full, live: 'yes' })], '/work/demo', fsWith({})), null);
-    assert.equal(goLiveVerdict([project({ ...full, live: ASK })], '/work/demo', fsWith({})), null);
-    assert.equal(goLiveVerdict([project({ ...full, realData: ASK })], '/work/demo', fsWith({})), null);
-    assert.equal(goLiveVerdict([project()], '/somewhere/else', fsWith({})), null);
+    assert.equal(goLiveVerdict([project()], P('/work/demo'), GOOD_FS).ok, true);
+    assert.equal(goLiveVerdict([project()], P('/work/demo'), fsWith({})).ok, false);
+    assert.equal(goLiveVerdict([project({ ...full, live: 'yes' })], P('/work/demo'), fsWith({})), null);
+    assert.equal(goLiveVerdict([project({ ...full, live: ASK })], P('/work/demo'), fsWith({})), null);
+    assert.equal(goLiveVerdict([project({ ...full, realData: ASK })], P('/work/demo'), fsWith({})), null);
+    assert.equal(goLiveVerdict([project()], P('/somewhere/else'), fsWith({})), null);
   });
   test('the block message lists each failing line and says what to do', () => {
-    const msg = goLiveBlockMessage(goLiveVerdict([project({ ...full, backup: {} })], '/work/demo', GOOD_FS), '`vercel deploy --prod`');
+    const msg = goLiveBlockMessage(goLiveVerdict([project({ ...full, backup: {} })], P('/work/demo'), GOOD_FS), '`vercel deploy --prod`');
     assert.match(msg, /1 backup: no backup recorded/);
     assert.match(msg, /Telegram alerts: owner steps/);
     assert.match(msg, /cos\.mjs ready demo/);
