@@ -24,13 +24,21 @@
 // The gate is per session: state lives in <main checkout>/.claude/loop/
 // <session id>.json, written by until-ready.mjs, and names the folder the work
 // is in (the main checkout or a worktree). Sessions without it stop normally.
+//
+// A lock (<state file>.lock, the pid of the run) allows one run per session. A
+// hook that finds the lock held waits for it, up to GATE_LOCK_WAIT_MS (5 min).
+// When the holder wrote a verdict, the hook repeats it. When the holder ended
+// with none, the hook runs the gate. When the holder still runs, the hook
+// blocks: a held lock is never a pass. A lock of a dead pid, or older than
+// 35 min, is stale and taken. A signal exits 2, which blocks the stop.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
 
@@ -51,11 +59,53 @@ if (!input.session_id || !existsSync(stateFile)) process.exit(0);
 
 const deadFile = `${stateFile.replace(/\.json$/, "")}.deadends.md`;
 const markerFile = `${stateFile.replace(/\.json$/, "")}.pstack.json`;
-const state = JSON.parse(readFileSync(stateFile, "utf8"));
-const block = (reason) => {
-  writeFileSync(stateFile, JSON.stringify(state, null, 2));
+const say = (reason) => {
   console.log(JSON.stringify({ decision: "block", reason }));
   process.exit(0);
+};
+
+const lock = `${stateFile}.lock`;
+let ownLock = false;
+let server = null;
+process.on("exit", () => {
+  if (server) try { process.kill(-server.pid); } catch {}
+  if (ownLock) rmSync(lock, { force: true });
+});
+// Exit 1 would let the stop pass; exit 2 blocks it.
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => {
+  writeSync(2, `Gate: stopped by ${sig} before a verdict. The gate has not passed and no try was used. End your turn again and the gate reruns.\n`);
+  process.exit(2);
+});
+
+// One run per stop, even if a project hook and the global hook both fire.
+// More than the hook's 1800 s timeout, so a live pid this old is a reused pid.
+const LOCK_STALE_MS = 35 * 60_000;
+const LOCK_WAIT_MS = Number(process.env.GATE_LOCK_WAIT_MS) || 5 * 60_000;
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const takeLock = () => {
+  try { writeFileSync(lock, String(process.pid), { flag: "wx" }); return (ownLock = true); }
+  catch (e) { if (e.code === "EEXIST") return false; throw e; }
+};
+const waitEnds = Date.now() + LOCK_WAIT_MS;
+let heldSince = 0;
+while (!takeLock()) {
+  let pid, takenAt;
+  try { pid = Number(readFileSync(lock, "utf8")); takenAt = statSync(lock).mtimeMs; } catch (e) { if (e.code === "ENOENT") continue; throw e; }
+  // An empty lock is a holder between create and write: treat it as live.
+  if (Date.now() - takenAt > LOCK_STALE_MS || (pid > 0 && !alive(pid))) { rmSync(lock, { force: true }); continue; }
+  heldSince ||= takenAt;
+  if (Date.now() >= waitEnds) say(`Gate: an earlier gate run for this session (pid ${pid}) still works after ${Math.round(LOCK_WAIT_MS / 1000)}s. The gate has not passed and no try was used. End your turn again: the gate then repeats that run's verdict or reruns.`);
+  await sleep(250);
+}
+
+if (!existsSync(stateFile)) process.exit(0);
+const state = JSON.parse(readFileSync(stateFile, "utf8"));
+// The run we waited for gave this stop its verdict.
+if (heldSince && Date.parse(state.verdict?.at) >= Math.floor(heldSince)) say(state.verdict.reason);
+const block = (reason) => {
+  state.verdict = { at: new Date().toISOString(), reason };
+  writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  say(reason);
 };
 
 // The turn after a pass or a give-up is Claude's report. Let it end.
@@ -65,24 +115,6 @@ if (state.done) {
   rmSync(stateFile, { force: true });
   process.exit(0);
 }
-
-// One run per stop, even if a project hook and the global hook both fire.
-// A lock left by a run that was killed (hook timeout) names a dead pid: take it.
-const lock = `${stateFile}.lock`;
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const takeLock = () => { try { writeFileSync(lock, String(process.pid), { flag: "wx" }); return true; } catch { return false; } };
-if (!takeLock()) {
-  const holder = Number(readFileSync(lock, "utf8"));
-  if (holder && alive(holder)) process.exit(0);
-  rmSync(lock, { force: true });
-  if (!takeLock()) process.exit(0);
-}
-let server = null;
-process.on("exit", () => {
-  if (server) try { process.kill(-server.pid); } catch {}
-  rmSync(lock, { force: true });
-});
-for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => process.exit(1));
 
 const dir = state.dir;
 const configFile = join(dir, ".claude", "gate.json");
