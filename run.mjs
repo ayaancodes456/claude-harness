@@ -122,6 +122,9 @@ function plan(cmd, args = [], options = {}) {
   const r = resolveCommand(cmd, options.env ?? process.env);
   if (!r) return [cmd, args, options];
   if (!r.viaCmd) return [r.file, [...r.prefix, ...args], options];
+  // cmd.exe stops reading its command line at a line break: the rest of the arguments would be dropped without an error.
+  const broken = args.find((x) => /[\r\n]/.test(String(x)));
+  if (broken !== undefined) throw new TypeError(`${r.file} is a batch file, and an argument for it holds a line break, which cmd.exe cannot pass on`);
   const line = [r.file.replace(CMD_META, '^$1'), ...args.map(cmdArg)].join(' ');
   const env = options.env ?? process.env;
   const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || 'cmd.exe';
