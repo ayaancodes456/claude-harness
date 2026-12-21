@@ -1,0 +1,155 @@
+// The typed review record: a JSON verdict a reviewer writes for one commit. Shape and rules follow `review()` in
+// agent-engineering-harness/lib/contracts.mjs; the finding evidence follows skills/security-audit/report-schema.json.
+// `parseReview` is the one place that checks a record: code after it trusts the result.
+//
+//   cos.mjs review-record <file.json> [--commit <sha>]   validate a record and print the block to paste into the PR
+//   cos.mjs pr-marker review --record <file.json>        the signed marker (auto-merge path) from a record
+import { readFileSync } from 'node:fs';
+
+export const MODEL_NAMES = ['opus', 'sonnet', 'haiku', 'fable', 'gpt', 'codex', 'gemini'];
+export const AREAS = ['correctness', 'scope', 'security'];
+export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'nit'];
+export const MAX_FINDINGS = 32;
+export const MAX_NITS = 5;
+export const MAX_TEXT = 4000;
+
+const KEYS = ['version', 'commit', 'base', 'reviewer', 'covers', 'verdict', 'scope', 'findings'];
+const FINDING_KEYS = ['severity', 'area', 'file', 'line', 'text'];
+const REVIEWER = new RegExp(`^(?:${MODEL_NAMES.join('|')})(?:[-.][a-z0-9.-]+)?$`, 'i');
+const blocking = (f) => f.severity === 'critical' || f.severity === 'high';
+
+function assert(ok, message) {
+  if (!ok) throw new Error(message);
+}
+
+function exactKeys(value, keys, label) {
+  assert(value && typeof value === 'object' && !Array.isArray(value), `${label}: expected an object`);
+  const unknown = Object.keys(value).filter((k) => !keys.includes(k));
+  assert(!unknown.length, `${label}: unknown key "${unknown[0]}"`);
+  const missing = keys.filter((k) => !Object.hasOwn(value, k));
+  assert(!missing.length, `${label}: missing key "${missing[0]}"`);
+}
+
+/** @returns the record, or throws one clear message. */
+export function parseReview(value) {
+  exactKeys(value, KEYS, 'review');
+  assert(value.version === 1, 'review: version must be 1');
+  assert(typeof value.commit === 'string' && /^[0-9a-f]{40}$/i.test(value.commit), 'review: commit must be the full 40-hex sha');
+  assert(typeof value.base === 'string' && /^\S+$/.test(value.base), 'review: base must be a non-empty branch name with no spaces');
+  assert(typeof value.reviewer === 'string' && REVIEWER.test(value.reviewer), `review: reviewer must name a model (${MODEL_NAMES.join(', ')})`);
+  assert(Array.isArray(value.covers) && value.covers.every((a) => AREAS.includes(a)) && AREAS.every((a) => value.covers.includes(a)), `review: covers must include ${AREAS.join(', ')}`);
+  assert(['pass', 'findings'].includes(value.verdict), 'review: verdict must be "pass" or "findings"');
+  assert(['pass', 'fail'].includes(value.scope), 'review: scope must be "pass" or "fail"');
+  assert(Array.isArray(value.findings) && value.findings.length <= MAX_FINDINGS, `review: findings must be a list of at most ${MAX_FINDINGS}`);
+  value.findings.forEach((f, i) => {
+    const at = `review: finding ${i + 1}`;
+    exactKeys(f, FINDING_KEYS, at);
+    assert(SEVERITIES.includes(f.severity), `${at}: severity must be one of ${SEVERITIES.join(', ')}`);
+    assert(AREAS.includes(f.area), `${at}: area must be one of ${AREAS.join(', ')}`);
+    assert(typeof f.file === 'string' && f.file.trim() !== '' && !/^([/\\]|[A-Za-z]:)/.test(f.file) && !f.file.split(/[/\\]/).includes('..'), `${at}: file must be a relative path`);
+    assert(Number.isInteger(f.line) && f.line >= 1, `${at}: line must be an integer of 1 or more`);
+    assert(typeof f.text === 'string' && f.text.trim() !== '' && f.text.length <= MAX_TEXT, `${at}: text must be 1 to ${MAX_TEXT} characters`);
+  });
+  const nits = value.findings.filter((f) => f.severity === 'nit').length;
+  assert(nits <= MAX_NITS, `review: at most ${MAX_NITS} nits, found ${nits}`);
+  assert(value.verdict !== 'pass' || !value.findings.some(blocking), 'review: a high or critical finding blocks verdict "pass"');
+  assert(value.scope !== 'pass' || !value.findings.some((f) => blocking(f) && f.area === 'scope'), 'review: a high or critical scope finding blocks scope "pass"');
+  return value;
+}
+
+// ---- the block inside a PR body or comment ----
+
+const BLOCK = /<!--\s*harness-review-record[ \t]*\r?\n([\s\S]*?)-->/g;
+
+/** The block to paste. `>` and `<` are escaped inside the JSON so a finding's text can't close the comment. */
+export function writeBlock(record) {
+  const json = JSON.stringify(parseReview(record), null, 2).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return `<!-- harness-review-record\n${json}\n-->`;
+}
+
+/**
+ * Every record block in `text`, in order: {record} when valid, {error, commit} when not.
+ * `commit` is the sha the block names (from its JSON, else the first 40-hex run in it), or null.
+ */
+export function readBlocks(text) {
+  const found = [];
+  for (const m of String(text ?? '').matchAll(BLOCK)) {
+    const raw = m[1];
+    let value;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      found.push({ error: 'review record is not valid JSON', commit: raw.match(/\b[0-9a-f]{40}\b/i)?.[0].toLowerCase() ?? null });
+      continue;
+    }
+    const commit = typeof value?.commit === 'string' ? value.commit.toLowerCase() : null;
+    try {
+      found.push({ record: parseReview(value), commit });
+    } catch (e) {
+      found.push({ error: e.message, commit });
+    }
+  }
+  return found;
+}
+
+const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the PR body or a comment';
+
+/**
+ * The pr-check `review-record` line, from the records of the PR body and every comment.
+ * @returns {{status: 'pass' | 'FAIL', note: string, reviewer?: string}}
+ */
+export function reviewRecordLine(pr, head) {
+  const h = typeof head === 'string' ? head.toLowerCase() : '';
+  if (!/^[0-9a-f]{40}$/.test(h)) return { status: 'FAIL', note: 'head commit unknown' };
+  const texts = [pr?.body, ...(Array.isArray(pr?.comments) ? pr.comments : []).map((c) => c?.body)];
+  const blocks = texts.flatMap(readBlocks);
+  if (!blocks.length) return { status: 'FAIL', note: `no review record: ${HOW_TO}` };
+  const mine = blocks.filter((b) => b.commit === h || (b.commit === null && b.error));
+  const bad = mine.find((b) => b.error);
+  if (bad) return { status: 'FAIL', note: `review record for ${h.slice(0, 7)} is invalid: ${bad.error}` };
+  if (!mine.length) {
+    const old = blocks.at(-1).commit;
+    return { status: 'FAIL', note: `the review is of ${old ? old.slice(0, 7) : 'another commit'}, the head is ${h.slice(0, 7)}: review the new commit` };
+  }
+  const worst = mine.map((b) => b.record).find((r) => r.verdict !== 'pass' || r.scope !== 'pass');
+  if (worst) {
+    const hard = worst.findings.filter(blocking);
+    const first = hard[0] ?? worst.findings[0];
+    const where = first ? `; first: ${first.file}:${first.line}` : '';
+    const why = worst.scope === 'fail' ? 'scope fail' : 'findings';
+    return { status: 'FAIL', note: `typed review of ${h.slice(0, 7)} by ${worst.reviewer}: ${why}, ${hard.length} high/critical${where}` };
+  }
+  const r = mine.at(-1).record;
+  const nits = r.findings.filter((f) => f.severity === 'nit').length;
+  return { status: 'pass', reviewer: r.reviewer, note: `typed review of ${h.slice(0, 7)} by ${r.reviewer}: ${r.covers.join(', ')}; ${r.findings.length} findings, ${nits} nits` };
+}
+
+// ---- CLI ----
+
+/** Reads and validates a record file. Throws one message. */
+export function loadRecord(file) {
+  let value;
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`cannot read a JSON record from ${file}: ${e.message}`);
+  }
+  return parseReview(value);
+}
+
+/** `cos.mjs review-record <file.json> [--commit <sha>]`: prints the block; exit 1 with the reason when the record is invalid. */
+export function runReviewRecord(args, { out = console.log, err = console.error } = {}) {
+  try {
+    const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--commit');
+    const ci = args.indexOf('--commit');
+    const commit = ci >= 0 ? args[ci + 1] : null;
+    if (!file || (ci >= 0 && !commit)) throw new Error('usage: cos.mjs review-record <file.json> [--commit <sha>]');
+    const record = loadRecord(file);
+    if (commit && record.commit.toLowerCase() !== commit.toLowerCase()) throw new Error(`the record names commit ${record.commit}, not ${commit}`);
+    out(writeBlock(record));
+    return 0;
+  } catch (e) {
+    err(`review-record: ${e.message}`);
+    return 1;
+  }
+}

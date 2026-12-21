@@ -96,6 +96,14 @@ one last line: "Scope review: pass" when there are no findings, or
 "Scope review: fail" otherwise.
 ```
 
+For a code PR, the reviewer also records the verdict in the review record
+(JSON; the shape is in `<H>/skills/cos/reference.md`, "Review record"). Each
+scope finding there has `area` `scope`, and cites a file and a line of the
+deliverable. "Scope review: fail" sets `scope` to `fail`. A high or critical
+scope finding must have `scope` `fail`. The reviewer runs `node <H>/cos.mjs
+review-record <file> --commit <head sha>` and returns the block it prints.
+For a doc, artifact or email, the last line is the whole verdict.
+
 Use the strongest model for plans, hiring, money, people and anything the
 owner will send on to someone else; a fast model is fine for a small code
 change.
@@ -106,5 +114,6 @@ change.
   facts with marked blanks, add the questions), then run the review again on
   the new version. Never present a failed deliverable as done.
 - **Pass:** paste the reviewer's verdict into the "Scope review" line with
-  the reviewer and model, and put the open questions at the top of the
+  the reviewer and model (for a code PR, paste the record block into the PR
+  body too), and put the open questions at the top of the
   report so the owner sees them first.

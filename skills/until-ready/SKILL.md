@@ -81,6 +81,11 @@ both again. It fails like any other step. Delegate code-writing to
 a "## pstack checklist" with five ticked items (`poteto-mode loaded`,
 `Design: ...`, `deslop: ...`, `no-comments: ...`, `Independent review:
 <reviewer>, <model>`), and `cos.mjs pr-check` fails a body without it.
+The independent reviewer writes a review record too (JSON; the shape is in
+`~/Projects/claude-harness/skills/cos/reference.md`, "Review record"). Check
+it with `node ~/Projects/claude-harness/cos.mjs review-record <file> --commit
+<head sha>` and paste the block it prints into the PR body. `pr-check` fails
+without a valid pass record for the head commit.
 
 Workers never set `GATE_PSTACK=off`; it is only the Codex gate's switch.
 
@@ -90,8 +95,10 @@ The Stop hook runs the project's checks. It can take a few minutes.
   a pass rule to get through.
 - **It passes:** get an independent scope review of the work (the
   `scope-review` skill, `~/Projects/claude-harness/skills/scope-review/SKILL.md`)
-  beside the code review, and fix what it finds until it passes. Commit,
-  then `git push -u origin task/<slug>` and `gh pr create --base <base>
+  beside the code review, and fix what it finds until it passes. Commit. Then
+  get a review record for that final commit (a record names one commit, so
+  review after the last commit) and add its block to the PR body. Then
+  `git push -u origin task/<slug>` and `gh pr create --base <base>
   --fill-first` with a body: the goal, the "Asked vs delivered" section in
   that skill's shape, what changed, decisions you made, the QA lines the
   hook gave you. Run `node ~/Projects/claude-harness/scope-check.mjs

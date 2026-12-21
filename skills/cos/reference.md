@@ -119,6 +119,46 @@ For a repo with no CI at all, `pr-check` says to rerun with
 file is gitignored) holds optional settings. `DEFAULT_CONFIG` in
 `H/cos-tools.mjs` lists each one with its default.
 
+## Review record
+
+A review is a JSON record, tied to one commit. This is the one place that shows
+its shape. Every reviewer prompt points here.
+
+```json
+{
+  "version": 1,
+  "commit": "<full 40-hex head sha>",
+  "base": "<the PR's base branch>",
+  "reviewer": "opus",
+  "covers": ["correctness", "scope", "security"],
+  "verdict": "pass",
+  "scope": "pass",
+  "findings": [
+    { "severity": "medium", "area": "correctness", "file": "src/a.mjs", "line": 12, "text": "What is wrong and what to change." }
+  ]
+}
+```
+
+Rules (`review-record.mjs` `parseReview` checks them):
+
+- Use exactly these keys. `reviewer` names a model (opus, sonnet, haiku, fable, gpt, codex, gemini).
+- `covers` lists all three areas: correctness, scope, security.
+- `verdict` is `pass` or `findings`. `scope` is `pass` or `fail`.
+- Every finding cites a file and a line (a relative path, line 1 or more).
+  `severity` is critical, high, medium, low or nit. `area` is one of the three areas.
+- At most 32 findings, and at most 5 nits.
+- A high or critical finding means `verdict` is `findings`.
+  A high or critical scope finding means `scope` is `fail`.
+
+The reviewer saves the JSON to a file, then runs
+`node <H>/cos.mjs review-record <file> --commit <head sha>`. It prints the
+block to paste into the PR body or a PR comment. It exits 1 and names the
+broken rule when the record is invalid. `pr-check` reads the record from the
+body and from every comment. Its `review-record` line passes only for a valid
+pass record of the current head commit. A worker writes the record, so the
+line proves shape and commit, not who wrote it. Only the signed marker
+(below) counts for auto-merge.
+
 ## PR steward
 
 Owner's words: "build it, keep asking me for merges unless they're private."
@@ -128,9 +168,11 @@ reviews each new commit once (Sonnet for small safe diffs, Opus otherwise,
 plus the scope review), fixes failing checks, merge conflicts and review
 findings on the PR's own branch (3 tries, then `flag`, which it messages to the hub chat at once), and merges only an
 eligible PR. Review and try markers are the first line of PR comments by the
-repo owner's login (`cos.mjs pr-marker`, review markers signed with a per-install
+repo owner's login (`cos.mjs pr-marker review --record <file>` for a review, `pr-marker steward --commit <sha> --try <n>` for a try; review markers signed with a per-install
 key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands away from; any session on this Mac can still run pr-marker); a
 review counts for its own commit, and with no key nothing auto-merges.
+`pr-marker review --record` takes the commit, base, verdict, scope and reviewer
+from a valid review record, then prints the marker line and the record block.
 
 `pr-check` prints a `required-checks` line. A project names its CI jobs in
 `requiredChecks` in `projects.json` (`resolveRequiredChecks` in
