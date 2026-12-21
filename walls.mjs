@@ -16,7 +16,9 @@
 //      that merge a PR, and GraphQL the wall can't read, are refused, so every PR merge goes through rule 3.
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
 //   8. Git commands that throw away work are refused: `reset --hard`, `clean`, `checkout` with paths (`--`, `.`, or a
-//      word that is a path and not a ref; conflict forms such as --ours stay allowed), `restore` and `stash drop`.
+//      word that is a path and not a ref), `restore` and `stash drop`. `checkout -p` with paths stays allowed;
+//      --ours, --theirs, -m, --merge and --conflict with paths stay allowed only while a merge, rebase, cherry-pick or
+//      revert is in progress in that repo.
 //   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template, or a glob that can match
 //      one) with a reader such as cat, grep, type or Get-Content is refused, also when a reader or tee gets it through
 //      `< file`. Rule 9 reads what the agent typed, not the text of a script file or package script it runs. Allowed:
@@ -465,6 +467,11 @@ export const realDeps = {
   branch: (cwd) => git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
   pathExists: (cwd, p) => existsSync(resolve(cwd, hostPath(p))),
   isRef: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`]) !== null,
+  // False when git can't tell.
+  conflictInProgress: (cwd) => {
+    const gitDir = git(cwd, ['rev-parse', '--absolute-git-dir']);
+    return gitDir !== null && ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].some((f) => existsSync(join(gitDir, f)));
+  },
   branchExists: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]) !== null,
   configAll: (cwd, key) => git(cwd, ['config', '--get-all', key])?.split('\n') ?? [],
   // The main checkout of a linked worktree, which may sit outside the folder the registry lists.
@@ -589,8 +596,10 @@ function checkGit(args, cwd, deps) {
 const OWNER_RUNS_IT = 'If the owner really wants it, the owner runs it in their own terminal.';
 const DISCARD_FIX = `To set work aside, use \`git stash\` (and \`git stash pop\` to get it back); to undo a commit and keep its changes, use \`git reset --soft HEAD~1\`. ${OWNER_RUNS_IT}`;
 const discard = (what, why, fix = DISCARD_FIX) => `Rule 8: \`${what}\` ${why}, and nothing can bring that work back. ${fix}`;
-// checkout options that resolve a conflict or ask before each change: allowed with paths.
-const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?|-p|--patch)$/;
+// checkout options that ask before each change: allowed with paths.
+const CHECKOUT_PATCH = /^(-p|--patch)$/;
+// checkout options that resolve a conflict. Outside one, git restores the paths from the index and unstaged edits are lost.
+const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?)$/;
 const CHECKOUT_CREATE = new Set(['-b', '-B', '--orphan', '-t', '--track']);
 const CHECKOUT_VALUE = new Set(['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file']);
 // The word that stands for what xargs adds, which the wall can't see: it counts as a path.
@@ -598,7 +607,7 @@ const XARGS_INPUT = '<xargs input>';
 
 /** True when `git checkout` with these arguments writes files from a commit or the index over the work tree. */
 function checkoutNamesPaths(rest, dir, deps) {
-  if (rest.some((a) => CHECKOUT_CONFLICT.test(a))) return false;
+  if (rest.some((a) => CHECKOUT_PATCH.test(a))) return false;
   const dashes = rest.indexOf('--');
   const opts = dashes < 0 ? rest : rest.slice(0, dashes);
   if (dashes >= 0 && rest.length > dashes + 1) return true;
@@ -626,7 +635,8 @@ function checkDiscard(sub, rest, dir, deps) {
   if (sub === 'clean') return discard(`git clean ${rest.join(' ')}`.trim(), 'deletes untracked files, which git never saved', `To set untracked files aside, use \`git stash -u\`. ${OWNER_RUNS_IT}`);
   if (sub === 'restore') return discard(`git restore ${rest.join(' ')}`.trim(), 'overwrites the named files with their saved version');
   if (sub === 'stash' && opts.find((a) => !a.startsWith('-')) === 'drop') return discard(`git stash ${rest.join(' ')}`, 'deletes a stash', `Leave the stash in place; \`git stash list\` shows it and \`git stash pop\` applies it. ${OWNER_RUNS_IT}`);
-  if (sub === 'checkout' && checkoutNamesPaths(rest, dir, deps)) return discard(`git checkout ${rest.join(' ')}`, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
+  const resolvesConflict = () => opts.some((a) => CHECKOUT_CONFLICT.test(a)) && dir !== null && deps.conflictInProgress(dir);
+  if (sub === 'checkout' && checkoutNamesPaths(rest, dir, deps) && !resolvesConflict()) return discard(`git checkout ${rest.join(' ')}`, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
   return null;
 }
 
