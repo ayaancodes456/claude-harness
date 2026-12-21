@@ -412,7 +412,7 @@ describe('a step that checked nothing', () => {
   });
 });
 
-describe('a held lock or a signal never lets the stop pass', () => {
+describe('a held lock, a signal or a crash never lets the stop pass', () => {
   const SKIP_QUEUE = { HARNESS_QUEUE_HELD: '1' };
   const ENV = { ...process.env, ...SKIP_QUEUE, GATE_PSTACK: 'off', GATE_LOCK_WAIT_MS: '500' };
   const stateOf = (sid) => join(repo, '.claude', 'loop', `${sid}.json`);
@@ -485,5 +485,22 @@ describe('a held lock or a signal never lets the stop pass', () => {
     assert.match(r.stderr, /SIGTERM/);
     assert.match(r.stderr, /has not passed/);
     assert.ok(!existsSync(lockOf(sid)));
+  });
+
+  test('a crash ends the hook with exit 2 and the error', () => {
+    const crashed = (r) => {
+      assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+      assert.match(r.stderr, /has not passed/);
+      assert.match(r.stderr, /SyntaxError/);
+    };
+    crashed(spawnSync(process.execPath, [GATE], { input: '{ not json', encoding: 'utf8', env: ENV }));
+    const badState = session();
+    writeFileSync(stateOf(badState), '{ not json');
+    crashed(hook(badState));
+    assert.ok(!existsSync(lockOf(badState)));
+    const badConfig = session();
+    writeFileSync(join(repo, '.claude', 'gate.json'), '{ not json');
+    crashed(hook(badConfig));
+    assert.ok(!existsSync(lockOf(badConfig)));
   });
 });
