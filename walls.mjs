@@ -16,10 +16,19 @@
 //      that merge a PR, and GraphQL the wall can't read, are refused, so every PR merge goes through rule 3.
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
 //   8. Git commands that throw away work are refused: `reset --hard`, `clean`, `checkout` with paths (`--`, `.`, or a
-//      word that is a path and not a ref; conflict forms such as --ours stay allowed), `restore` and `stash drop`.
-//   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template) with a reader
-//      such as cat, grep, type or Get-Content, or through `< file`, is refused. Loading it (`source`, `--env-file`) is not.
+//      word that is a path and not a ref), `restore` and `stash drop`. `checkout -p` with paths stays allowed;
+//      --ours, --theirs, -m, --merge and --conflict with paths stay allowed only while a merge, rebase, cherry-pick or
+//      revert is in progress in that repo.
+//   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template, or a glob that can match
+//      one) with a reader such as cat, grep, type or Get-Content is refused, also when a reader or tee gets it through
+//      `< file`. Rule 9 reads what the agent typed, not the text of a script file or package script it runs. Allowed:
+//      grep and rg with -q, -c or -l (or --quiet, --silent, --count, --files-with-matches), Select-String -Quiet,
+//      `< file` into a command that is not a reader (`while read l; do export "$l"; done < .env`), `source .env`,
+//      `set -a; . ./.env; set +a`, a program's --env-file flag, and cp, ls, test -f and writes. A reader piped
+//      into another command (`export $(cat .env | xargs)`) is refused: its output may reach the chat log.
 //   Rules 8 and 9 have no override: the owner runs such a command in their own terminal.
+// Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
+// (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
 import { spawnSync } from './run.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -61,16 +70,20 @@ function heredocAt(src, i) {
   return m ? { delim: m[3], strip: m[1] === '-', end: i + m[0].length } : null;
 }
 
-/** From the newline at `nl`, skips the bodies of the pending heredocs; returns the newline that ends the last one. */
+/** From the newline at `nl`, skips the bodies of the pending heredocs and keeps each one's `text`; returns the newline that ends the last one. */
 function skipBodies(src, nl, pending) {
   let i = nl;
-  for (const { delim, strip } of pending.splice(0)) {
+  for (const h of pending.splice(0)) {
+    const lines = [];
     while (i < src.length) {
       const next = src.indexOf('\n', i + 1);
       const line = src.slice(i + 1, next < 0 ? src.length : next);
       i = next < 0 ? src.length : next;
-      if ((strip ? line.replace(/^\t+/, '') : line) === delim) break;
+      const text = h.strip ? line.replace(/^\t+/, '') : line;
+      if (text === h.delim) break;
+      lines.push(text);
     }
+    h.text = lines.join('\n');
   }
   return i;
 }
@@ -113,8 +126,9 @@ function closeTick(src, at) {
  * Splits a shell command into simple commands, each a list of words, with quotes removed.
  * Separators: && || ; | & newline. A subshell `( ... )` comes out as [OPEN], its commands, [CLOSE];
  * so does a `$( ... )` or backtick substitution, even inside double quotes. Heredoc bodies are
- * text, not commands, and are skipped. Best effort: no globbing. The file of each input redirect
- * (`< file`), which is not a word of its command, is pushed to `inputs` when it is given.
+ * text, not commands, and are skipped. Best effort: no globbing. When `inputs` is given, what each command reads on
+ * stdin is pushed to it, with `words` the command's own word list: `{words, file}` for `< file`, `{words, text}`
+ * for a heredoc body, and `{words, from}` for a pipe, with `from` the words of the command before the `|`.
  * @returns {string[][]}
  */
 export function splitCommands(src, inputs = null) {
@@ -180,6 +194,7 @@ export function splitCommands(src, inputs = null) {
       endWord();
       const h = heredocAt(src, i);
       heredocs.push(h);
+      inputs?.push(Object.assign(h, { words }));
       i = h.end - 1;
     } else if ((c === '>' || c === '<') && src[i + 1] !== '(') {
       // A redirection ends the word (`vercel>log`) and its target is not part of the command.
@@ -206,7 +221,7 @@ export function splitCommands(src, inputs = null) {
           i = j;
         } else target += src[i];
       }
-      if (inputs && (op === '<' || op === '<>')) inputs.push(target);
+      if (inputs && (op === '<' || op === '<>')) inputs.push({ words, file: target });
       word = '';
       inWord = false;
       i--;
@@ -217,6 +232,10 @@ export function splitCommands(src, inputs = null) {
     else if (c === '(' || c === ')') {
       endCmd();
       cmds.push([c === '(' ? OPEN : CLOSE]);
+    } else if (c === '|' && src[i + 1] !== '|' && src[i - 1] !== '|') {
+      const from = words;
+      endCmd();
+      inputs?.push({ words, from });
     } else if (';&|\n'.includes(c)) endCmd();
     else {
       word += c;
@@ -448,6 +467,11 @@ export const realDeps = {
   branch: (cwd) => git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
   pathExists: (cwd, p) => existsSync(resolve(cwd, hostPath(p))),
   isRef: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`]) !== null,
+  // False when git can't tell.
+  conflictInProgress: (cwd) => {
+    const gitDir = git(cwd, ['rev-parse', '--absolute-git-dir']);
+    return gitDir !== null && ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].some((f) => existsSync(join(gitDir, f)));
+  },
   branchExists: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]) !== null,
   configAll: (cwd, key) => git(cwd, ['config', '--get-all', key])?.split('\n') ?? [],
   // The main checkout of a linked worktree, which may sit outside the folder the registry lists.
@@ -572,14 +596,18 @@ function checkGit(args, cwd, deps) {
 const OWNER_RUNS_IT = 'If the owner really wants it, the owner runs it in their own terminal.';
 const DISCARD_FIX = `To set work aside, use \`git stash\` (and \`git stash pop\` to get it back); to undo a commit and keep its changes, use \`git reset --soft HEAD~1\`. ${OWNER_RUNS_IT}`;
 const discard = (what, why, fix = DISCARD_FIX) => `Rule 8: \`${what}\` ${why}, and nothing can bring that work back. ${fix}`;
-// checkout options that resolve a conflict or ask before each change: allowed with paths.
-const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?|-p|--patch)$/;
+// checkout options that ask before each change: allowed with paths.
+const CHECKOUT_PATCH = /^(-p|--patch)$/;
+// checkout options that resolve a conflict. Outside one, git restores the paths from the index and unstaged edits are lost.
+const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?)$/;
 const CHECKOUT_CREATE = new Set(['-b', '-B', '--orphan', '-t', '--track']);
 const CHECKOUT_VALUE = new Set(['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file']);
+// The word that stands for what xargs adds, which the wall can't see: it counts as a path.
+const XARGS_INPUT = '<xargs input>';
 
 /** True when `git checkout` with these arguments writes files from a commit or the index over the work tree. */
 function checkoutNamesPaths(rest, dir, deps) {
-  if (rest.some((a) => CHECKOUT_CONFLICT.test(a))) return false;
+  if (rest.some((a) => CHECKOUT_PATCH.test(a))) return false;
   const dashes = rest.indexOf('--');
   const opts = dashes < 0 ? rest : rest.slice(0, dashes);
   if (dashes >= 0 && rest.length > dashes + 1) return true;
@@ -592,8 +620,8 @@ function checkoutNamesPaths(rest, dir, deps) {
   if (positionals.length >= 2) return !opts.some((a) => CHECKOUT_CREATE.has(a) || a.startsWith('--track='));
   if (positionals.length !== 1) return false;
   const [word] = positionals;
-  // A ref never holds `*`, `?` or `[` (git check-ref-format), so such a word is a pathspec.
-  if (word === '.' || /[*?[]/.test(word)) return true;
+  // A ref never holds `*`, `?` or `[` (git check-ref-format), so such a word is a pathspec, as is one with pathspec magic (`:/src`).
+  if (word === '.' || word === XARGS_INPUT || /[*?[]/.test(word) || word.startsWith(':')) return true;
   if (word === '-' || dir === null || /[$`]/.test(word)) return false;
   return deps.pathExists(dir, word) && !deps.isRef(dir, word);
 }
@@ -602,11 +630,13 @@ function checkoutNamesPaths(rest, dir, deps) {
 function checkDiscard(sub, rest, dir, deps) {
   const dashes = rest.indexOf('--');
   const opts = dashes < 0 ? rest : rest.slice(0, dashes);
-  if (sub === 'reset' && opts.includes('--hard')) return discard('git reset --hard', 'overwrites every uncommitted change in the work tree and the index');
+  // git takes a prefix of a long option, so `--har` is `--hard`.
+  if (sub === 'reset' && opts.some((a) => a.length > 2 && '--hard'.startsWith(a))) return discard('git reset --hard', 'overwrites every uncommitted change in the work tree and the index');
   if (sub === 'clean') return discard(`git clean ${rest.join(' ')}`.trim(), 'deletes untracked files, which git never saved', `To set untracked files aside, use \`git stash -u\`. ${OWNER_RUNS_IT}`);
   if (sub === 'restore') return discard(`git restore ${rest.join(' ')}`.trim(), 'overwrites the named files with their saved version');
   if (sub === 'stash' && opts.find((a) => !a.startsWith('-')) === 'drop') return discard(`git stash ${rest.join(' ')}`, 'deletes a stash', `Leave the stash in place; \`git stash list\` shows it and \`git stash pop\` applies it. ${OWNER_RUNS_IT}`);
-  if (sub === 'checkout' && checkoutNamesPaths(rest, dir, deps)) return discard(`git checkout ${rest.join(' ')}`, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
+  const resolvesConflict = () => opts.some((a) => CHECKOUT_CONFLICT.test(a)) && dir !== null && deps.conflictInProgress(dir);
+  if (sub === 'checkout' && checkoutNamesPaths(rest, dir, deps) && !resolvesConflict()) return discard(`git checkout ${rest.join(' ')}`, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
   return null;
 }
 
@@ -615,25 +645,76 @@ function checkDiscard(sub, rest, dir, deps) {
 // Commands that print a file they are given. Compared in lower case.
 const FILE_READERS = new Set(['cat', 'bat', 'less', 'more', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'sed', 'awk', 'gawk', 'cut', 'sort', 'uniq', 'nl', 'tac', 'strings', 'xxd', 'od', 'hexdump', 'base64', 'type', 'findstr', 'get-content', 'gc', 'select-string', 'sls']);
 
-/** A file named `.env` or `.env.<suffix>`, where the suffix does not mark an example file. */
+// The secret env files the owner's Read deny rules name, plus `.env.x` for any other suffix (as for a plain word). A glob word must not be able to match one.
+const SECRET_ENV_NAMES = ['.env', '.env.x', '.env.local', '.env.x.local', '.env.development.local', '.env.production.local', '.env.test.local', '.env.development', '.env.dev', '.env.production', '.env.prod', '.env.staging', '.env.test'];
+
+/** The words a brace expansion makes (`.env{,.local}` is `.env` and `.env.local`), at most 64. */
+const braces = (word) => {
+  const m = word.match(/^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s);
+  return m ? m[2].split(',').flatMap((alt) => braces(m[1] + alt + m[3])).slice(0, 64) : [word];
+};
+
+/** A glob over one file name as a regex. */
+const globRegex = (glob) => new RegExp(`^${glob.replace(/\[(!?)([^\]]*)\]|[*?]|\W/g, (t, not, set) => (set !== undefined ? `[${not ? '^' : ''}${set.replace(/[\\\]^]/g, '\\$&')}]` : t === '*' ? '.*' : t === '?' ? '.' : `\\${t}`))}$`, 'i');
+
+/**
+ * A file named `.env` or `.env.<suffix>`, where the suffix does not mark an example file. A glob word (`.env*`, `.e?v`,
+ * `.env{,}`) counts when it can match a secret env file; as in the shell, only a glob that starts with `.` matches one.
+ */
 export function isSecretEnvFile(word) {
-  const m = basename(String(word).replace(/[\\/]+$/, '')).replace(/[. ]+$/, '').match(/^\.env(\..*)?$/i);
-  return Boolean(m) && !/example|sample|template|dist|defaults|schema/i.test(m[1] ?? '');
+  return braces(String(word)).some((w) => {
+    const name = basename(w.replace(/[\\/]+$/, '')).replace(/[. ]+$/, '');
+    if (/[*?[]/.test(name)) return name.startsWith('.') && SECRET_ENV_NAMES.some((n) => globRegex(name).test(n));
+    const m = name.match(/^\.env(\..*)?$/i);
+    return Boolean(m) && !/example|sample|template|dist|defaults|schema/i.test(m[1] ?? '');
+  });
 }
 
-/** Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file, else null. */
-function checkSecretRead(name, word0, args) {
+// grep and rg print no line of the file with these options: a match test, a count, or the file names.
+const GREP_QUIET = /^--(quiet|silent|count|files-with-matches)$/;
+// For each, the short options that take a value: the letters after one are its value.
+const GREP_VALUE_LETTERS = { grep: 'efmABCdD', egrep: 'efmABCdD', fgrep: 'efmABCdD', rg: 'efmABCgtTMjEr' };
+
+/** True when the reader prints no content of its file: grep or rg with -q, -c or -l (or the long forms), or Select-String -Quiet. */
+function printsNothing(reader, args) {
+  if (reader === 'select-string' || reader === 'sls') return args.some((a) => /^-q(u(i(et?)?)?)?(:\$true)?$/i.test(a));
+  const valued = GREP_VALUE_LETTERS[reader];
+  if (!valued) return false;
+  for (let j = 0; j < args.length && args[j] !== '--'; j++) {
+    if (GREP_QUIET.test(args[j])) return true;
+    if (!/^-[^-]/.test(args[j])) continue;
+    for (let k = 1; k < args[j].length; k++) {
+      if ('qcl'.includes(args[j][k])) return true;
+      if (valued.includes(args[j][k])) {
+        if (k === args[j].length - 1) j++;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file named in its
+ * arguments, or one it reads on stdin (`stdinFiles`, from `< file`), else null.
+ */
+function checkSecretRead(name, word0, args, stdinFiles) {
   const reader = name.toLowerCase();
-  if (!FILE_READERS.has(reader)) return null;
+  // tee prints what it reads on stdin; a file it names is one it writes.
+  if (!(FILE_READERS.has(reader) || reader === 'tee') || printsNothing(reader, args)) return null;
   // `sed -i` edits the file in place and prints nothing.
   if (reader === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return null;
-  const file = args.map((a) => (a.startsWith('-') ? a.replace(/^[^=:]*[=:]?/, '') : a)).find(isSecretEnvFile);
-  return file === undefined ? null : secretRead(`${basename(word0)} ${file}`, file);
+  const file = reader === 'tee' ? undefined : args.map((a) => (a.startsWith('-') ? a.replace(/^[^=:]*[=:]?/, '') : a)).find(isSecretEnvFile);
+  if (file !== undefined) return secretRead(`${basename(word0)} ${file}`, file);
+  const input = stdinFiles.find(isSecretEnvFile);
+  return input === undefined ? null : secretRead(`${basename(word0)} < ${input}`, input);
 }
 
 // The first rule 8 or rule 9 reason on this line. It is given only when no other wall denies the line, whose reason says more.
 let lineLate = null;
-const secretRead = (what, file) => `Rule 9: \`${what}\` prints the secret env file ${basename(file)} into the chat log, where its keys can leak. Read \`.env.example\` for the variable names, or pass the file to the program that needs it (\`--env-file\`, \`source\`). ${OWNER_RUNS_IT}`;
+const secretRead = (what, file) => `Rule 9: \`${what}\` prints the secret env file ${basename(file)} into the chat log, where its keys can leak. Read \`.env.example\` for the variable names. To load the file without printing it, use \`set -a; . ./.env; set +a\` in Bash, or the program's own \`--env-file\` flag. ${OWNER_RUNS_IT}`;
+// Above zero while the text of a script file or package script is read: rule 9 applies only to what the agent typed.
+let scriptLevel = 0;
 
 // ---- git aliases ----
 
@@ -1406,6 +1487,11 @@ function psClose(src, at) {
 }
 
 const shQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+// An assignment target and its operator: `$x =`, `[string]$x +=`, `$env:X=`, `${x} ??=`, `$a, $b =`, `$h.key =`.
+const PS_VAR = String.raw`(?:\$\{[^}]*\}|\$[\w?]+(?::[\w?]+)?)(?:\.\w+|\[[^\]]*\])*`;
+const PS_ASSIGN = new RegExp(String.raw`(?:\[[\w.,\[\] ]+\]\s*)*${PS_VAR}(?:\s*,\s*${PS_VAR})*\s*(?:\?\?|[-+*/%])?=(?!=)\s*`, 'y');
+// A right side that PowerShell runs as a command: a bare word, `&`, or a script path such as `.\x.ps1`.
+const PS_COMMAND_START = /[A-Za-z_&]|\.\.?[\\/]|\.\s/y;
 // What a backtick escape stands for inside a PowerShell double-quoted string.
 const PS_ESCAPES = { 0: '', a: '', b: '', e: '', f: ' ', n: '\n', r: '', t: '\t', v: ' ' };
 
@@ -1437,6 +1523,8 @@ function psDoubleQuoted(src, at) {
  * - The backtick is the escape: backtick + newline joins two lines; backtick + any other character is that character.
  * - A backslash is a plain character. It becomes `/`, so Windows paths resolve.
  * - The call operator `&` and the dot-source `.` before a command name are dropped.
+ * - An assignment target before a command (`$r = gh pr create`) is dropped, so the command is read. A right side
+ *   that is a value (`$x = 'text'`, `$x = 5`) stays as it is.
  * - `<# ... #>` and `# ...` comments are dropped.
  * - `$(...)`, `@(...)` and `{ ... }` script blocks hold commands, so they are read as commands.
  * - `;`, `|`, `&&`, `||` and newlines separate commands, as in sh.
@@ -1452,6 +1540,16 @@ export function fromPowerShell(src) {
   };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
+    if (atStart && (c === '$' || c === '[')) {
+      PS_ASSIGN.lastIndex = i;
+      const target = PS_ASSIGN.exec(src);
+      PS_COMMAND_START.lastIndex = target ? i + target[0].length : 0;
+      if (target && PS_COMMAND_START.test(src)) {
+        out += ' ';
+        i += target[0].length - 1;
+        continue;
+      }
+    }
     const wordStart = i === 0 || /[\s;|&(){}]/.test(src[i - 1]);
     const here = c === '@' ? src.slice(i).match(/^@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/) : null;
     if (here) {
@@ -1540,6 +1638,8 @@ function psCommandText(name, args) {
 
 // ---- the whole command ----
 
+// PowerShell and cmd names that move the folder as `cd` and `pushd` do.
+const PS_CD = new Set(['set-location', 'sl', 'chdir', 'push-location']);
 const SHELL_NAME = /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|source|\.|eval)$/;
 const STDIN_WRAPPERS = /^(env|command|builtin|exec|nice|nohup|time|timeout|sudo|doas|busybox|stdbuf|arch|noglob|caffeinate|setsid|ionice|gtimeout|su|pkexec|xargs|parallel|\w+=\S*)$/;
 // Fail closed: with quotes, backslashes and `${}` removed, a command that names vercel and feeds a
@@ -1557,6 +1657,15 @@ function stdinShell(command) {
   if (flat.split(/\|&?/).slice(1).some(shell)) return true;
   if (/(^|[\s;&|(])parallel(?![\w-])[^;&|]*\s(vercel|vc)(\s|$)/.test(flat)) return true;
   return /(^|[\s;&|(])(sh|bash|zsh|dash|ksh|csh|tcsh|fish)(\s+[^\s;&|<>]+)*?\s*\d*(<<|<\s*<?\()/.test(flat);
+}
+
+/** The commands a shell reads from this stdin source (from splitCommands): a heredoc body, or what echo prints into a pipe. */
+function stdinText(source) {
+  if (source.text !== undefined) return source.text;
+  if (commandName(source.from?.[0] ?? '') !== 'echo') return undefined;
+  const words = source.from.slice(1);
+  while (/^-[neE]+$/.test(words[0] ?? '')) words.shift();
+  return words.join(' ');
 }
 
 const isGitBin = (w) => /^(gh|git)$/i.test(commandName(w));
@@ -1612,13 +1721,14 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineText = command;
     lineAliases = new Map();
     lineLate = null;
+    scriptLevel = 0;
   }
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
   // backslashes are dropped first (`VERCEL_PROJ''ECT_ID`); `export $(...)` and `set -a` can set it without naming it.
   const bare = command.replace(/['"\\]/g, '');
   if (/VERCEL_(PROJECT|ORG)_ID|\b(export|declare|typeset)\s+(-\S+\s+)*[$`]|\beval\s+(\$\(|`)\s*(cat|<|head|tail|grep|sed|awk|cut)\b|\bset\s+-[a-z]*a/.test(bare)) vercelIdsNamed = true;
   if (/harness-steward\.key/.test(command) && !/\bcos\.mjs['"]?\s+pr-marker\b/.test(command)) return "the PR steward's signing key (harness-steward.key) is read only by `cos.mjs pr-marker`; a review can't be signed by hand.";
-  // Commands fed to a shell on stdin (`... | sh`, `bash <<EOF`) are not parsed, so a vercel command in one can't be checked.
+  // Of the commands fed to a shell on stdin, only a heredoc body and echo text are read, so a vercel command fed any way is refused.
   if (stdinShell(command)) return 'a shell that reads its commands from stdin or a heredoc and mentions vercel can\'t be checked. Run the vercel command directly, not through a pipe or heredoc into a shell.';
   let dir = cwd;
   let unlinked = false;
@@ -1626,8 +1736,6 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const heads = new Map();
   const inputs = [];
   const commands = splitCommands(command, inputs);
-  const secretInput = inputs.find(isSecretEnvFile);
-  if (secretInput !== undefined) lineLate ??= secretRead(`< ${secretInput}`, secretInput);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
       saved.push(dir);
@@ -1658,15 +1766,16 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     const name = commandName(words[0]);
     const args = words.slice(1);
-    lineLate ??= checkSecretRead(name, words[0], args);
+    const stdin = inputs.filter((s) => s.words === raw);
+    if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
-    if (name === 'popd') {
+    if (name === 'popd' || name.toLowerCase() === 'pop-location') {
       dir = null;
       continue;
     }
-    if (name === 'cd' || name === 'pushd') {
-      const target = args.find((a) => !a.startsWith('-') || a === '-');
+    if (name === 'cd' || name === 'pushd' || PS_CD.has(name.toLowerCase())) {
+      const target = args.map((a) => a.replace(/^-(literal)?path:/i, '')).find((a) => !a.startsWith('-') || a === '-');
       if (target === '-') {
         dir = null;
         continue;
@@ -1683,7 +1792,9 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
           if (/\b(vercel|vc)\b/i.test(run.text)) return 'this command runs too many nested scripts to check; run the vercel command directly so it can be read.';
           continue;
         }
+        scriptLevel++;
         const inner = decide(run.text, run.dir, deps, depth + 1, env);
+        scriptLevel--;
         if (inner) return inner;
       }
     }
@@ -1699,6 +1810,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       if (flagC >= 0 && args[at] != null) {
         const inner = decide(args[at], here, deps, depth + 1, env);
         if (inner) return inner;
+      } else if (args.every((a) => a.startsWith('-'))) {
+        // With no -c and no script file, the shell runs what it reads on stdin.
+        for (const text of stdin.map(stdinText)) {
+          const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env);
+          if (inner) return inner;
+        }
       }
       continue;
     }
@@ -1796,8 +1913,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     const { sub, rest, dir: gitDir } = parseGit(gitArgs, here);
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
-    // xargs adds words the wall can't see: count them as one more path.
-    lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, '<xargs input>'] : rest, gitDir, deps);
+    lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, XARGS_INPUT] : rest, gitDir, deps);
     const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
