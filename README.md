@@ -69,7 +69,11 @@ What's in here:
 
    It links the skills, the helper agents, the global rules (`CLAUDE.md`)
    and `pstack-models.md` into `~/.claude`, and adds its hooks to
-   `~/.claude/settings.json` (it saves a `.bak` copy first).
+   `~/.claude/settings.json` (it saves a `.bak` copy first). It also adds
+   deny rules to `permissions.deny`: `git reset --hard`, `git clean`,
+   `git checkout -- <file>`, `git restore` and `git stash drop` in Bash and
+   PowerShell, reads of secret `.env` files, and edits of each project's
+   `protectedPaths` (`projects.json`). It keeps every rule you have.
    It's safe to run again.
 
    If you already have a `~/.claude/CLAUDE.md`, it won't overwrite it. Copy
