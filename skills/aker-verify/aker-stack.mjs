@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Helpers for the aker-verify skill. Node built-ins only; Windows (uses powershell.exe).
-//   node aker-stack.mjs doctor                    list the local stacks and check each one (read-only)
-//   node aker-stack.mjs ensure-login <container>  make or repair the agent login on that backend
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -21,11 +18,10 @@ function agentLogin() {
   return { email, password };
 }
 
-// A DB host with a dot (an Azure name) is shared with the team. Only container names are local.
-const isLocalDb = (host) => Boolean(host) && !host.includes('.');
+const isLocalDb = (host) => Boolean(host) && inspect(host)?.state === 'running';
 
 function inspect(name) {
-  const info = JSON.parse(out('docker', ['inspect', name]) || '[]')[0];
+  const info = JSON.parse(out('docker', ['inspect', '--type', 'container', name]) || '[]')[0];
   if (!info) return null;
   const env = Object.fromEntries((info.Config.Env ?? []).map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
   const port = info.HostConfig.PortBindings?.['8000/tcp']?.[0]?.HostPort;
@@ -68,7 +64,7 @@ async function doctor() {
   const names = out('docker', ['ps', '--format', '{{.Names}}']).split('\n').filter(Boolean);
   if (!names.length) { problems++; console.log('  docker answers with no containers: is Docker Desktop up?'); }
   for (const b of names.map(inspect).filter((b) => b?.cmd.includes('uvicorn app.main:app'))) {
-    const db = isLocalDb(b.env.MYSQL_SERVER) ? `local ${b.env.MYSQL_SERVER}/${b.env.MYSQL_DATABASE}` : 'SHARED remote DB (no account changes)';
+    const db = isLocalDb(b.env.MYSQL_SERVER) ? `local ${b.env.MYSQL_SERVER}/${b.env.MYSQL_DATABASE}` : `SHARED DB ${b.env.MYSQL_SERVER || '?'} (not a running container: no account changes)`;
     const until = b.env.LOCAL_PASSWORD_LOGIN_EXPIRES_AT || 'no end date set';
     const login = b.env.LOCAL_PASSWORD_LOGIN_ENABLED === 'true' ? `password login on (ends ${until})` : 'password login OFF';
     const h = b.port ? await health(`http://127.0.0.1:${b.port}/api/health`) : 'no host port';
@@ -90,7 +86,7 @@ function ensureLogin(container) {
   const b = inspect(container);
   if (!b || b.state !== 'running') throw new Error(`${container} is not a running container`);
   if (!b.cmd.includes('uvicorn app.main:app')) throw new Error(`${container} is not a backend container (no uvicorn app.main:app)`);
-  if (!isLocalDb(b.env.MYSQL_SERVER)) throw new Error(`refusing: ${container} uses a shared database (${b.env.MYSQL_SERVER ? 'remote host' : 'no MYSQL_SERVER'}); never change accounts there`);
+  if (!isLocalDb(b.env.MYSQL_SERVER)) throw new Error(`refusing: ${container} uses database host ${b.env.MYSQL_SERVER || '(none)'}, which is not a running container, so treat it as shared; never change accounts there`);
   if (b.env.LOCAL_PASSWORD_LOGIN_ENABLED !== 'true') throw new Error(`${container} has LOCAL_PASSWORD_LOGIN_ENABLED off, so a password login cannot work there`);
   const { email, password } = agentLogin();
   const r = run('docker', ['exec', '-i', '-e', 'AKER_LOGIN_EMAIL', '-e', 'AKER_LOGIN_PASSWORD', container, 'python', '-'], {

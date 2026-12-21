@@ -16,8 +16,9 @@ Helper: `node "$HOME/.claude/skills/aker-verify/aker-stack.mjs" <command>`
 
 - Never stop, restart or rebuild a container or dev server that you did not
   start. Ayaan uses them.
-- Never change accounts or data on a shared database. A `MYSQL_SERVER` with a
-  dot in it (an Azure host) is shared with the team.
+- Never change accounts or data on a shared database. A database is local
+  only when the backend's `MYSQL_SERVER` is the name of a running container,
+  such as `fsgen-real-db`. Treat every other database as shared.
 - Never click a control that sends email or a message, such as NOI
   "Create link and send". That is public.
 - Never sign in with Microsoft or as an owner account. Use the agent login.
@@ -35,7 +36,8 @@ It is read-only. It prints:
 
 - `LOGINS.md`: the agent login was found.
 - Backends: each container that runs `uvicorn app.main:app`, its host port,
-  its database (`local <host>/<schema>` or `SHARED remote DB`), whether
+  its database (`local <host>/<schema>`, or `SHARED DB <host>` when the
+  host is not a running container), whether
   password login is on and its end date, `/api/health`, and the worktree
   mounted at `/app`.
 - Frontends: each `next dev` on ports 3000-3999, its worktree, and its

@@ -1,9 +1,3 @@
-"""Make or repair the aker-verify agent login on one local backend.
-
-Run it through `node aker-stack.mjs ensure-login <container>`, which passes
-AKER_LOGIN_EMAIL and AKER_LOGIN_PASSWORD from LOGINS.md. It changes only the
-account named by AKER_LOGIN_EMAIL.
-"""
 import os
 
 from app.core.security import get_password_hash, verify_password
