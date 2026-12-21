@@ -109,7 +109,7 @@ describe('cos status', () => {
 
 describe('checkLedger against copied templates and rewrites', () => {
   const TEMPLATE = readFileSync(fileURLToPath(new URL('../skills/scope-review/SKILL.md', import.meta.url)), 'utf8');
-  const shape = TEMPLATE.match(/```markdown\n([\s\S]*?)\n```/)[1];
+  const shape = TEMPLATE.match(/```markdown\r?\n([\s\S]*?)\r?\n```/)[1];
 
   test('fails the template from the skill, copied as it is', () => {
     const r = checkLedger(shape);
@@ -133,6 +133,11 @@ describe('checkLedger against copied templates and rewrites', () => {
   test('fails a bare pass with no reviewer named', () => {
     const r = checkLedger(GOOD.replace('Scope review: pass (scope reviewer subagent, opus)', 'Scope review: pass'));
     assert.match(r.problems.join('\n'), /doesn't name the reviewer/);
+  });
+
+  test('reads a body saved with CRLF line endings', () => {
+    assert.equal(checkLedger(GOOD.replace(/\n/g, '\r\n')).ok, true);
+    assert.equal(checkLedger(shape.replace(/\r?\n/g, '\r\n')).ok, false);
   });
 
   test('accepts a heading with trailing text', () => {
