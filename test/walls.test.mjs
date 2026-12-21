@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const HOOK = join(ROOT, 'walls.mjs');
-const { splitCommands, decide: decideRaw, main, realDeps } = await import(__u(HOOK));
+const { splitCommands, decide: decideRaw, main, realDeps, fromPowerShell } = await import(__u(HOOK));
 const { goLiveVerdict } = await import(__u(join(ROOT, 'ready.mjs')));
 const { loadRegistry } = await import(__u(join(ROOT, 'cos.mjs')));
 const { parseOps } = await import(__u(join(ROOT, 'ops.mjs')));
@@ -1399,5 +1399,217 @@ describe('Git Bash folder words on Windows', { skip: process.platform !== 'win32
 
   test('a relative word still joins the current folder', () => {
     assert.deepEqual(folders('cd sub && git push', 'C:\\work').seen, ['C:\\work\\sub']);
+  });
+});
+
+describe('command names on Windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  // gh.exe and GIT once passed every rule: the wall compared the name as written.
+  test('case and a .exe, .cmd, .bat or .com ending do not hide gh or git', () => {
+    for (const cmd of ['GIT push upstream main', 'git.exe push upstream main', 'Git.Cmd push upstream main', '"/c/Program Files/Git/cmd/git.exe" push upstream main', 'SUDO git push upstream main']) {
+      assert.match(decide(cmd, repo) ?? '', /upstream/, cmd);
+    }
+    assert.match(decide('gh.exe pr list', repo) ?? '', /-R/);
+    assert.match(decide('GH.EXE pr merge 5', repo) ?? '', /-R|pr-check/);
+    assert.match(decide('Vercel.cmd deploy --prod', join(tmp, 'plain')) ?? '', /production|project/);
+  });
+  test('the same names still pass where the command is allowed', () => {
+    assert.equal(decide('GIT push origin main', repo), null);
+    assert.equal(decide(`gh.exe pr list -R ${MINE}`, repo), null);
+  });
+});
+
+/** Runs `main` in this process for one tool call. Returns the deny reason, or null when the command may run. */
+const viaMain = (tool, command, cwd = repo, deps = realDeps) => {
+  let wrote = '';
+  main(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd }), deps, (s) => (wrote += s));
+  return wrote ? JSON.parse(wrote).hookSpecificOutput.permissionDecisionReason : null;
+};
+const viaPs = (command, cwd, deps) => viaMain('PowerShell', command, cwd, deps);
+const viaBash = (command, cwd, deps) => viaMain('Bash', bash(command), cwd, deps);
+
+describe('PowerShell commands', () => {
+  test('the PowerShell tool is checked like Bash', () => {
+    assert.match(viaPs('git push upstream main') ?? '', /upstream/);
+    assert.match(viaPs(`cd ${repo}; git push upstream main`) ?? '', /upstream/);
+    assert.match(viaPs('Write-Output hi | Out-Null; git push upstream main') ?? '', /upstream/);
+    assert.equal(viaPs('git push origin main'), null);
+    assert.equal(viaMain('Read', 'git push upstream main'), null);
+  });
+  test('each rewrite of PowerShell text', () => {
+    const rows = [
+      // [PowerShell text, what the wall reads]
+      ["git commit -m @'\ngit push upstream main\n'@", [['git', 'commit', '-m', 'git push upstream main']]],
+      ['git commit -m @"\n$(git push upstream)\n"@', [['git', 'commit', '-m', '$(git push upstream)']]],
+      ['git `\n  push upstream', [['git', 'push', 'upstream']]],
+      ['git push `"up stream`"', [['git', 'push', '"up', 'stream"']]],
+      ['Get-Content C:\\proj\\.env', [['Get-Content', 'C:/proj/.env']]],
+      ["& 'C:\\Program Files\\Git\\cmd\\git.exe' status", [['C:/Program Files/Git/cmd/git.exe', 'status']]],
+      ['. .\\setup.ps1', [['./setup.ps1']]],
+      ["git commit -m 'it''s done'", [['git', 'commit', '-m', "it's done"]]],
+      ['git commit -m "a `"b`" c"', [['git', 'commit', '-m', 'a "b" c']]],
+      ['a; b | c && d || e\nf', [['a'], ['b'], ['c'], ['d'], ['e'], ['f']]],
+      ['ls <# git push upstream #> x', [['ls', 'x']]],
+      ["ls # don't\ngit status", [['ls'], ['git', 'status']]],
+      ['Get-ChildItem | ForEach-Object { git push upstream }', [['Get-ChildItem'], ['ForEach-Object'], ['git', 'push', 'upstream']]],
+      ['$x = $(git push upstream)', [['$x', '=', '$(git push upstream)'], ['('], ['git', 'push', 'upstream'], [')']]],
+      ['echo "x $(git push upstream) y"', [['echo', 'x $(git push upstream) y'], ['('], ['git', 'push', 'upstream'], [')']]],
+    ];
+    for (const [ps, words] of rows) assert.deepEqual(splitCommands(fromPowerShell(ps)), words, ps);
+  });
+  test('the call operator, here-strings and comments', () => {
+    assert.match(viaPs('& git.exe push upstream main') ?? '', /upstream/);
+    assert.match(viaPs("& 'C:\\Program Files\\Git\\cmd\\git.exe' push upstream main") ?? '', /upstream/);
+    assert.equal(viaPs("git commit -m @'\nWhy: git push upstream main was wrong.\n'@"), null);
+    assert.equal(viaPs('git commit -m @"\nnot git push upstream\n"@; git push origin HEAD'), null);
+    assert.equal(viaPs('$env:FOO = \'x\'; node script.mjs'), null);
+    assert.equal(viaPs('Get-ChildItem'), null);
+    assert.equal(viaPs('Get-Content README.md | Select-Object -First 5'), null);
+  });
+  test('an error inside the hook lets a PowerShell command run', () => {
+    const broken = { originUrl: () => { throw new Error('boom'); }, config: () => { throw new Error('boom'); }, branch: () => { throw new Error('boom'); } };
+    assert.equal(viaPs('git push', repo, broken), null);
+    assert.equal(viaPs('gh pr view 1', repo, broken), null);
+  });
+  test('odd text never throws', () => {
+    for (const t of ["'open", '"open', '@\'', '$(', '`', '<# x', '{', 'a & & b', '"$(x"']) assert.equal(typeof fromPowerShell(t), 'string', t);
+  });
+});
+
+describe('Windows shells that take a command string', () => {
+  test('cmd /c, powershell -Command and pwsh -c are read like sh -c', () => {
+    for (const cmd of ['cmd /c "git push upstream main"', 'cmd //c "git push upstream main"', 'cmd.exe /C git push upstream main', 'cmd /k "cd sub & git push upstream"', 'powershell -Command "git push upstream main"', 'powershell.exe -NoProfile -c "git push upstream main"', 'pwsh -NoLogo -command "& git push upstream main"', 'powershell -ExecutionPolicy Bypass git push upstream main', 'powershell /Command git push upstream main']) {
+      assert.match(viaBash(cmd) ?? '', /upstream/, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd) ?? '', /upstream/, `PowerShell: ${cmd}`);
+    }
+  });
+  test('-EncodedCommand is refused: the wall can not read it', () => {
+    for (const cmd of ['powershell -EncodedCommand ZwBpAHQA', 'pwsh -enc ZwBpAHQA', 'powershell -e ZwBpAHQA', 'powershell -ec ZwBpAHQA']) {
+      assert.match(viaBash(cmd) ?? '', /EncodedCommand/, cmd);
+      assert.match(viaPs(cmd) ?? '', /EncodedCommand/, cmd);
+    }
+  });
+  test('allowed text inside them still runs', () => {
+    for (const cmd of ['cmd /c "git status"', 'powershell -Command "Get-ChildItem"', 'pwsh -File build.ps1', 'pwsh -ExecutionPolicy Bypass -File x.ps1', 'powershell -NoProfile', 'cmd /c dir']) {
+      assert.equal(viaBash(cmd), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd), null, `PowerShell: ${cmd}`);
+    }
+  });
+});
+
+// Stub answers for the path-or-ref question and for git aliases, so rule 8 tests need no real files or config.
+const ruleDeps = {
+  ...realDeps,
+  pathExists: (dir, p) => ['f', 'src', 'sub', 'README.md'].includes(p),
+  isRef: (dir, name) => ['main', 'feature', 'HEAD', 'origin/main', 'sub-branch'].includes(name),
+  branch: () => 'feature',
+  branchExists: (dir, name) => ['main', 'feature'].includes(name),
+  config: (dir, key) => ({ 'alias.nuke': 'reset --hard', 'alias.wipe': '!git clean -fd', 'alias.co': 'checkout' })[key] ?? null,
+};
+const RULE8 = /^Harness wall \(walls\.mjs\): Rule 8: /;
+const WIN = process.platform === 'win32';
+
+describe('rule 8: git commands that throw away work', () => {
+  const DISCARDS = ['reset --hard', 'reset --hard HEAD~1', 'clean -fd', 'clean -n', 'checkout -- f', 'checkout .', 'checkout HEAD f', 'restore f', 'restore --staged .', 'stash drop', 'stash drop stash@{0}'];
+  // Each form puts the git words `x` into a command line, for the tools where the form makes sense.
+  const FORMS = [
+    { bash: (x) => `git ${x}`, ps: (x) => `git ${x}` },
+    { bash: (x) => `git -C sub ${x}`, ps: (x) => `git -C sub ${x}` },
+    { bash: (x) => `git -c core.pager=cat ${x}`, ps: (x) => `git -c core.pager=cat ${x}` },
+    { bash: (x) => `git --no-pager ${x}`, ps: (x) => `git --no-pager ${x}` },
+    { bash: (x) => `GIT_TRACE=0 git ${x}`, ps: (x) => `$env:GIT_TRACE = '0'; git ${x}` },
+    { bash: (x) => `env GIT_TRACE=0 git ${x}`, ps: (x) => `& git ${x}` },
+    { bash: (x) => `sh -c "git ${x}"`, ps: (x) => `bash -c "git ${x}"` },
+    { bash: (x) => `cmd //c "git ${x}"`, ps: (x) => `cmd /c "git ${x}"` },
+    { bash: (x) => `powershell -Command "git ${x}"`, ps: (x) => `pwsh -NoProfile -c "git ${x}"` },
+    { bash: (x) => `cd sub && git ${x}`, ps: (x) => `cd sub; git ${x}` },
+    { bash: (x) => `cd sub; git ${x}`, ps: (x) => `Set-Location sub\ngit ${x}` },
+    ...(WIN ? [{ bash: (x) => `git.exe ${x}`, ps: (x) => `& git.exe ${x}` }, { bash: (x) => `GIT ${x}`, ps: (x) => `& 'C:\\Program Files\\Git\\cmd\\git.exe' ${x}` }] : []),
+  ];
+  test('each command is denied in every form, in Bash and in PowerShell', () => {
+    for (const x of DISCARDS) {
+      for (const form of FORMS) {
+        assert.match(viaBash(form.bash(x), repo, ruleDeps) ?? '', RULE8, `Bash: ${form.bash(x)}`);
+        assert.match(viaPs(form.ps(x), repo, ruleDeps) ?? '', RULE8, `PowerShell: ${form.ps(x)}`);
+      }
+    }
+  });
+  test('git aliases are read first', () => {
+    for (const cmd of ["git -c alias.n='reset --hard' n", 'git nuke', 'git wipe', 'git co -- f', 'git config alias.z "clean -fdx" && git z']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd.replace('&&', ';'), repo, ruleDeps) ?? '', RULE8, `PowerShell: ${cmd}`);
+    }
+  });
+  test('checkout that names paths is denied; a branch switch is not', () => {
+    for (const cmd of ['git checkout src', 'git checkout "*.js"', 'git checkout main src', 'git checkout --pathspec-from-file=list.txt', 'git checkout -q -- f', 'git ls-files -m | xargs git checkout --', 'git ls-files -m | xargs git checkout HEAD']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    for (const cmd of ['git checkout main', 'git checkout -', 'git checkout feature', 'git checkout sub-branch', 'git checkout -b x origin/main', 'git checkout -B x main', 'git checkout --track origin/main', 'git checkout -t origin/main', 'git checkout --detach main', 'git checkout HEAD~1', 'git checkout --orphan gh-pages', 'git checkout main --', 'git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f', 'git checkout -p', 'git checkout -p -- f']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+  test('a path that is also a ref is a branch switch; real git answers the question', () => {
+    const pathAndRef = { ...ruleDeps, pathExists: () => true, isRef: (dir, n) => n === 'main' };
+    assert.equal(viaBash('git checkout main', repo, pathAndRef), null);
+    assert.match(viaBash('git checkout docs', repo, pathAndRef) ?? '', RULE8);
+    // The test repo has a sub/ folder and no commits, so `sub` is a path and not a ref.
+    assert.match(viaBash('git checkout sub', repo) ?? '', RULE8);
+    assert.equal(viaBash('git checkout no-such-thing', repo), null);
+  });
+  test('the deny says what, why and a safe next step, with no override', () => {
+    const reason = viaBash('git reset --hard', repo, ruleDeps);
+    assert.match(reason, /`git reset --hard`/);
+    assert.match(reason, /uncommitted/);
+    assert.match(reason, /git stash/);
+    assert.match(reason, /owner runs it in their own terminal/);
+    assert.doesNotMatch(reason, /HARNESS_/);
+    assert.match(viaBash('HARNESS_OWNER_PUSH=1 HARNESS_OWNER_GO_LIVE=1 git reset --hard', repo, ruleDeps) ?? '', RULE8);
+    assert.match(viaBash('git stash drop', repo, ruleDeps), /git stash list/);
+    assert.match(viaBash('git clean -fd', repo, ruleDeps), /git stash -u/);
+  });
+});
+
+const RULE9 = /^Harness wall \(walls\.mjs\): Rule 9: /;
+
+describe('rule 9: printing a secret env file', () => {
+  const FILES = ['.env', 'sub/.env.local', '/c/proj/.env', '.env.production', '.ENV.Dev'];
+  test('each reader prints a secret env file: denied in Bash', () => {
+    for (const f of FILES) {
+      for (const cmd of [`cat ${f}`, `head -n 3 ${f}`, `tail ${f}`, `grep KEY ${f}`, `rg KEY ${f}`, `sed -n 1p ${f}`, `awk 1 ${f}`, `base64 ${f}`, `type ${f}`, `findstr KEY ${f}`, `sort < ${f}`, `wc -l <${f}`, `sudo cat ${f}`, `bash -c "cat ${f}"`, `cmd //c "type ${f}"`, `cd sub && less ${f}`, `grep --file=${f} x`]) {
+        assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+      }
+    }
+  });
+  test('each reader prints a secret env file: denied in PowerShell', () => {
+    for (const f of ['.env', 'sub\\.env.local', 'C:\\proj\\.env', '.\\.env.staging']) {
+      for (const cmd of [`Get-Content ${f}`, `gc ${f}`, `Get-Content -Path ${f}`, `Get-Content -Path:${f}`, `Select-String KEY ${f}`, `sls -Pattern KEY -Path ${f}`, `cat ${f}`, `type ${f}`, `GET-CONTENT '${f}'`, `& cmd /c "type ${f}"`, `powershell -Command "Get-Content ${f}"`]) {
+        assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+      }
+    }
+  });
+  test('the deny names the file and a safe next step', () => {
+    const reason = viaBash('cat .env', repo, ruleDeps);
+    assert.match(reason, /`cat \.env`/);
+    assert.match(reason, /\.env\.example/);
+    assert.match(reason, /owner runs it in their own terminal/);
+  });
+  test('another wall on the same line keeps its own reason', () => {
+    assert.match(viaBash('cat .env && git push upstream main', repo, ruleDeps) ?? '', /upstream/);
+  });
+  test('example files, loading, copying and writes are allowed', () => {
+    for (const cmd of ['cat .env.example', 'cat .env.sample', 'head .env.local.example', 'cat .env.template', 'cat config/.env.dist', 'cat .envrc', 'cat env.txt', 'source .env', '. ./.env', 'cp .env.example .env', 'ls -la .env', 'echo X=1 >> .env', 'sed -i s/a/b/ .env', 'docker compose --env-file .env up', 'test -f .env', 'git add .env.example', 'cat <<EOF > .env\nA=1\nEOF']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+});
+
+describe('must stay allowed (the design list, both tools)', () => {
+  const BOTH = ['git status', 'git checkout main', 'git checkout -b x origin/main', 'git switch x', 'git reset HEAD~1', 'git reset --soft HEAD~1', 'git stash', 'git stash pop', 'git stash list', 'git commit -m "undo git reset --hard"', 'cat .env.example', 'cp .env.example .env', 'docker compose --env-file .env up', 'test -f .env'];
+  test('in Bash', () => {
+    for (const cmd of [...BOTH, "git commit -m \"$(cat <<'EOF'\ngit clean -fd\nEOF\n)\""]) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('in PowerShell', () => {
+    for (const cmd of [...BOTH, 'Get-ChildItem', 'Get-Content README.md | Select-Object -First 5', "$env:FOO = 'x'; node script.mjs", "git commit -m @'\nTidy the tree\n\ngit clean -fd\ngit reset --hard\n'@", 'git commit -m @"\nRead .env.example\ncat .env\n"@']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
   });
 });
