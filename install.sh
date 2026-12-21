@@ -153,9 +153,11 @@ link "$HARNESS/global/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md" warn
 link "$HARNESS/global/pstack-models.md" "$CLAUDE_DIR/pstack-models.md" warn
 
 # Keep settings.json as it was before the first install, once. Later runs
-# never overwrite that copy.
+# never overwrite that copy. A file that already has the cos hook is not from
+# before the install (the first install made it), so it is not kept.
 BACKUP="$CLAUDE_DIR/settings.json.before-harness"
-if [ "$DRY" -eq 0 ] && [ -f "$CLAUDE_DIR/settings.json" ] && [ ! -e "$BACKUP" ]; then
+if [ "$DRY" -eq 0 ] && [ -f "$CLAUDE_DIR/settings.json" ] && [ ! -e "$BACKUP" ] &&
+  ! grep -q 'cos\.mjs\\" hook' "$CLAUDE_DIR/settings.json"; then
   cp "$CLAUDE_DIR/settings.json" "$BACKUP"
 fi
 
