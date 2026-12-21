@@ -162,7 +162,7 @@ The `review-record` line has three results:
 
 - `pass`: a valid pass record names the head commit and the PR's base branch.
 - `FLAG`: no record, or only records of older commits. A FLAG does not fail
-  `pr-check`. It blocks auto-merge only.
+  `pr-check`.
 - `FAIL`: a record of the head has the verdict `findings`, a scope fail or a
   wrong base, or
   a block of the head is invalid. A block that does not parse and names no
@@ -171,8 +171,8 @@ The `review-record` line has three results:
 A findings record, or a broken block, for a commit stays on that commit. A
 later pass record of the same commit does not clear it. The fix is a new
 commit and a new review of it. A worker writes the record, so the line proves
-shape and commit, not who wrote it. Only the signed marker (below) and a
-`pass` line together make a PR eligible for auto-merge.
+shape and commit, not who wrote it. Auto-merge still needs the signed marker
+(below).
 
 ## PR steward
 

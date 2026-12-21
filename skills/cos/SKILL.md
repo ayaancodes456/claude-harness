@@ -215,7 +215,7 @@ Only the PR steward (`scheduled/pr-steward.md`) merges without a yes, and only w
 `pr-check` shows `auto-merge: pass - ELIGIBLE` (reference.md, "PR steward").
 
 `pr-check` shows a `review-record` line. A missing record, or one of an older
-commit, is a FLAG: it blocks auto-merge only. A record of the head with
+commit, is a FLAG: it does not fail `pr-check`. A record of the head with
 the verdict `findings`, a scope fail or a wrong base is a FAIL, and so is a broken block of
 the head. Only the PR body, the PR author and trusted logins can supply a
 record. A FAIL stays on that commit. Send the PR back to its worker for a new
