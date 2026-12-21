@@ -1728,7 +1728,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const bare = command.replace(/['"\\]/g, '');
   if (/VERCEL_(PROJECT|ORG)_ID|\b(export|declare|typeset)\s+(-\S+\s+)*[$`]|\beval\s+(\$\(|`)\s*(cat|<|head|tail|grep|sed|awk|cut)\b|\bset\s+-[a-z]*a/.test(bare)) vercelIdsNamed = true;
   if (/harness-steward\.key/.test(command) && !/\bcos\.mjs['"]?\s+pr-marker\b/.test(command)) return "the PR steward's signing key (harness-steward.key) is read only by `cos.mjs pr-marker`; a review can't be signed by hand.";
-  // Commands fed to a shell on stdin (`... | sh`, `bash <<EOF`) are not parsed, so a vercel command in one can't be checked.
+  // Of the commands fed to a shell on stdin, only a heredoc body and echo text are read, so a vercel command fed any way is refused.
   if (stdinShell(command)) return 'a shell that reads its commands from stdin or a heredoc and mentions vercel can\'t be checked. Run the vercel command directly, not through a pipe or heredoc into a shell.';
   let dir = cwd;
   let unlinked = false;
@@ -1811,7 +1811,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         const inner = decide(args[at], here, deps, depth + 1, env);
         if (inner) return inner;
       } else if (args.every((a) => a.startsWith('-'))) {
-        // With no -c and no script file, the shell runs what it reads on stdin: a heredoc body, or the text echo pipes to it.
+        // With no -c and no script file, the shell runs what it reads on stdin.
         for (const text of stdin.map(stdinText)) {
           const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env);
           if (inner) return inner;
