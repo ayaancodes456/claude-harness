@@ -576,6 +576,8 @@ const discard = (what, why, fix = DISCARD_FIX) => `Rule 8: \`${what}\` ${why}, a
 const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?|-p|--patch)$/;
 const CHECKOUT_CREATE = new Set(['-b', '-B', '--orphan', '-t', '--track']);
 const CHECKOUT_VALUE = new Set(['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file']);
+// The word that stands for what xargs adds, which the wall can't see: it counts as a path.
+const XARGS_INPUT = '<xargs input>';
 
 /** True when `git checkout` with these arguments writes files from a commit or the index over the work tree. */
 function checkoutNamesPaths(rest, dir, deps) {
@@ -592,8 +594,8 @@ function checkoutNamesPaths(rest, dir, deps) {
   if (positionals.length >= 2) return !opts.some((a) => CHECKOUT_CREATE.has(a) || a.startsWith('--track='));
   if (positionals.length !== 1) return false;
   const [word] = positionals;
-  // A ref never holds `*`, `?` or `[` (git check-ref-format), so such a word is a pathspec.
-  if (word === '.' || /[*?[]/.test(word)) return true;
+  // A ref never holds `*`, `?` or `[` (git check-ref-format), so such a word is a pathspec, as is one with pathspec magic (`:/src`).
+  if (word === '.' || word === XARGS_INPUT || /[*?[]/.test(word) || word.startsWith(':')) return true;
   if (word === '-' || dir === null || /[$`]/.test(word)) return false;
   return deps.pathExists(dir, word) && !deps.isRef(dir, word);
 }
@@ -602,7 +604,8 @@ function checkoutNamesPaths(rest, dir, deps) {
 function checkDiscard(sub, rest, dir, deps) {
   const dashes = rest.indexOf('--');
   const opts = dashes < 0 ? rest : rest.slice(0, dashes);
-  if (sub === 'reset' && opts.includes('--hard')) return discard('git reset --hard', 'overwrites every uncommitted change in the work tree and the index');
+  // git takes a prefix of a long option, so `--har` is `--hard`.
+  if (sub === 'reset' && opts.some((a) => a.length > 2 && '--hard'.startsWith(a))) return discard('git reset --hard', 'overwrites every uncommitted change in the work tree and the index');
   if (sub === 'clean') return discard(`git clean ${rest.join(' ')}`.trim(), 'deletes untracked files, which git never saved', `To set untracked files aside, use \`git stash -u\`. ${OWNER_RUNS_IT}`);
   if (sub === 'restore') return discard(`git restore ${rest.join(' ')}`.trim(), 'overwrites the named files with their saved version');
   if (sub === 'stash' && opts.find((a) => !a.startsWith('-')) === 'drop') return discard(`git stash ${rest.join(' ')}`, 'deletes a stash', `Leave the stash in place; \`git stash list\` shows it and \`git stash pop\` applies it. ${OWNER_RUNS_IT}`);
@@ -1815,8 +1818,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     const { sub, rest, dir: gitDir } = parseGit(gitArgs, here);
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
-    // xargs adds words the wall can't see: count them as one more path.
-    lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, '<xargs input>'] : rest, gitDir, deps);
+    lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, XARGS_INPUT] : rest, gitDir, deps);
     const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);

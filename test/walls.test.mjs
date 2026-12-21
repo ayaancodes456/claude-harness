@@ -1659,4 +1659,24 @@ describe('the walls review fixes', () => {
     assert.equal(viaPs(`Push-Location ${repo}; Pop-Location; git checkout sub`, outside), viaBash(`pushd ${repo}; popd; git checkout sub`, outside));
     assert.equal(viaPs(`Set-Location ${repo}; git checkout main`, outside), null);
   });
+  test('git takes a prefix of --hard, so --h, --ha and --har are --hard', () => {
+    for (const x of ['--h', '--ha', '--har', '--hard']) {
+      assert.match(viaBash(`git reset ${x}`, repo, ruleDeps) ?? '', RULE8, x);
+      assert.match(viaPs(`git reset ${x} HEAD~1`, repo, ruleDeps) ?? '', RULE8, x);
+    }
+    for (const cmd of ['git reset --soft HEAD~1', 'git reset HEAD~1', 'git reset --', 'git reset -- f']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('xargs input to git checkout counts as a path', () => {
+    for (const cmd of ['echo src/app.js | xargs git checkout', 'echo src/app.js | xargs git checkout --', 'git diff --name-only | xargs git checkout -q']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    assert.equal(viaBash('echo x | xargs git checkout -b', repo, ruleDeps), null);
+  });
+  test('a checkout word with pathspec magic (a leading colon) is a path', () => {
+    for (const cmd of ['git checkout :/src', 'git checkout :src/app.js', 'git checkout ":(top)src"']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+  });
 });
