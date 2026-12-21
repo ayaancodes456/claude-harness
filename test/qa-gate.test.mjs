@@ -413,7 +413,8 @@ describe('a step that checked nothing', () => {
 });
 
 describe('a held lock or a signal never lets the stop pass', () => {
-  const ENV = { ...process.env, GATE_PSTACK: 'off', HARNESS_QUEUE_HELD: '1', GATE_LOCK_WAIT_MS: '500' };
+  const SKIP_QUEUE = { HARNESS_QUEUE_HELD: '1' };
+  const ENV = { ...process.env, ...SKIP_QUEUE, GATE_PSTACK: 'off', GATE_LOCK_WAIT_MS: '500' };
   const stateOf = (sid) => join(repo, '.claude', 'loop', `${sid}.json`);
   const lockOf = (sid) => `${stateOf(sid)}.lock`;
   const hook = (sid, args = [], env = {}) => spawnSync(process.execPath, [...args, GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), encoding: 'utf8', env: { ...ENV, ...env }, timeout: 20_000 });
@@ -475,7 +476,8 @@ describe('a held lock or a signal never lets the stop pass', () => {
 
   test('SIGTERM ends the hook with exit 2 and says the gate has not passed', () => {
     const sid = session();
-    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: [], serve: 'sleep 3', qa: 'true' }));
+    const gateThatOnlyAwaits = { steps: [], serve: 'sleep 3', qa: 'true' };
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify(gateThatOnlyAwaits));
     const pre = join(repo, 'emit-sigterm.mjs');
     writeFileSync(pre, "setTimeout(() => process.emit('SIGTERM'), 1000);\n");
     const r = hook(sid, ['--import', pathToFileURL(pre).href]);

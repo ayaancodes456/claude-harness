@@ -77,7 +77,9 @@ for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => {
   process.exit(2);
 });
 
-const LOCK_STALE_MS = 35 * 60_000;
+// One run per stop, even if a project hook and the global hook both fire.
+const HOOK_TIMEOUT_MS = 1800_000;
+const LOCK_STALE_MS = HOOK_TIMEOUT_MS + 5 * 60_000;
 const LOCK_WAIT_MS = Number(process.env.GATE_LOCK_WAIT_MS) || 5 * 60_000;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 const takeLock = () => {
@@ -89,7 +91,9 @@ let heldSince = 0;
 while (!takeLock()) {
   let pid, takenAt;
   try { pid = Number(readFileSync(lock, "utf8")); takenAt = statSync(lock).mtimeMs; } catch (e) { if (e.code === "ENOENT") continue; throw e; }
-  if (Date.now() - takenAt > LOCK_STALE_MS || (pid > 0 && !alive(pid))) { rmSync(lock, { force: true }); continue; }
+  const outlivedTheHook = Date.now() - takenAt > LOCK_STALE_MS;
+  const holderDied = pid > 0 && !alive(pid);
+  if (outlivedTheHook || holderDied) { rmSync(lock, { force: true }); continue; }
   heldSince ||= takenAt;
   if (Date.now() >= waitEnds) say(`Gate: an earlier gate run for this session (pid ${pid}) is still running after ${Math.round(LOCK_WAIT_MS / 1000)} s. The gate has not passed and no try was used. End your turn again: the gate then repeats the verdict of that run, or it runs again.`);
   await sleep(250);
@@ -97,7 +101,8 @@ while (!takeLock()) {
 
 if (!existsSync(stateFile)) process.exit(0);
 const state = JSON.parse(readFileSync(stateFile, "utf8"));
-if (heldSince && Date.parse(state.verdict?.at) >= Math.floor(heldSince)) say(state.verdict.reason);
+const holderGaveVerdict = heldSince && Date.parse(state.verdict?.at) >= Math.floor(heldSince);
+if (holderGaveVerdict) say(state.verdict.reason);
 const block = (reason) => {
   state.verdict = { at: new Date().toISOString(), reason };
   writeFileSync(stateFile, JSON.stringify(state, null, 2));
