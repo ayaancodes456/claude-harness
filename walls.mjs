@@ -17,9 +17,16 @@
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
 //   8. Git commands that throw away work are refused: `reset --hard`, `clean`, `checkout` with paths (`--`, `.`, or a
 //      word that is a path and not a ref; conflict forms such as --ours stay allowed), `restore` and `stash drop`.
-//   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template) with a reader
-//      such as cat, grep, type or Get-Content, or through `< file`, is refused. Loading it (`source`, `--env-file`) is not.
+//   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template, or a glob that can match
+//      one) with a reader such as cat, grep, type or Get-Content is refused, also when a reader or tee gets it through
+//      `< file`. Rule 9 reads what the agent typed, not the text of a script file or package script it runs. Allowed:
+//      grep and rg with -q, -c or -l (or --quiet, --silent, --count, --files-with-matches), Select-String -Quiet,
+//      `< file` into a command that is not a reader (`while read l; do export "$l"; done < .env`), `source .env`,
+//      `set -a; . ./.env; set +a`, a program's --env-file flag, and cp, ls, test -f and writes. A reader piped
+//      into another command (`export $(cat .env | xargs)`) is refused: its output may reach the chat log.
 //   Rules 8 and 9 have no override: the owner runs such a command in their own terminal.
+// Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
+// (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
 import { spawnSync } from './run.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -61,16 +68,20 @@ function heredocAt(src, i) {
   return m ? { delim: m[3], strip: m[1] === '-', end: i + m[0].length } : null;
 }
 
-/** From the newline at `nl`, skips the bodies of the pending heredocs; returns the newline that ends the last one. */
+/** From the newline at `nl`, skips the bodies of the pending heredocs and keeps each one's `text`; returns the newline that ends the last one. */
 function skipBodies(src, nl, pending) {
   let i = nl;
-  for (const { delim, strip } of pending.splice(0)) {
+  for (const h of pending.splice(0)) {
+    const lines = [];
     while (i < src.length) {
       const next = src.indexOf('\n', i + 1);
       const line = src.slice(i + 1, next < 0 ? src.length : next);
       i = next < 0 ? src.length : next;
-      if ((strip ? line.replace(/^\t+/, '') : line) === delim) break;
+      const text = h.strip ? line.replace(/^\t+/, '') : line;
+      if (text === h.delim) break;
+      lines.push(text);
     }
+    h.text = lines.join('\n');
   }
   return i;
 }
@@ -113,8 +124,9 @@ function closeTick(src, at) {
  * Splits a shell command into simple commands, each a list of words, with quotes removed.
  * Separators: && || ; | & newline. A subshell `( ... )` comes out as [OPEN], its commands, [CLOSE];
  * so does a `$( ... )` or backtick substitution, even inside double quotes. Heredoc bodies are
- * text, not commands, and are skipped. Best effort: no globbing. The file of each input redirect
- * (`< file`), which is not a word of its command, is pushed to `inputs` when it is given.
+ * text, not commands, and are skipped. Best effort: no globbing. When `inputs` is given, what each command reads on
+ * stdin is pushed to it, with `words` the command's own word list: `{words, file}` for `< file`, `{words, text}`
+ * for a heredoc body, and `{words, from}` for a pipe, with `from` the words of the command before the `|`.
  * @returns {string[][]}
  */
 export function splitCommands(src, inputs = null) {
@@ -180,6 +192,7 @@ export function splitCommands(src, inputs = null) {
       endWord();
       const h = heredocAt(src, i);
       heredocs.push(h);
+      inputs?.push(Object.assign(h, { words }));
       i = h.end - 1;
     } else if ((c === '>' || c === '<') && src[i + 1] !== '(') {
       // A redirection ends the word (`vercel>log`) and its target is not part of the command.
@@ -206,7 +219,7 @@ export function splitCommands(src, inputs = null) {
           i = j;
         } else target += src[i];
       }
-      if (inputs && (op === '<' || op === '<>')) inputs.push(target);
+      if (inputs && (op === '<' || op === '<>')) inputs.push({ words, file: target });
       word = '';
       inWord = false;
       i--;
@@ -217,6 +230,10 @@ export function splitCommands(src, inputs = null) {
     else if (c === '(' || c === ')') {
       endCmd();
       cmds.push([c === '(' ? OPEN : CLOSE]);
+    } else if (c === '|' && src[i + 1] !== '|' && src[i - 1] !== '|') {
+      const from = words;
+      endCmd();
+      inputs?.push({ words, from });
     } else if (';&|\n'.includes(c)) endCmd();
     else {
       word += c;
@@ -643,19 +660,51 @@ export function isSecretEnvFile(word) {
   });
 }
 
-/** Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file, else null. */
-function checkSecretRead(name, word0, args) {
+// grep and rg print no line of the file with these options: a match test, a count, or the file names.
+const GREP_QUIET = /^--(quiet|silent|count|files-with-matches)$/;
+// For each, the short options that take a value: the letters after one are its value.
+const GREP_VALUE_LETTERS = { grep: 'efmABCdD', egrep: 'efmABCdD', fgrep: 'efmABCdD', rg: 'efmABCgtTMjEr' };
+
+/** True when the reader prints no content of its file: grep or rg with -q, -c or -l (or the long forms), or Select-String -Quiet. */
+function printsNothing(reader, args) {
+  if (reader === 'select-string' || reader === 'sls') return args.some((a) => /^-q(u(i(et?)?)?)?(:\$true)?$/i.test(a));
+  const valued = GREP_VALUE_LETTERS[reader];
+  if (!valued) return false;
+  for (let j = 0; j < args.length && args[j] !== '--'; j++) {
+    if (GREP_QUIET.test(args[j])) return true;
+    if (!/^-[^-]/.test(args[j])) continue;
+    for (let k = 1; k < args[j].length; k++) {
+      if ('qcl'.includes(args[j][k])) return true;
+      if (valued.includes(args[j][k])) {
+        if (k === args[j].length - 1) j++;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file named in its
+ * arguments, or one it reads on stdin (`stdinFiles`, from `< file`), else null.
+ */
+function checkSecretRead(name, word0, args, stdinFiles) {
   const reader = name.toLowerCase();
-  if (!FILE_READERS.has(reader)) return null;
+  // tee prints what it reads on stdin; a file it names is one it writes.
+  if (!(FILE_READERS.has(reader) || reader === 'tee') || printsNothing(reader, args)) return null;
   // `sed -i` edits the file in place and prints nothing.
   if (reader === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return null;
-  const file = args.map((a) => (a.startsWith('-') ? a.replace(/^[^=:]*[=:]?/, '') : a)).find(isSecretEnvFile);
-  return file === undefined ? null : secretRead(`${basename(word0)} ${file}`, file);
+  const file = reader === 'tee' ? undefined : args.map((a) => (a.startsWith('-') ? a.replace(/^[^=:]*[=:]?/, '') : a)).find(isSecretEnvFile);
+  if (file !== undefined) return secretRead(`${basename(word0)} ${file}`, file);
+  const input = stdinFiles.find(isSecretEnvFile);
+  return input === undefined ? null : secretRead(`${basename(word0)} < ${input}`, input);
 }
 
 // The first rule 8 or rule 9 reason on this line. It is given only when no other wall denies the line, whose reason says more.
 let lineLate = null;
-const secretRead = (what, file) => `Rule 9: \`${what}\` prints the secret env file ${basename(file)} into the chat log, where its keys can leak. Read \`.env.example\` for the variable names, or pass the file to the program that needs it (\`--env-file\`, \`source\`). ${OWNER_RUNS_IT}`;
+const secretRead = (what, file) => `Rule 9: \`${what}\` prints the secret env file ${basename(file)} into the chat log, where its keys can leak. Read \`.env.example\` for the variable names. To load the file without printing it, use \`set -a; . ./.env; set +a\` in Bash, or the program's own \`--env-file\` flag. ${OWNER_RUNS_IT}`;
+// Above zero while the text of a script file or package script is read: rule 9 applies only to what the agent typed.
+let scriptLevel = 0;
 
 // ---- git aliases ----
 
@@ -1600,6 +1649,15 @@ function stdinShell(command) {
   return /(^|[\s;&|(])(sh|bash|zsh|dash|ksh|csh|tcsh|fish)(\s+[^\s;&|<>]+)*?\s*\d*(<<|<\s*<?\()/.test(flat);
 }
 
+/** The commands a shell reads from this stdin source (from splitCommands): a heredoc body, or what echo prints into a pipe. */
+function stdinText(source) {
+  if (source.text !== undefined) return source.text;
+  if (commandName(source.from?.[0] ?? '') !== 'echo') return undefined;
+  const words = source.from.slice(1);
+  while (/^-[neE]+$/.test(words[0] ?? '')) words.shift();
+  return words.join(' ');
+}
+
 const isGitBin = (w) => /^(gh|git)$/i.test(commandName(w));
 // A command word that is wholly a substitution or default naming gh or git: `$(which gh)`, `${G:-git}`.
 const substitutesGit = (word) => /^(\$\(|\$\{|`)[\s\S]*[)}`]$/.test(word) && /(^|[^\w.])(gh|git)(?![\w.-])/i.test(word);
@@ -1653,6 +1711,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineText = command;
     lineAliases = new Map();
     lineLate = null;
+    scriptLevel = 0;
   }
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
   // backslashes are dropped first (`VERCEL_PROJ''ECT_ID`); `export $(...)` and `set -a` can set it without naming it.
@@ -1667,8 +1726,6 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const heads = new Map();
   const inputs = [];
   const commands = splitCommands(command, inputs);
-  const secretInput = inputs.find(isSecretEnvFile);
-  if (secretInput !== undefined) lineLate ??= secretRead(`< ${secretInput}`, secretInput);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
       saved.push(dir);
@@ -1699,7 +1756,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     const name = commandName(words[0]);
     const args = words.slice(1);
-    lineLate ??= checkSecretRead(name, words[0], args);
+    const stdin = inputs.filter((s) => s.words === raw);
+    if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
     if (name === 'popd' || name.toLowerCase() === 'pop-location') {
@@ -1724,7 +1782,9 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
           if (/\b(vercel|vc)\b/i.test(run.text)) return 'this command runs too many nested scripts to check; run the vercel command directly so it can be read.';
           continue;
         }
+        scriptLevel++;
         const inner = decide(run.text, run.dir, deps, depth + 1, env);
+        scriptLevel--;
         if (inner) return inner;
       }
     }
@@ -1740,6 +1800,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       if (flagC >= 0 && args[at] != null) {
         const inner = decide(args[at], here, deps, depth + 1, env);
         if (inner) return inner;
+      } else if (args.every((a) => a.startsWith('-'))) {
+        // With no -c and no script file, the shell runs what it reads on stdin: a heredoc body, or the text echo pipes to it.
+        for (const text of stdin.map(stdinText)) {
+          const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env);
+          if (inner) return inner;
+        }
       }
       continue;
     }
