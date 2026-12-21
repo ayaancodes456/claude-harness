@@ -764,40 +764,66 @@ export function isSecretEnvFile(word) {
 const GREP_QUIET = /^--(quiet|silent|count|files-with-matches)$/;
 // For each, the short options that take a value: the letters after one are its value.
 const GREP_VALUE_LETTERS = { grep: 'efmABCdD', egrep: 'efmABCdD', fgrep: 'efmABCdD', rg: 'efmABCgtTMjEr' };
+// Long options of grep and rg that take no value. Any other long option without `=` may take the next word as its value.
+const GREP_FLAGS = new Set(['--extended-regexp', '--fixed-strings', '--basic-regexp', '--perl-regexp', '--ignore-case', '--no-ignore-case', '--word-regexp', '--line-regexp', '--no-messages', '--invert-match', '--byte-offset', '--line-number', '--with-filename', '--no-filename', '--only-matching', '--text', '--recursive', '--dereference-recursive', '--line-buffered', '--initial-tab', '--null', '--null-data', '--files-without-match', '--smart-case', '--case-sensitive', '--hidden', '--no-ignore', '--follow', '--no-line-number', '--multiline', '--pcre2', '--search-zip', '--unrestricted', '--no-heading', '--no-config']);
+// Options whose value is a file name pattern, not a file the command prints.
+const NAME_PATTERN_OPTIONS = { grep: ['--exclude', '--exclude-dir', '--include'], egrep: ['--exclude', '--exclude-dir', '--include'], fgrep: ['--exclude', '--exclude-dir', '--include'], rg: ['-g', '--glob'] };
 
-/** True when the reader prints no content of its file: grep or rg with -q, -c or -l (or the long forms), or Select-String -Quiet. */
+/**
+ * True when the reader prints no content of its file: grep or rg with -q, -c or -l (or the long forms), or Select-String
+ * -Quiet. False when a long option could take the next word, such as `-q`, as its value.
+ */
 function printsNothing(reader, args) {
   if (reader === 'select-string' || reader === 'sls') return args.some((a) => /^-q(u(i(et?)?)?)?(:\$true)?$/i.test(a));
   const valued = GREP_VALUE_LETTERS[reader];
   if (!valued) return false;
+  let quiet = false;
   for (let j = 0; j < args.length && args[j] !== '--'; j++) {
-    if (GREP_QUIET.test(args[j])) return true;
+    if (args[j].startsWith('--')) {
+      if (GREP_QUIET.test(args[j])) quiet = true;
+      else if (!args[j].includes('=') && !GREP_FLAGS.has(args[j])) return false;
+      continue;
+    }
     if (!/^-[^-]/.test(args[j])) continue;
     for (let k = 1; k < args[j].length; k++) {
-      if ('qcl'.includes(args[j][k])) return true;
+      if ('qcl'.includes(args[j][k])) quiet = true;
       if (valued.includes(args[j][k])) {
         if (k === args[j].length - 1) j++;
         break;
       }
     }
   }
-  return false;
+  return quiet;
+}
+
+/** Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file named in its arguments, else null. */
+function checkSecretRead(name, word0, args) {
+  const reader = name.toLowerCase();
+  if (!FILE_READERS.has(reader) || printsNothing(reader, args)) return null;
+  // `sed -i` edits the file in place and prints nothing.
+  if (reader === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return null;
+  const patterns = NAME_PATTERN_OPTIONS[reader] ?? [];
+  for (let j = 0; j < args.length; j++) {
+    if (patterns.includes(args[j])) j++;
+    else if (!patterns.includes(args[j].split('=')[0])) {
+      const file = args[j].startsWith('-') ? args[j].replace(/^[^=:]*[=:]?/, '') : args[j];
+      if (isSecretEnvFile(file)) return secretRead(`${basename(word0)} ${file}`, file);
+    }
+  }
+  return null;
 }
 
 /**
- * Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file named in its
- * arguments, or one it reads on stdin (`stdinFiles`, from `< file`), else null.
+ * Rule 9 for `< file`. Any command can print what it reads on stdin, a loop's body included, so a secret env file
+ * there is refused. Only wc and a grep or rg that prints nothing are allowed. `words` is the command after its
+ * prefixes, `raw` as typed; both are empty for `$(< .env)`, which prints the file as cat does.
  */
-function checkSecretRead(name, word0, args, stdinFiles) {
-  const reader = name.toLowerCase();
-  // tee prints what it reads on stdin; a file it names is one it writes.
-  if (!(FILE_READERS.has(reader) || reader === 'tee') || printsNothing(reader, args)) return null;
-  // `sed -i` edits the file in place and prints nothing.
-  if (reader === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return null;
-  const file = reader === 'tee' ? undefined : args.map((a) => (a.startsWith('-') ? a.replace(/^[^=:]*[=:]?/, '') : a)).find(isSecretEnvFile);
-  if (file !== undefined) return secretRead(`${basename(word0)} ${file}`, file);
-  const input = stdinFiles.find(isSecretEnvFile);
-  return input === undefined ? null : secretRead(`${basename(word0)} < ${input}`, input);
+function checkSecretStdin(words, raw, files) {
+  const input = files.find(isSecretEnvFile);
+  if (input === undefined) return null;
+  const reader = words.length ? commandName(words[0]).toLowerCase() : '';
+  if (reader === 'wc' || (['grep', 'egrep', 'fgrep', 'rg'].includes(reader) && printsNothing(reader, words.slice(1)))) return null;
+  return secretRead([...raw, '<', input].join(' '), input);
 }
 
 // The first rule 8 or rule 9 reason on this line. It is given only when no other wall denies the line, whose reason says more.
@@ -1866,6 +1892,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const heads = new Map();
   const inputs = [];
   const commands = splitCommands(command, inputs);
+  // An input redirect with no command (`$(< .env)`) is in no command's word list.
+  for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
       saved.push(dir);
@@ -1885,6 +1913,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
       if (nested) return nested;
     }
+    // Before the skip of an empty command: `done < .env` and `xargs < .env` have no words left after unwrap.
+    if (!scriptLevel) lineLate ??= checkSecretStdin(words, raw, inputs.flatMap((s) => (s.words === raw && s.file !== undefined ? [s.file] : [])));
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
     // A command "name" with a space in it is a command line passed whole (`watch 'vercel --prod'`), or a
@@ -1896,8 +1926,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     const name = commandName(words[0]);
     const args = words.slice(1);
-    const stdin = inputs.filter((s) => s.words === raw);
-    if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
+    if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
     if (name === 'popd' || name.toLowerCase() === 'pop-location') {
