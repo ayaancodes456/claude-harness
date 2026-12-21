@@ -644,7 +644,7 @@ describe('new', () => {
     const log = join(root, 'gh.log');
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\n`);
     chmodSync(join(bin, 'gh'), 0o755);
-    const env = { PATH: `${bin}:${process.env.PATH}` };
+    const env = { PATH: `${bin}${delimiter}${process.env.PATH}` };
     const r = make(root, reg, ['--github', '--adopt'], env);
     assert.equal(r.code, 0, r.err);
     assert.equal(existsSync(log), false);
@@ -691,7 +691,7 @@ describe('new', () => {
     const log = join(root, 'gh.log');
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\n${script}`);
     chmodSync(join(bin, 'gh'), 0o755);
-    return { log, env: { PATH: `${bin}:${process.env.PATH}` } };
+    return { log, env: { PATH: `${bin}${delimiter}${process.env.PATH}` } };
   };
 
   test('--github runs gh repo create --private and never --public', () => {
@@ -732,7 +732,7 @@ describe('new', () => {
     mkdirSync(bin);
     writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho nope >&2\nexit 1\n');
     chmodSync(join(bin, 'gh'), 0o755);
-    const r = make(root, reg, ['--github'], { PATH: `${bin}:${process.env.PATH}` });
+    const r = make(root, reg, ['--github'], { PATH: `${bin}${delimiter}${process.env.PATH}` });
     assert.equal(r.code, 1);
     assert.match(r.err, /nope/);
     assert.equal(JSON.parse(readFileSync(reg, 'utf8')).projects.length, 2);
@@ -747,7 +747,9 @@ describe('findGh', () => {
     writeFileSync(join(home, '.local/bin/gh'), '#!/bin/sh\n', { mode: 0o755 });
     const plain = mkdtempSync(join(tmpdir(), 'gh-plain-'));
     writeFileSync(join(plain, 'gh'), 'not executable', { mode: 0o644 });
-    assert.equal(findGh({ HOME: home, PATH: `${plain}:bin` }), join(home, '.local/bin/gh'), 'skips non-executable and relative entries');
+    // Windows has no execute bit, so only the relative entry can be skipped there.
+    const skipped = process.platform === 'win32' ? 'bin' : `${plain}${delimiter}bin`;
+    assert.equal(findGh({ HOME: home, PATH: skipped }), join(home, '.local/bin/gh'), 'skips non-executable and relative entries');
     assert.equal(findGh({ HOME: home, PATH: '/nonexistent' }), join(home, '.local/bin/gh'));
     assert.equal(findGh({ HOME: home, PATH: '', GH_BIN: '/x/gh' }), '/x/gh');
     const empty = mkdtempSync(join(tmpdir(), 'gh-none-'));
