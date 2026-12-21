@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const GATE = join(ROOT, 'gate', 'qa-gate.mjs');
@@ -409,5 +409,81 @@ describe('a step that checked nothing', () => {
     const sid = session();
     writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: [{ name: 'tests', run: 'env -u NODE_TEST_CONTEXT node --test "none-*.test.mjs"' }] }));
     assert.match(stop(sid), /checked nothing/);
+  });
+});
+
+describe('a held lock or a signal never lets the stop pass', () => {
+  // HARNESS_QUEUE_HELD=1 keeps the machine-wide queue out of the timing.
+  const ENV = { ...process.env, GATE_PSTACK: 'off', HARNESS_QUEUE_HELD: '1', GATE_LOCK_WAIT_MS: '500' };
+  const stateOf = (sid) => join(repo, '.claude', 'loop', `${sid}.json`);
+  const lockOf = (sid) => `${stateOf(sid)}.lock`;
+  const hook = (sid, args = [], env = {}) => spawnSync(process.execPath, [...args, GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), encoding: 'utf8', env: { ...ENV, ...env }, timeout: 20_000 });
+  const hookAsync = (sid, env = {}) => new Promise((done) => {
+    const c = spawn(process.execPath, [GATE], { env: { ...ENV, ...env } });
+    let stdout = '';
+    c.stdout.on('data', (d) => { stdout += d; });
+    c.on('close', (status) => done({ status, stdout }));
+    c.stdin.end(JSON.stringify({ session_id: sid, cwd: repo }));
+  });
+  const verdict = (r) => {
+    assert.ok(r.stdout.trim(), `the hook printed no verdict (exit ${r.status}), so the stop passes`);
+    const v = JSON.parse(r.stdout);
+    assert.equal(v.decision, 'block');
+    return v.reason;
+  };
+
+  test('a lock held by a live process blocks the stop and leaves the lock and state alone', () => {
+    const sid = session();
+    output('not ok 1 - a\n');
+    writeFileSync(lockOf(sid), String(process.pid));
+    const before = readFileSync(stateOf(sid), 'utf8');
+    const r = hook(sid);
+    assert.match(verdict(r), /has not passed/);
+    assert.equal(readFileSync(stateOf(sid), 'utf8'), before);
+    assert.equal(readFileSync(lockOf(sid), 'utf8'), String(process.pid));
+    rmSync(lockOf(sid));
+  });
+
+  test('a second hook for the same stop waits and repeats the first run\'s verdict', async () => {
+    const sid = session();
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: [{ name: 'tests', run: 'sleep 2; cat out.txt; exit 1' }] }));
+    output('not ok 1 - a\n');
+    const [a, b] = await Promise.all([hookAsync(sid, { GATE_LOCK_WAIT_MS: '20000' }), hookAsync(sid, { GATE_LOCK_WAIT_MS: '20000' })]);
+    const ra = verdict(a);
+    assert.equal(verdict(b), ra);
+    assert.match(ra, /Gate, try 1 of 5/);
+    assert.equal(JSON.parse(readFileSync(stateOf(sid), 'utf8')).attempts, 1);
+    assert.ok(!existsSync(lockOf(sid)));
+  });
+
+  test('a lock whose process is dead is taken and the gate runs', () => {
+    const sid = session();
+    output('not ok 1 - a\n');
+    writeFileSync(lockOf(sid), String(spawnSync(process.execPath, ['-e', '']).pid));
+    assert.match(verdict(hook(sid)), /Gate, try 1 of 5/);
+    assert.ok(!existsSync(lockOf(sid)));
+  });
+
+  test('a lock older than the hook can live is taken even when its pid is alive', () => {
+    const sid = session();
+    output('not ok 1 - a\n');
+    writeFileSync(lockOf(sid), String(process.pid));
+    const old = new Date(Date.now() - 60 * 60_000);
+    utimesSync(lockOf(sid), old, old);
+    assert.match(verdict(hook(sid)), /Gate, try 1 of 5/);
+    assert.ok(!existsSync(lockOf(sid)));
+  });
+
+  test('SIGTERM ends the hook with exit 2 and says the gate has not passed', () => {
+    const sid = session();
+    // A server that never answers keeps the event loop free, so the handler runs.
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: [], serve: 'sleep 3', qa: 'true' }));
+    const pre = join(repo, 'emit-sigterm.mjs');
+    writeFileSync(pre, "setTimeout(() => process.emit('SIGTERM'), 1000);\n");
+    const r = hook(sid, ['--import', pathToFileURL(pre).href]);
+    assert.equal(r.status, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.match(r.stderr, /SIGTERM/);
+    assert.match(r.stderr, /has not passed/);
+    assert.ok(!existsSync(lockOf(sid)));
   });
 });
