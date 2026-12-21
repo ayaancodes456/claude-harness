@@ -154,7 +154,12 @@ beside the code review, repeated until it passes. Then run
 `node <H>/scope-check.mjs --pr <origin owner/repo>#<n>` (or `--file
 <report>` when there is no PR) and fix what it names. The PR body names the
 independent reviewer and model, and has a "Security audit" line and this
-checklist, every box ticked with real text (`pr-check` checks it):
+checklist, every box ticked with real text (`pr-check` checks it). The reviewer
+also writes a review record (JSON; the shape is in <H>/skills/cos/reference.md,
+"Review record"): every finding cites a file and a line, at most 5 nits, and
+it covers correctness, scope and security. Check it with `node <H>/cos.mjs
+review-record <file> --commit <head sha>`, and paste the block it prints into
+the PR body. Run both again after each new commit; a record names one commit:
 
     ## pstack checklist
     - [x] poteto-mode loaded
@@ -208,6 +213,10 @@ say. Hub actions:
 The owner: "build it, keep asking me for merges unless they're private."
 Only the PR steward (`scheduled/pr-steward.md`) merges without a yes, and only when
 `pr-check` shows `auto-merge: pass - ELIGIBLE` (reference.md, "PR steward").
+
+`pr-check` shows a `review-record` line. A PR passes it only with a valid pass
+record for its head commit. A high or critical finding blocks a pass. Send a
+PR with a failing line back to its worker to get a new review of the head.
 
 Don't ask about routine PRs one at a time. Gather every ready PR into a private
 base (`node H/cos.mjs pr-sweep` lists them as `owner`, status lists them under
