@@ -30,7 +30,8 @@
 // When the holder wrote a verdict, the hook repeats it. When the holder ended
 // with none, the hook runs the gate. When the holder still runs, the hook
 // blocks: a held lock is never a pass. A lock of a dead pid, or older than
-// 35 min, is stale and taken. A signal exits 2, which blocks the stop.
+// 35 min, is stale and taken. A signal or a crash exits 2, which blocks the
+// stop.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
@@ -41,6 +42,11 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
+
+process.on("uncaughtException", (e) => {
+  writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause, then end your turn again.\n${e?.stack || e}\n`);
+  process.exit(2);
+});
 
 const input = JSON.parse(readFileSync(0, "utf8") || "{}");
 const here = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
