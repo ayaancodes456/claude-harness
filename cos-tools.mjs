@@ -189,7 +189,6 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   } else if (!rollup.some(succeeded) && !allowNoChecks) add('checks', 'FAIL', 'no check actually succeeded (all neutral or skipped); missing is not a pass');
   else add('checks', 'pass', `${rollup.length}/${rollup.length} completed and successful (neutral/skipped count as in status)`);
 
-  // Named CI jobs must have run and passed; a green CodeQL run alone does not stand in for them. --allow-no-checks does not waive these.
   if (!requiredChecks.length) add('required-checks', 'n/a', 'no required checks named for this project in projects.json');
   else {
     const states = requiredCheckStates(requiredChecks, rollup);
@@ -343,7 +342,6 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
   try {
     projects = JSON.parse(readFileSync(registryFile, 'utf8')).projects ?? [];
   } catch (e) {
-    // No registry is a harness with no projects. A registry that can't be read hides the required checks, so it is an error.
     if (e.code !== 'ENOENT') throw new Error(`projects.json can't be read (${e.message}), so the policy for ${repo} is unknown`);
   }
   const p = projects.find((x) => (x.repos ?? []).some((r) => String(r).toLowerCase() === want));

@@ -1,5 +1,4 @@
-// How a command name becomes a process on this OS. Every call that runs a CLI other
-// than git, node or sh (gh, vercel, npx, claude, a queued command) goes through here.
+// How a command name becomes a process on this OS.
 // On POSIX these are Node's own functions. On Windows, Node finds only .exe files and
 // refuses .cmd files and shebang scripts, so the command is resolved the way Git Bash
 // does it: PATH from the child's env, PATHEXT, then the file's kind.
@@ -57,7 +56,6 @@ export function which(name, env = process.env) {
   return null;
 }
 
-/** The interpreter words of a `#!` line, or null when the file has none. */
 function shebang(file) {
   const buf = Buffer.alloc(256);
   let n = 0;
@@ -117,7 +115,6 @@ function cmdArg(arg) {
   return `"${s}"`.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
 }
 
-/** The (file, args, options) triple Node needs on this OS. */
 function plan(cmd, args = [], options = {}) {
   if (!WIN) return [cmd, args, options];
   const r = resolveCommand(cmd, options.env ?? process.env);

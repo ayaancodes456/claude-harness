@@ -1,6 +1,4 @@
 // Deny rules that install.sh merges into ~/.claude/settings.json `permissions.deny`.
-// A leaf module: pure functions, no I/O. The rules come from global/permissions.json
-// (the same for every owner) and each project's `protectedPaths` in projects.json.
 
 /** @param {unknown} value @param {string} where @returns {string[]} */
 export function parseProtectedPaths(value, where = 'protectedPaths') {

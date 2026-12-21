@@ -1,6 +1,5 @@
 // The typed review record: a JSON verdict a reviewer writes for one commit. Shape and rules follow `review()` in
 // agent-engineering-harness/lib/contracts.mjs; the finding evidence follows skills/security-audit/report-schema.json.
-// `parseReview` is the one place that checks a record: code after it trusts the result.
 //
 //   cos.mjs review-record <file.json> [--commit <sha>]   validate a record and print the block to paste into the PR
 //   cos.mjs pr-marker review --record <file.json>        the signed marker (auto-merge path) from a record
@@ -57,8 +56,6 @@ export function parseReview(value) {
   assert(value.scope !== 'pass' || !value.findings.some((f) => blocking(f) && f.area === 'scope'), 'review: a high or critical scope finding blocks scope "pass"');
   return value;
 }
-
-// ---- the block inside a PR body or comment ----
 
 const BLOCK = /<!--\s*harness-review-record[ \t]*\r?\n([\s\S]*?)-->/g;
 
@@ -132,8 +129,6 @@ export function reviewRecordLine(pr, head, trusted = []) {
   const nits = r.findings.filter((f) => f.severity === 'nit').length;
   return { status: 'pass', note: `typed review of ${h.slice(0, 7)} by ${r.reviewer}: ${r.covers.join(', ')}; ${r.findings.length} findings, ${nits} nits` };
 }
-
-// ---- CLI ----
 
 /** Reads and validates a record file. Throws one message. */
 export function loadRecord(file) {

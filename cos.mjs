@@ -431,7 +431,6 @@ function gatherStatus(projects, opts) {
   }));
 }
 
-/** A path under home as `~/` plus `/`-separated parts: the only home form expandHome and the registry readers expand. */
 const tilde = (p) => {
   const home = homedir();
   if (p === home) return '~';

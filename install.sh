@@ -55,14 +55,12 @@ same_path() {
   [ "$WIN" -eq 1 ] && [ "$(cygpath -m "$1")" = "$(cygpath -m "$2")" ]
 }
 
-# "path<TAB>blob" for every committed version of REL (a file, or each file in a folder).
 versions() {
   [ -n "$COMMON" ] || return 0
   git -C "$HARNESS" log --all --format= --raw --no-abbrev --no-renames -- "$1" |
     awk -F'\t' '{ split($1, a, " "); print $2 "\t" a[4] }'
 }
 
-# is_version FILE REL VERSIONS: FILE equals the harness file REL now or in any commit.
 # hash-object --path applies the same line-ending rules as a checkout of REL.
 is_version() {
   cmp -s "$1" "$HARNESS/$2" && return 0
@@ -70,9 +68,6 @@ is_version() {
   printf '%s\n' "$3" | awk -F'\t' -v p="$2" -v h="$h" '$1 == p && $2 == h { f = 1 } END { exit !f }'
 }
 
-# harness_copy DEST REL: DEST is a plain copy the harness made (an older install
-# without the symlink right). A folder qualifies only when it holds files and
-# every one is a version of the matching harness file; anything else is the owner's.
 harness_copy() {
   v=$(versions "$2")
   if [ ! -d "$1" ]; then
@@ -100,7 +95,6 @@ link() {
       printf 'already linked %s -> %s\n' "$dest" "$target"
       return
     fi
-    # A link to something else that still exists belongs to the owner.
     [ -e "$dest" ] && { owned "$dest" "$policy"; return; }
   elif [ -e "$dest" ]; then
     if [ "$how" = copied ] && [ -f "$dest" ] && cmp -s "$dest" "$target"; then
@@ -125,7 +119,6 @@ link() {
   esac
 }
 
-# A real file, or a link to something else, belongs to the owner: never touched.
 owned() {
   if [ "$2" = refuse ]; then
     printf 'refusing: %s already exists, move it away first\n' "$1"
@@ -154,8 +147,7 @@ link "$HARNESS/global/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md" warn
 link "$HARNESS/global/pstack-models.md" "$CLAUDE_DIR/pstack-models.md" warn
 
 # Keep settings.json as it was before the first install, once. Later runs
-# never overwrite that copy. A file that already has the cos hook is not from
-# before the install (the first install made it), so it is not kept.
+# never overwrite that copy.
 BACKUP="$CLAUDE_DIR/settings.json.before-harness"
 if [ "$DRY" -eq 0 ] && [ -f "$CLAUDE_DIR/settings.json" ] && [ ! -e "$BACKUP" ] &&
   ! grep -q 'cos\.mjs\\" hook' "$CLAUDE_DIR/settings.json"; then
@@ -202,9 +194,6 @@ const readJson = (f, what) => {
   }
 };
 
-// The deny rules: global/permissions.json (from this copy of the harness, a task worktree included) plus each
-// project's protectedPaths (from the live projects.json). Computed before any write,
-// so a bad file stops the install with nothing changed.
 const { denyRules } = await import(pathToFileURL(path.join(here, 'permissions.mjs')).href);
 const registryFile = path.join(harness, 'projects.json');
 let DENY;

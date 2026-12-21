@@ -245,7 +245,6 @@ describe('install.sh', () => {
     }
     return symlinks;
   };
-  // A symlink where symlinks work. Without them a folder is a junction and a file an equal copy.
   const assertInstalled = (dest, target) => {
     if (symlinksWork() || statSync(target).isDirectory()) return assert.equal(readlinkSync(dest), target);
     assert.equal(lstatSync(dest).isSymbolicLink(), false);
@@ -276,7 +275,6 @@ describe('install.sh', () => {
     const settings = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
     assert.equal(cosHooks(settings).length, 1);
     assert.equal(settings.hooks.Stop.flatMap((g) => g.hooks).length, 1);
-    // The first run wrote settings.json, so it is not from before the install.
     assert.equal(existsSync(join(home, '.claude/settings.json.before-harness')), false);
   });
 
@@ -350,7 +348,6 @@ describe('install.sh', () => {
     assert.equal(readFileSync(join(home, '.claude/skills/wiki/mine.md'), 'utf8'), 'mine');
   });
 
-  // A copy of the harness outside git, so the test controls projects.json (a worktree install reads the main checkout's).
   const sandbox = (registry) => {
     const dir = mkdtempSync(join(tmp, 'harness-'));
     cpSync(ROOT, dir, { recursive: true, filter: (p) => !/[\\/](\.git|node_modules|test|\.audit)([\\/]|$)/.test(p.slice(ROOT.length)) });

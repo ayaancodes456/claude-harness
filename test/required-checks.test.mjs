@@ -37,7 +37,6 @@ Phone screenshots at 375 and 390 are attached.
 `;
 const run = (name, status, conclusion, workflowName = '') => ({ __typename: 'CheckRun', name, workflowName, status, conclusion });
 const done = (name, conclusion = 'SUCCESS', wf) => run(name, 'COMPLETED', conclusion, wf);
-// The real Acme shape: only CodeQL runs.
 const ACME = [done('Analyze (python)', 'SUCCESS', 'CodeQL'), done('Analyze (javascript-typescript)', 'SUCCESS', 'CodeQL'), done('CodeQL', 'SUCCESS', '')];
 const pr = (rollup) => ({ body: BODY, files: [{ path: 'app/page.tsx' }], statusCheckRollup: rollup });
 const line = (r) => r.lines.find((l) => l.name === 'required-checks');

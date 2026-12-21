@@ -1363,8 +1363,6 @@ describe('git push to a public branch', () => {
 });
 
 describe('Git Bash folder words on Windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
-  // The live wall once read `cd /c/Users/...` as C:\c\Users\... and refused a `gh pr list` there.
-  // Each spy records the folders the wall asked about.
   const spy = () => {
     const seen = new Set();
     const deps = {
@@ -1415,7 +1413,6 @@ describe('Git Bash folder words on Windows', { skip: process.platform !== 'win32
 });
 
 describe('command names on Windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
-  // gh.exe and GIT once passed every rule: the wall compared the name as written.
   test('case and a .exe, .cmd, .bat or .com ending do not hide gh or git', () => {
     for (const cmd of ['GIT push upstream main', 'git.exe push upstream main', 'Git.Cmd push upstream main', '"/c/Program Files/Git/cmd/git.exe" push upstream main', 'SUDO git push upstream main']) {
       assert.match(decide(cmd, repo) ?? '', /upstream/, cmd);
@@ -1430,7 +1427,6 @@ describe('command names on Windows', { skip: process.platform !== 'win32' && 'Wi
   });
 });
 
-/** Runs `main` in this process for one tool call. Returns the deny reason, or null when the command may run. */
 const viaMain = (tool, command, cwd = repo, deps = realDeps) => {
   let wrote = '';
   main(JSON.stringify({ tool_name: tool, tool_input: { command }, cwd }), deps, (s) => (wrote += s));
@@ -1449,7 +1445,6 @@ describe('PowerShell commands', () => {
   });
   test('each rewrite of PowerShell text', () => {
     const rows = [
-      // [PowerShell text, what the wall reads]
       ["git commit -m @'\ngit push upstream main\n'@", [['git', 'commit', '-m', 'git push upstream main']]],
       ['git commit -m @"\n$(git push upstream)\n"@', [['git', 'commit', '-m', '$(git push upstream)']]],
       ['git `\n  push upstream', [['git', 'push', 'upstream']]],
@@ -1508,7 +1503,6 @@ describe('Windows shells that take a command string', () => {
   });
 });
 
-// Stub answers for the path-or-ref question and for git aliases, so rule 8 tests need no real files or config.
 const ruleDeps = {
   ...realDeps,
   pathExists: (dir, p) => ['f', 'src', 'sub', 'README.md'].includes(p),
@@ -1522,7 +1516,6 @@ const WIN = process.platform === 'win32';
 
 describe('rule 8: git commands that throw away work', () => {
   const DISCARDS = ['reset --hard', 'reset --hard HEAD~1', 'clean -fd', 'clean -n', 'checkout -- f', 'checkout .', 'checkout HEAD f', 'restore f', 'restore --staged .', 'stash drop', 'stash drop stash@{0}'];
-  // Each form puts the git words `x` into a command line, for the tools where the form makes sense.
   const FORMS = [
     { bash: (x) => `git ${x}`, ps: (x) => `git ${x}` },
     { bash: (x) => `git -C sub ${x}`, ps: (x) => `git -C sub ${x}` },
@@ -1575,7 +1568,6 @@ describe('rule 8: git commands that throw away work', () => {
     const pathAndRef = { ...ruleDeps, pathExists: () => true, isRef: (dir, n) => n === 'main' };
     assert.equal(viaBash('git checkout main', repo, pathAndRef), null);
     assert.match(viaBash('git checkout docs', repo, pathAndRef) ?? '', RULE8);
-    // The test repo has a sub/ folder and no commits, so `sub` is a path and not a ref.
     assert.match(viaBash('git checkout sub', repo) ?? '', RULE8);
     assert.equal(viaBash('git checkout no-such-thing', repo), null);
   });
@@ -1693,7 +1685,6 @@ describe('the walls review fixes', () => {
   });
   test('Set-Location, sl, chdir, Push-Location and Pop-Location move the folder like cd, pushd and popd', () => {
     const outside = join(tmp, 'plain');
-    // The test repo has a sub/ folder and no commits, so `sub` there is a path and not a ref.
     for (const cmd of [`Set-Location ${repo}; git checkout sub`, `sl ${repo}; git checkout sub`, `SET-LOCATION -Path ${repo}; git checkout sub`, `Push-Location -LiteralPath ${repo}; git checkout sub`, `chdir ${repo}; git checkout sub`]) {
       assert.match(viaPs(cmd, outside) ?? '', RULE8, cmd);
     }
@@ -1828,9 +1819,7 @@ describe('the walls review fixes', () => {
       assert.equal(viaBash(cmd, repo, allUnmerged), null, `Bash: ${cmd}`);
       assert.equal(viaPs(cmd, repo, allUnmerged), null, `PowerShell: ${cmd}`);
     }
-    // An unknown folder can't be asked, so the path form is refused.
     assert.match(viaBash('cd $X && git checkout --theirs -- f', repo, allUnmerged) ?? '', RULE8);
-    // A branch switch, the patch form and a checkout with no path never ask git.
     const asks = { ...ruleDeps, unmergedFiles: () => assert.fail('asked git for unmerged files') };
     for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main', 'git checkout --theirs']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
     assert.match(viaBash('git checkout --theirs --pathspec-from-file=list.txt', repo, asks) ?? '', RULE8);

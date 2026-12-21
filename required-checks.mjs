@@ -1,5 +1,4 @@
 // Required CI jobs per project (`requiredChecks` in projects.json), and what a PR's check rollup says about each one.
-// Leaf module: cos-tools.mjs (pr-check) turns the states into the `required-checks` line.
 
 /**
  * The project's required checks from projects.json. Each entry is a name or {name, waived: "<reason>"}.
@@ -33,7 +32,6 @@ export function resolveRequiredChecks(raw) {
 
 const up = (v) => String(v ?? '').toUpperCase();
 
-/** One rollup check as 'pending', 'success', 'skipped' (SKIPPED or NEUTRAL) or 'failed'. */
 function outcome(c) {
   if (c && typeof c === 'object' && 'status' in c) {
     if (up(c.status) !== 'COMPLETED') return 'pending';
@@ -44,7 +42,6 @@ function outcome(c) {
   return s === 'SUCCESS' ? 'success' : s === 'PENDING' || s === 'EXPECTED' ? 'pending' : 'failed';
 }
 
-/** An entry matches a check by check name (or status context), workflow name, or "<workflow> / <name>", case-insensitive. */
 function matches(entry, c) {
   const want = entry.toLowerCase();
   const name = String(c?.name || c?.context || '').toLowerCase();
