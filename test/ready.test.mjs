@@ -11,7 +11,6 @@ import { RUNBOOK_HEADINGS, blocksGoLive, findProject, goLiveBlockMessage, goLive
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..');
 const TEMPLATE = readFileSync(join(ROOT, 'templates', 'runbook.md'), 'utf8');
 const W = 'x: projects[0]';
-// Fixture paths in the OS's own absolute form: the code under test resolves paths natively.
 const P = (p) => resolve(p);
 
 const full = {
