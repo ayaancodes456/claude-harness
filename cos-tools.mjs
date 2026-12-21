@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { DEFAULT_APPROVAL, RISKY_LINES, resolveApproval, reviewClean, reviewOfHead, riskOf, tierOf } from './pr-policy.mjs';
+import { MODEL_NAMES, reviewRecordLine } from './review-record.mjs';
 
 export { RISKY_LINES, riskOf };
 
@@ -121,7 +122,7 @@ const PLACEHOLDER = /^<[^>]*>?/;
 const NO_VALUE = /^(?:pending|none|n\/a|na|tbd|todo|skipped|not run|did not run|didn'?t run|not done)\W*$/i;
 const SKILL_NOT_RUN = /^\W*(?:skipped|did not run|didn'?t run|not run|pending|not yet|later|forgot|not needed|no\W*$|no\b(?!\s+(?:findings?|changes?|slop|issues?|edits?|problems?|comments?)\b))|\bwill (?:run|do)\b[^.;]*\blater\b/i;
 const NEGATED_LOADED = /^\W*(?:no\b|nope\b|false\b|not\b|never\b|forgot|n\/a|pending|skipped)|\b(?:not loaded|never loaded|did not load|didn'?t load|forgot)\b/i;
-const MODELS = 'opus|sonnet|haiku|fable|gpt|codex|gemini';
+const MODELS = MODEL_NAMES.join('|');
 const REVIEW_MODEL = new RegExp(`\\b(?:${MODELS})\\b`, 'i');
 const NONE_REVIEW = new RegExp(`\\b(?:${MODELS}|reviewers?|reviews)\\s*:\\s*none\\W*$|^\\W*(?:none\\s*,\\s*but|todo|not done)\\b|\\byet to\\b`, 'i');
 const CHECKLIST = [
@@ -195,9 +196,11 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   const head = typeof pr?.headRefOid === 'string' ? pr.headRefOid : '';
   const review = reviewOfHead(pr?.comments, head, trusted, pr?.baseRefName ?? '');
   const clean = reviewClean(review);
+  const typed = reviewRecordLine(pr, head);
   // A clean harness review of this exact commit counts as the independent reviewer, with the model it names.
   const reviewLines = body.split('\n').filter(namesReviewer);
   if (clean) reviewLines.push(`Independent review: ${review.reviewer} (harness review of ${head.slice(0, 7)})`);
+  if (typed.reviewer) reviewLines.push(`Independent review: ${typed.reviewer} (typed review of ${head.slice(0, 7)})`);
   add('reviewer', reviewLines.length ? 'pass' : 'FAIL', clean ? `harness review of ${head.slice(0, 7)} by ${review.reviewer}` : reviewLines.length ? 'a review line (other than the scope verdict) names who or which model' : 'body names no independent reviewer and model; run one on the final diff and add "Independent review: <reviewer>, <model>"');
 
   const files = (pr?.files ?? []).map((f) => (typeof f === 'string' ? f : f?.path ?? '')).filter(Boolean);
@@ -228,6 +231,7 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   const tier = tierOf(pr, files, approval);
   add('tier', 'n/a', `${tier.tier} (${tier.why})`);
   add('review-of-latest', clean ? 'pass' : review ? 'FAIL' : 'FLAG', clean ? `commit ${head.slice(0, 7)} reviewed clean (code + scope) by ${review.reviewer}` : review ? `commit ${head.slice(0, 7)} reviewed with findings or a scope failure` : head ? `no harness review of commit ${head.slice(0, 7)} yet` : 'head commit unknown');
+  add('review-record', typed.status, typed.note);
   const ok = lines.every((l) => l.status !== 'FAIL');
   const no = [];
   if (!ok) no.push('a pr-check step fails');
