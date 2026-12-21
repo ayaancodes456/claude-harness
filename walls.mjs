@@ -648,14 +648,101 @@ const FILE_READERS = new Set(['cat', 'bat', 'less', 'more', 'head', 'tail', 'gre
 // The secret env files the owner's Read deny rules name, plus `.env.x` for any other suffix (as for a plain word). A glob word must not be able to match one.
 const SECRET_ENV_NAMES = ['.env', '.env.x', '.env.local', '.env.x.local', '.env.development.local', '.env.production.local', '.env.test.local', '.env.development', '.env.dev', '.env.production', '.env.prod', '.env.staging', '.env.test'];
 
-/** The words a brace expansion makes (`.env{,.local}` is `.env` and `.env.local`), at most 64. */
-const braces = (word) => {
-  const m = word.match(/^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s);
-  return m ? m[2].split(',').flatMap((alt) => braces(m[1] + alt + m[3])).slice(0, 64) : [word];
+/** A word split at its brace groups that hold no brace: [text, alternatives, text, ..., text]. */
+function braceParts(word) {
+  const parts = [];
+  let from = 0;
+  for (let i = 0; i < word.length; i++) {
+    if (word[i] !== '{') continue;
+    let j = i + 1;
+    while (j < word.length && word[j] !== '{' && word[j] !== '}') j++;
+    if (word[j] === '}' && word.slice(i + 1, j).includes(',')) {
+      parts.push(word.slice(from, i), word.slice(i + 1, j).split(','));
+      from = j + 1;
+      i = j;
+    } else i = j - 1;
+  }
+  parts.push(word.slice(from));
+  return parts;
+}
+
+/**
+ * The words a brace expansion makes (`.env{,.local}` is `.env` and `.env.local`). It stops when 64 words exist, and
+ * reads nested braces to 8 levels. No recursion, so a word with thousands of groups can't overflow the stack.
+ */
+function braces(word) {
+  let words = [word];
+  for (let level = 0; level < 8; level++) {
+    const next = [];
+    let grew = false;
+    for (const w of words) {
+      if (next.length >= 64) break;
+      const parts = braceParts(w);
+      if (parts.length === 1) {
+        next.push(w);
+        continue;
+      }
+      grew = true;
+      // An odometer over the groups, the last one turning fastest: the order bash prints them in.
+      const pick = new Array((parts.length - 1) / 2).fill(0);
+      for (let g = 0; g >= 0 && next.length < 64; ) {
+        next.push(parts.map((p, k) => (k % 2 ? p[pick[(k - 1) / 2]] : p)).join(''));
+        for (g = pick.length - 1; g >= 0 && ++pick[g] === parts[2 * g + 1].length; g--) pick[g] = 0;
+      }
+    }
+    words = next;
+    if (!grew) break;
+  }
+  return words;
+}
+
+/** A glob over one file name as tokens: `*`, `?`, a literal character in lower case, or a `[...]` set {not, set}. */
+function globTokens(glob) {
+  const tokens = [];
+  for (let i = 0; i < glob.length; i++) {
+    const close = glob[i] === '[' ? glob.indexOf(']', i + 1 + (glob[i + 1] === '!')) : -1;
+    if (close < 0) tokens.push(glob[i].toLowerCase());
+    else {
+      tokens.push({ not: glob[i + 1] === '!', set: glob.slice(i + 1 + (glob[i + 1] === '!'), close) });
+      i = close;
+    }
+  }
+  return tokens;
+}
+
+// A set ignores case, as a regex with the i flag does: `[A-Z]` holds `e`.
+const inSet = ({ not, set }, c) => {
+  let hit = false;
+  for (let k = 0; k < set.length && !hit; k++) {
+    const lo = set[k];
+    const hi = set[k + 1] === '-' && k + 2 < set.length ? set[(k += 2)] : lo;
+    hit = [c, c.toUpperCase()].some((x) => lo <= x && x <= hi);
+  }
+  return hit !== not;
 };
 
-/** A glob over one file name as a regex. */
-const globRegex = (glob) => new RegExp(`^${glob.replace(/\[(!?)([^\]]*)\]|[*?]|\W/g, (t, not, set) => (set !== undefined ? `[${not ? '^' : ''}${set.replace(/[\\\]^]/g, '\\$&')}]` : t === '*' ? '.*' : t === '?' ? '.' : `\\${t}`))}$`, 'i');
+/** True when the glob tokens match the whole of `name`. Two pointers that go back only to the last `*`: time grows with tokens times name length. */
+function globMatches(tokens, name) {
+  let t = 0;
+  let n = 0;
+  let star = -1;
+  let starN = 0;
+  while (n < name.length) {
+    const tok = tokens[t];
+    if (tok === '*') {
+      star = t++;
+      starN = n;
+    } else if (t < tokens.length && (tok === '?' || (typeof tok === 'object' ? inSet(tok, name[n]) : tok === name[n]))) {
+      t++;
+      n++;
+    } else if (star >= 0) {
+      t = star + 1;
+      n = ++starN;
+    } else return false;
+  }
+  while (tokens[t] === '*') t++;
+  return t === tokens.length;
+}
 
 /**
  * A file named `.env` or `.env.<suffix>`, where the suffix does not mark an example file. A glob word (`.env*`, `.e?v`,
@@ -664,7 +751,10 @@ const globRegex = (glob) => new RegExp(`^${glob.replace(/\[(!?)([^\]]*)\]|[*?]|\
 export function isSecretEnvFile(word) {
   return braces(String(word)).some((w) => {
     const name = basename(w.replace(/[\\/]+$/, '')).replace(/[. ]+$/, '');
-    if (/[*?[]/.test(name)) return name.startsWith('.') && SECRET_ENV_NAMES.some((n) => globRegex(name).test(n));
+    if (/[*?[]/.test(name)) {
+      const tokens = globTokens(name);
+      return name.startsWith('.') && SECRET_ENV_NAMES.some((n) => globMatches(tokens, n));
+    }
     const m = name.match(/^\.env(\..*)?$/i);
     return Boolean(m) && !/example|sample|template|dist|defaults|schema/i.test(m[1] ?? '');
   });
