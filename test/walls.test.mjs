@@ -1749,9 +1749,29 @@ describe('the walls review fixes', () => {
     }
     for (const cmd of ['Select-String KEY .env -CaseSensitive', 'Select-String -Path .env -Pattern KEY -Quiet:$false']) assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
   });
-  test('rule 9: \`< file\` counts only when a reader (or tee) gets it', () => {
-    for (const cmd of ['while read l; do export "$l"; done < .env', 'while IFS== read -r k v; do export "$k=$v"; done < .env.local']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
-    for (const cmd of ['less < .env', 'sort < .env', 'cat < .env.local', 'tee < .env', 'sudo cat < .env', 'grep KEY < .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  test('rule 9: \`< file\` is refused for every command, loops included, except wc and a grep or rg that prints nothing', () => {
+    for (const cmd of ['while read l; do export "$l"; done < .env', 'while IFS== read -r k v; do export "$k=$v"; done < .env.local', 'while read l; do echo "$l"; done < .env', 'xargs < .env', 'envsubst < .env', "tr -d '\\r' < .env", 'jq -R . < .env', "mapfile -t a < .env; printf '%s\\n' \"${a[@]}\"", 'less < .env', 'sort < .env', 'cat < .env.local', 'tee < .env', 'sudo cat < .env', 'grep KEY < .env']) {
+      const reason = viaBash(cmd, repo, ruleDeps);
+      assert.match(reason ?? '', RULE9, cmd);
+      assert.ok(reason.includes('set -a; . ./.env; set +a') && reason.includes('--env-file'), `the deny names a safe load form: ${cmd}`);
+    }
+    for (const cmd of ['wc -l < .env', 'grep -c KEY < .env', 'rg -q KEY < .env', 'sort < README.md', 'while read l; do echo "$l"; done < list.txt']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('rule 9: an input redirect with no command, as in \`$(< .env)\`, reads the file like cat', () => {
+    for (const cmd of ['echo "$(< .env)"', 'echo "$(<.env)"', `printf '%s\\n' "$(< .env)"`, 'x=$(< sub/.env.local); echo "$x"']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    assert.equal(viaBash('echo "$(< README.md)"', repo, ruleDeps), null);
+  });
+  test('rule 9: a long option that may take the next word as its value makes a quiet grep count as printing', () => {
+    for (const cmd of ["grep --exclude -q '' .env", "grep --regexp -l --regexp '' .env", 'grep --file -c .env', 'grep --context -q .env', 'grep --unknown -q x .env', 'rg --glob -q x .env', 'rg --type -l x .env']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    }
+    for (const cmd of ['grep --ignore-case -q KEY .env', 'grep --regexp=KEY -q .env', 'grep -q --max-count=1 KEY .env', 'rg --hidden -l KEY .env']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('rule 9: the value of a grep --exclude, --exclude-dir or --include, or an rg -g or --glob, is a name pattern and not a file it prints', () => {
+    for (const cmd of ["grep -rn API_KEY --exclude='.env*' .", 'grep -rn KEY --exclude=.env .', 'grep -rn KEY --exclude .env .', 'grep -rn KEY --exclude-dir=.env --include .env.local .', "rg KEY -g '!.env' .", 'rg KEY --glob .env .', 'rg KEY --glob=.env* .']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+    for (const cmd of ['grep --file=.env x', 'grep --exclude=x KEY .env', 'rg -g x KEY .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
   });
   test('rule 9: a reader whose output goes on to another command is still refused, and the deny names a load form that works', () => {
     for (const cmd of ["export $(grep -v '^#' .env | xargs)", 'export $(cat .env | xargs)', 'cat .env | xargs -I{} echo {}']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
