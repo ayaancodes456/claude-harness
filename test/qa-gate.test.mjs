@@ -413,7 +413,6 @@ describe('a step that checked nothing', () => {
 });
 
 describe('a held lock or a signal never lets the stop pass', () => {
-  // HARNESS_QUEUE_HELD=1 keeps the machine-wide queue out of the timing.
   const ENV = { ...process.env, GATE_PSTACK: 'off', HARNESS_QUEUE_HELD: '1', GATE_LOCK_WAIT_MS: '500' };
   const stateOf = (sid) => join(repo, '.claude', 'loop', `${sid}.json`);
   const lockOf = (sid) => `${stateOf(sid)}.lock`;
@@ -476,7 +475,6 @@ describe('a held lock or a signal never lets the stop pass', () => {
 
   test('SIGTERM ends the hook with exit 2 and says the gate has not passed', () => {
     const sid = session();
-    // A server that never answers keeps the event loop free, so the handler runs.
     writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: [], serve: 'sleep 3', qa: 'true' }));
     const pre = join(repo, 'emit-sigterm.mjs');
     writeFileSync(pre, "setTimeout(() => process.emit('SIGTERM'), 1000);\n");
