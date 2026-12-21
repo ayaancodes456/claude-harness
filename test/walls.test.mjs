@@ -1340,6 +1340,18 @@ describe('git push to a public branch', () => {
     runs('git -c alias.p=push p origin feature');
     runs('git -c alias.st=status st');
   });
+  test('PowerShell: an assignment before the push, or a Set-Location before it, does not hide it', () => {
+    checkout('feature');
+    const ps = (cmd, cwd = live) => viaPs(cmd, cwd, { ...realDeps, registry: () => [project()] });
+    for (const cmd of ['$null = git push origin main', '$r = git push origin main', '$r=git push origin main', '$r += git push origin main', '[string]$r = git push origin main']) {
+      assert.match(ps(cmd) ?? '', /HARNESS_OWNER_PUSH=1/, cmd);
+    }
+    const outside = join(tmp, 'plain');
+    for (const cmd of [`Set-Location ${live}; git push origin main`, `sl ${live}; git push origin HEAD:main`, `Push-Location ${live}; git push origin main`, `set-location -Path ${live}; git push origin main`, `Set-Location -LiteralPath:${live}; git push origin main`, `chdir ${live}; git push origin main`]) {
+      assert.match(ps(cmd, outside) ?? '', /HARNESS_OWNER_PUSH=1/, cmd);
+    }
+    assert.equal(ps(`Set-Location ${live}; git push origin feature`, outside), null);
+  });
   test('checking out an existing branch again before a bare push runs', () => {
     checkout('main');
     sh(live, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
@@ -1543,8 +1555,14 @@ describe('rule 8: git commands that throw away work', () => {
     for (const cmd of ['git checkout src', 'git checkout "*.js"', 'git checkout main src', 'git checkout --pathspec-from-file=list.txt', 'git checkout -q -- f', 'git ls-files -m | xargs git checkout --', 'git ls-files -m | xargs git checkout HEAD']) {
       assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
     }
-    for (const cmd of ['git checkout main', 'git checkout -', 'git checkout feature', 'git checkout sub-branch', 'git checkout -b x origin/main', 'git checkout -B x main', 'git checkout --track origin/main', 'git checkout -t origin/main', 'git checkout --detach main', 'git checkout HEAD~1', 'git checkout --orphan gh-pages', 'git checkout main --', 'git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f', 'git checkout -p', 'git checkout -p -- f']) {
+    for (const cmd of ['git checkout main', 'git checkout -', 'git checkout feature', 'git checkout sub-branch', 'git checkout -b x origin/main', 'git checkout -B x main', 'git checkout --track origin/main', 'git checkout -t origin/main', 'git checkout --detach main', 'git checkout HEAD~1', 'git checkout --orphan gh-pages', 'git checkout main --', 'git checkout -p', 'git checkout -p -- f']) {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+  test('a conflict form of checkout with paths is allowed only while a conflict is in progress', () => {
+    for (const cmd of ['git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f']) {
+      assert.equal(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => true }), null, cmd);
+      assert.match(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => false }) ?? '', RULE8, cmd);
     }
   });
   test('a path that is also a ref is a branch switch; real git answers the question', () => {
@@ -1574,7 +1592,7 @@ describe('rule 9: printing a secret env file', () => {
   const FILES = ['.env', 'sub/.env.local', '/c/proj/.env', '.env.production', '.ENV.Dev'];
   test('each reader prints a secret env file: denied in Bash', () => {
     for (const f of FILES) {
-      for (const cmd of [`cat ${f}`, `head -n 3 ${f}`, `tail ${f}`, `grep KEY ${f}`, `rg KEY ${f}`, `sed -n 1p ${f}`, `awk 1 ${f}`, `base64 ${f}`, `type ${f}`, `findstr KEY ${f}`, `sort < ${f}`, `wc -l <${f}`, `sudo cat ${f}`, `bash -c "cat ${f}"`, `cmd //c "type ${f}"`, `cd sub && less ${f}`, `grep --file=${f} x`]) {
+      for (const cmd of [`cat ${f}`, `head -n 3 ${f}`, `tail ${f}`, `grep KEY ${f}`, `rg KEY ${f}`, `sed -n 1p ${f}`, `awk 1 ${f}`, `base64 ${f}`, `type ${f}`, `findstr KEY ${f}`, `sort < ${f}`, `sudo cat ${f}`, `bash -c "cat ${f}"`, `cmd //c "type ${f}"`, `cd sub && less ${f}`, `grep --file=${f} x`]) {
         assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
       }
     }
@@ -1611,5 +1629,152 @@ describe('must stay allowed (the design list, both tools)', () => {
     for (const cmd of [...BOTH, 'Get-ChildItem', 'Get-Content README.md | Select-Object -First 5', "$env:FOO = 'x'; node script.mjs", "git commit -m @'\nTidy the tree\n\ngit clean -fd\ngit reset --hard\n'@", 'git commit -m @"\nRead .env.example\ncat .env\n"@']) {
       assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
     }
+  });
+});
+
+describe('the walls review fixes', () => {
+  const noPrCheck = { ...ruleDeps, prCheck: () => ({ code: 1, out: 'FAIL checks are not green' }) };
+  test('PowerShell: an assignment target before a command does not hide the command', () => {
+    for (const cmd of ['$r = git reset --hard', '$null = git reset --hard', '$r=git reset --hard', '$r += git reset --hard', '[string]$r = git reset --hard', '[System.Collections.Generic.List[string]]$r = git reset --hard', '$a, $b = git reset --hard', '$env:X = git reset --hard', '$script:x = git reset --hard', '${x} = git reset --hard', '$h.key = git reset --hard', '$x ??= git reset --hard', '$x = & git reset --hard', 'git status; $r = git reset --hard', 'if ($true) { $r = git reset --hard }']) {
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    assert.match(viaPs('$r = Get-Content .env', repo, ruleDeps) ?? '', RULE9);
+    assert.match(viaPs('$r = git push upstream main') ?? '', /upstream/);
+    assert.match(viaPs(`$pr = gh pr create -R someone/else --fill`) ?? '', /someone\/else/);
+    for (const cmd of [`$r = gh pr merge 1 -R ${MINE} --squash`, `$r=gh pr merge 1 -R ${MINE}`, `[string]$r = gh pr merge 1 -R ${MINE}`]) {
+      assert.ok(viaPs(cmd, repo, noPrCheck), cmd);
+    }
+  });
+  test('PowerShell: an assignment of a value is not a command', () => {
+    for (const cmd of ["$msg = 'git clean -fd'", '$msg = "git reset --hard"', '$env:FOO = "bar"', '$x = 5', '$x = -1', '$x = $true', '$files = Get-ChildItem', 'foreach ($f in $files) { git status }', 'if ($x -eq 1) { git status }', '$h = @{ a = 1; b = \'git reset --hard\' }', '@{ a = 1 }', 'git status 2>&1', "$m = @'\ngit clean -fd\n'@", 'git checkout main | Out-Null', '& git status', 'Get-ChildItem C:\\Users\\x | Select-Object Name']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+  test('Set-Location, sl, chdir, Push-Location and Pop-Location move the folder like cd, pushd and popd', () => {
+    const outside = join(tmp, 'plain');
+    // The test repo has a sub/ folder and no commits, so `sub` there is a path and not a ref.
+    for (const cmd of [`Set-Location ${repo}; git checkout sub`, `sl ${repo}; git checkout sub`, `SET-LOCATION -Path ${repo}; git checkout sub`, `Push-Location -LiteralPath ${repo}; git checkout sub`, `chdir ${repo}; git checkout sub`]) {
+      assert.match(viaPs(cmd, outside) ?? '', RULE8, cmd);
+    }
+    assert.match(viaBash(`cd ${repo} && git checkout sub`, outside) ?? '', RULE8);
+    assert.equal(viaPs(`Set-Location ${repo}; gh pr view 1 -R ${MINE}`, outside), null);
+    assert.match(viaPs(`Set-Location ${repo}; gh pr view 1 -R someone/else`, outside) ?? '', /someone\/else/);
+    assert.equal(viaPs(`Push-Location ${repo}; Pop-Location; git checkout sub`, outside), viaBash(`pushd ${repo}; popd; git checkout sub`, outside));
+    assert.equal(viaPs(`Set-Location ${repo}; git checkout main`, outside), null);
+  });
+  test('git takes a prefix of --hard, so --h, --ha and --har are --hard', () => {
+    for (const x of ['--h', '--ha', '--har', '--hard']) {
+      assert.match(viaBash(`git reset ${x}`, repo, ruleDeps) ?? '', RULE8, x);
+      assert.match(viaPs(`git reset ${x} HEAD~1`, repo, ruleDeps) ?? '', RULE8, x);
+    }
+    for (const cmd of ['git reset --soft HEAD~1', 'git reset HEAD~1', 'git reset --', 'git reset -- f']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('xargs input to git checkout counts as a path', () => {
+    for (const cmd of ['echo src/app.js | xargs git checkout', 'echo src/app.js | xargs git checkout --', 'git diff --name-only | xargs git checkout -q']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    assert.equal(viaBash('echo x | xargs git checkout -b', repo, ruleDeps), null);
+  });
+  test('a checkout word with pathspec magic (a leading colon) is a path', () => {
+    for (const cmd of ['git checkout :/src', 'git checkout :src/app.js', 'git checkout ":(top)src"']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+  });
+  test('a glob or brace word that can match a secret env file counts as one', () => {
+    for (const w of ['.env*', '.e*', '.env{,}', './.env*', 'sub/.env.*', '.env.loc?l', '.[e]nv', '.*', '{.env,README.md}', '.env.prod*', '.env.?']) {
+      assert.match(viaBash(`cat ${w}`, repo, ruleDeps) ?? '', RULE9, `cat ${w}`);
+      assert.match(viaBash(`grep KEY ${w}`, repo, ruleDeps) ?? '', RULE9, `grep KEY ${w}`);
+    }
+    for (const w of ['.env*', '.e*', '.\\.env.*']) assert.match(viaPs(`Get-Content ${w}`, repo, ruleDeps) ?? '', RULE9, `Get-Content ${w}`);
+    for (const cmd of ['cat *', 'cat *.md', 'cat src/*', 'cat .env.ex*', 'cat .env.example*', 'cat .env.sample{,}', 'cat .git*', 'cat .envrc*', 'ls .env*', 'cat x{a,b}']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+    assert.equal(viaPs('Get-Content .env.ex*', repo, ruleDeps), null);
+  });
+  test('rule 9: a form that prints no file content is allowed', () => {
+    for (const cmd of ['grep -q KEY .env', 'grep --quiet KEY .env', 'grep --silent KEY .env', 'grep -c KEY .env', 'grep --count KEY .env', 'grep -l KEY .env', 'grep --files-with-matches KEY .env', 'grep -qi key .env', 'grep -rl KEY .env', 'rg -q KEY .env', 'grep -c KEY < .env', 'grep -q KEY .env && echo yes', 'wc -l <.env', 'wc -l < sub/.env.local']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+    for (const cmd of ['Select-String -Path .env -Pattern KEY -Quiet', 'sls KEY .env -q', 'Select-String KEY .env -Quiet:$true', 'if (Select-String -Path .env -Pattern KEY -Quiet) { 1 }']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
+    for (const cmd of ['grep -e -q .env', 'grep -C 3 KEY .env', 'grep -A1 KEY .env', 'grep -m1 KEY .env', 'rg -e -l .env', 'grep KEY .env -- -q']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    }
+    for (const cmd of ['Select-String KEY .env -CaseSensitive', 'Select-String -Path .env -Pattern KEY -Quiet:$false']) assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  });
+  test('rule 9: \`< file\` counts only when a reader (or tee) gets it', () => {
+    for (const cmd of ['while read l; do export "$l"; done < .env', 'while IFS== read -r k v; do export "$k=$v"; done < .env.local']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    for (const cmd of ['less < .env', 'sort < .env', 'cat < .env.local', 'tee < .env', 'sudo cat < .env', 'grep KEY < .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  });
+  test('rule 9: a reader whose output goes on to another command is still refused, and the deny names a load form that works', () => {
+    for (const cmd of ["export $(grep -v '^#' .env | xargs)", 'export $(cat .env | xargs)', 'cat .env | xargs -I{} echo {}']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    const ps = viaPs("Get-Content .env | ForEach-Object { $k,$v = $_ -split '=',2; Set-Item env:$k $v }", repo, ruleDeps);
+    assert.match(ps ?? '', RULE9);
+    assert.ok(ps.includes('set -a; . ./.env; set +a'));
+    assert.match(ps, /--env-file/);
+    assert.equal(viaBash('set -a; . ./.env; set +a', repo, ruleDeps), null);
+  });
+  test('rule 9 does not read the text of a script that runs; rule 8 still does', () => {
+    const app = join(tmp, 'app9');
+    mkdirSync(join(app, 'scripts'), { recursive: true });
+    writeFileSync(join(app, 'package.json'), JSON.stringify({ scripts: { dev: "export $(grep -v '^#' .env | xargs) && node server.js", show: 'cat .env', clean: 'git clean -fdX dist' } }));
+    writeFileSync(join(app, 'scripts', 'dev.sh'), "#!/bin/sh\nexport $(cat .env | xargs)\nwhile read l; do echo $l; done < .env\nnode server.js\n");
+    for (const cmd of ['npm run dev', 'npm run show', 'bash scripts/dev.sh', './scripts/dev.sh']) {
+      assert.equal(viaBash(cmd, app), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd.replace(/\//g, '\\'), app), null, `PowerShell: ${cmd}`);
+    }
+    assert.match(viaBash('npm run clean', app) ?? '', RULE8);
+    assert.match(viaPs('npm run clean', app) ?? '', RULE8);
+    assert.match(viaBash('npm run dev && cat .env', app) ?? '', RULE9);
+  });
+  test('commands a shell reads on stdin from a heredoc or from echo are checked', () => {
+    for (const cmd of ["bash <<'EOF'\ngit reset --hard\nEOF", 'sh <<EOF\ngit clean -fd\nEOF', "bash -s <<-'EOF'\n\tgit stash drop\n\tEOF", "echo 'git reset --hard' | bash", "echo -e 'git clean -fd' | sh -s"]) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    assert.match(viaPs("echo 'git reset --hard' | bash", repo, ruleDeps) ?? '', RULE8);
+    assert.match(viaBash('bash <<EOF\ncat .env\nEOF', repo, ruleDeps) ?? '', RULE9);
+    assert.match(viaBash("echo 'cat .env' | sh", repo, ruleDeps) ?? '', RULE9);
+    for (const cmd of ["git commit -F - <<'EOF'\ngit reset --hard\nEOF", 'python3 <<EOF\ngit reset --hard\nEOF', "echo 'git status' | bash", "cat <<'EOF' > fix.sh\ngit reset --hard\nEOF", "bash fix.sh <<'EOF'\ngit reset --hard\nEOF", "echo 'git reset --hard' | tee notes.txt"]) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+  test('checkout --ours, --theirs, -m, --merge and --conflict with paths run only while a conflict is in progress', () => {
+    const forms = ['git checkout --theirs .', 'git checkout --ours -- .', 'git checkout --theirs f', 'git checkout --ours -- f', 'git checkout -m src', 'git checkout --merge .', 'git checkout --conflict=diff3 f'];
+    const inConflict = { ...ruleDeps, conflictInProgress: () => true };
+    const noConflict = { ...ruleDeps, conflictInProgress: () => false };
+    for (const cmd of forms) {
+      assert.match(viaBash(cmd, repo, noConflict) ?? '', RULE8, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd, repo, noConflict) ?? '', RULE8, `PowerShell: ${cmd}`);
+      assert.equal(viaBash(cmd, repo, inConflict), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd, repo, inConflict), null, `PowerShell: ${cmd}`);
+    }
+    // An unknown folder can't be asked, so the path form is refused.
+    assert.match(viaBash('cd $X && git checkout --theirs .', repo, inConflict) ?? '', RULE8);
+    // A branch switch and the patch form never ask git about a conflict.
+    const asks = { ...ruleDeps, conflictInProgress: () => assert.fail('asked about a conflict') };
+    for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
+  });
+  test('real git tells whether a merge, rebase, cherry-pick or revert is in progress', () => {
+    const cr = join(tmp, 'conflict');
+    mkdirSync(join(cr, 'src'), { recursive: true });
+    sh(cr, 'init', '-q', '-b', 'main');
+    const gitDir = join(cr, '.git');
+    assert.match(viaBash('git checkout --theirs src', cr) ?? '', RULE8);
+    for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
+      writeFileSync(join(gitDir, marker), '0'.repeat(40));
+      assert.equal(viaBash('git checkout --theirs src', cr), null, marker);
+      assert.equal(viaPs('$null = git checkout --ours -- src', cr), null, marker);
+      rmSync(join(gitDir, marker));
+    }
+    for (const marker of ['rebase-merge', 'rebase-apply']) {
+      mkdirSync(join(gitDir, marker));
+      assert.equal(viaBash('git checkout --ours src', cr), null, marker);
+      rmSync(join(gitDir, marker), { recursive: true });
+    }
+    assert.match(viaBash('git checkout --merge src', cr) ?? '', RULE8);
+    assert.match(viaBash(`git -C ${cr} checkout --theirs src`, join(tmp, 'plain')) ?? '', RULE8);
   });
 });
