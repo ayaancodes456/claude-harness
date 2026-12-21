@@ -1558,8 +1558,14 @@ describe('rule 8: git commands that throw away work', () => {
     for (const cmd of ['git checkout src', 'git checkout "*.js"', 'git checkout main src', 'git checkout --pathspec-from-file=list.txt', 'git checkout -q -- f', 'git ls-files -m | xargs git checkout --', 'git ls-files -m | xargs git checkout HEAD']) {
       assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
     }
-    for (const cmd of ['git checkout main', 'git checkout -', 'git checkout feature', 'git checkout sub-branch', 'git checkout -b x origin/main', 'git checkout -B x main', 'git checkout --track origin/main', 'git checkout -t origin/main', 'git checkout --detach main', 'git checkout HEAD~1', 'git checkout --orphan gh-pages', 'git checkout main --', 'git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f', 'git checkout -p', 'git checkout -p -- f']) {
+    for (const cmd of ['git checkout main', 'git checkout -', 'git checkout feature', 'git checkout sub-branch', 'git checkout -b x origin/main', 'git checkout -B x main', 'git checkout --track origin/main', 'git checkout -t origin/main', 'git checkout --detach main', 'git checkout HEAD~1', 'git checkout --orphan gh-pages', 'git checkout main --', 'git checkout -p', 'git checkout -p -- f']) {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+  test('a conflict form of checkout with paths is allowed only while a conflict is in progress', () => {
+    for (const cmd of ['git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f']) {
+      assert.equal(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => true }), null, cmd);
+      assert.match(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => false }) ?? '', RULE8, cmd);
     }
   });
   test('a path that is also a ref is a branch switch; real git answers the question', () => {
@@ -1589,7 +1595,7 @@ describe('rule 9: printing a secret env file', () => {
   const FILES = ['.env', 'sub/.env.local', '/c/proj/.env', '.env.production', '.ENV.Dev'];
   test('each reader prints a secret env file: denied in Bash', () => {
     for (const f of FILES) {
-      for (const cmd of [`cat ${f}`, `head -n 3 ${f}`, `tail ${f}`, `grep KEY ${f}`, `rg KEY ${f}`, `sed -n 1p ${f}`, `awk 1 ${f}`, `base64 ${f}`, `type ${f}`, `findstr KEY ${f}`, `sort < ${f}`, `wc -l <${f}`, `sudo cat ${f}`, `bash -c "cat ${f}"`, `cmd //c "type ${f}"`, `cd sub && less ${f}`, `grep --file=${f} x`]) {
+      for (const cmd of [`cat ${f}`, `head -n 3 ${f}`, `tail ${f}`, `grep KEY ${f}`, `rg KEY ${f}`, `sed -n 1p ${f}`, `awk 1 ${f}`, `base64 ${f}`, `type ${f}`, `findstr KEY ${f}`, `sort < ${f}`, `sudo cat ${f}`, `bash -c "cat ${f}"`, `cmd //c "type ${f}"`, `cd sub && less ${f}`, `grep --file=${f} x`]) {
         assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
       }
     }
@@ -1691,7 +1697,7 @@ describe('the walls review fixes', () => {
     assert.equal(viaPs('Get-Content .env.ex*', repo, ruleDeps), null);
   });
   test('rule 9: a form that prints no file content is allowed', () => {
-    for (const cmd of ['grep -q KEY .env', 'grep --quiet KEY .env', 'grep --silent KEY .env', 'grep -c KEY .env', 'grep --count KEY .env', 'grep -l KEY .env', 'grep --files-with-matches KEY .env', 'grep -qi key .env', 'grep -rl KEY .env', 'rg -q KEY .env', 'grep -c KEY < .env', 'grep -q KEY .env && echo yes']) {
+    for (const cmd of ['grep -q KEY .env', 'grep --quiet KEY .env', 'grep --silent KEY .env', 'grep -c KEY .env', 'grep --count KEY .env', 'grep -l KEY .env', 'grep --files-with-matches KEY .env', 'grep -qi key .env', 'grep -rl KEY .env', 'rg -q KEY .env', 'grep -c KEY < .env', 'grep -q KEY .env && echo yes', 'wc -l <.env', 'wc -l < sub/.env.local']) {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
     for (const cmd of ['Select-String -Path .env -Pattern KEY -Quiet', 'sls KEY .env -q', 'Select-String KEY .env -Quiet:$true', 'if (Select-String -Path .env -Pattern KEY -Quiet) { 1 }']) {
