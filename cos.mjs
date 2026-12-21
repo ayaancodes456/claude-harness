@@ -428,7 +428,12 @@ function gatherStatus(projects, opts) {
   }));
 }
 
-const tilde = (p) => (p.startsWith(homedir()) ? `~${p.slice(homedir().length)}` : p);
+/** A path under home as `~/` plus `/`-separated parts: the only home form expandHome and the registry readers expand. */
+const tilde = (p) => {
+  const home = homedir();
+  if (p === home) return '~';
+  return p.startsWith(home + sep) ? `~/${p.slice(home.length + 1).split(sep).join('/')}` : p;
+};
 
 function describeCheckout(c, { full = false } = {}) {
   if (!c.exists) return 'missing';
