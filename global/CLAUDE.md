@@ -78,8 +78,8 @@
   emails get a review too before they reach the owner. Every reviewer also
   runs the scope review against the owner's exact words. The PR or report
   names the reviewers and what they found. If none ran, run one before
-  merging into a default or live branch, harness changes included. The
-  daily review's own report commit doesn't count as a merge.
+  merging into a project's default or live branch, harness changes
+  included. The daily review's own report commit doesn't count as a merge.
 - **Releases.** Merging, pushing and deploying are fine unless the result is
   public: what the project's CLAUDE.md or its `public` entry in
   `~/Projects/claude-harness/projects.json` lists (examples: cos skill,
