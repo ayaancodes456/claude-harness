@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// PreToolUse hook on Bash: turns four CLAUDE.md rules into walls.
+// PreToolUse hook on the Bash and PowerShell tools: turns CLAUDE.md rules into walls. A PowerShell command is first
+// rewritten as sh text (fromPowerShell), so both tools meet the same checks; `cmd /c` and `powershell -Command` strings
+// are read like `sh -c`. On Windows a command name is read without case or a .exe ending (commandName).
 //   1. `git push` goes only to `origin` (a named remote, a URL, or the branch's default push remote).
 //   2. `gh pr ...` and `gh repo ...` name the repo (-R/--repo) and it is the owner/repo of the folder's origin.
 //   3. `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for risky
@@ -13,7 +15,12 @@
 //      branch projects.json declares public needs HARNESS_OWNER_PUSH=1 on that one command, set the same way; `gh api` calls
 //      that merge a PR, and GraphQL the wall can't read, are refused, so every PR merge goes through rule 3.
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
-// Any error of its own lets the command through (exit 0, no output), so a bug here never blocks all Bash.
+//   8. Git commands that throw away work are refused: `reset --hard`, `clean`, `checkout` with paths (`--`, `.`, or a
+//      word that is a path and not a ref; conflict forms such as --ours stay allowed), `restore` and `stash drop`.
+//   9. Printing a secret env file (`.env`, `.env.<suffix>`, not an example, sample or template) with a reader
+//      such as cat, grep, type or Get-Content, or through `< file`, is refused. Loading it (`source`, `--env-file`) is not.
+//   Rules 8 and 9 have no override: the owner runs such a command in their own terminal.
+// Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
 import { spawnSync } from './run.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
