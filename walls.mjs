@@ -106,10 +106,11 @@ function closeTick(src, at) {
  * Splits a shell command into simple commands, each a list of words, with quotes removed.
  * Separators: && || ; | & newline. A subshell `( ... )` comes out as [OPEN], its commands, [CLOSE];
  * so does a `$( ... )` or backtick substitution, even inside double quotes. Heredoc bodies are
- * text, not commands, and are skipped. Best effort: no globbing.
+ * text, not commands, and are skipped. Best effort: no globbing. The file of each input redirect
+ * (`< file`), which is not a word of its command, is pushed to `inputs` when it is given.
  * @returns {string[][]}
  */
-export function splitCommands(src) {
+export function splitCommands(src, inputs = null) {
   const cmds = [];
   const subs = [];
   const heredocs = [];
@@ -125,7 +126,7 @@ export function splitCommands(src) {
     endWord();
     if (words.length) cmds.push(words);
     words = [];
-    for (const inner of subs.splice(0)) cmds.push([OPEN], ...splitCommands(inner), [CLOSE]);
+    for (const inner of subs.splice(0)) cmds.push([OPEN], ...splitCommands(inner, inputs), [CLOSE]);
   };
   const substitution = (i) => {
     const end = src[i] === '`' ? closeTick(src, i) : closeParen(src, i + 1);
@@ -179,18 +180,26 @@ export function splitCommands(src) {
         word = '';
         inWord = false;
       } else endWord();
-      while ('<>&|'.includes(src[i + 1] ?? 'x')) i++;
+      let op = c;
+      while ('<>&|'.includes(src[i + 1] ?? 'x')) op += src[++i];
       while (src[i + 1] === ' ' || src[i + 1] === '\t') i++;
+      let target = '';
       for (i++; i < src.length && !' \t\n;&|()<>'.includes(src[i]); i++) {
-        if (src[i] === '\\') i++;
+        if (src[i] === '\\') target += src[++i] ?? '';
         else if (src[i] === '`' || (src[i] === '$' && src[i + 1] === '(')) i = substitution(i);
         else if (src[i] === '"') {
           for (i++; i < src.length && src[i] !== '"'; i++) {
-            if (src[i] === '\\') i++;
+            if (src[i] === '\\') target += src[++i] ?? '';
             else if (src[i] === '`' || (src[i] === '$' && src[i + 1] === '(')) i = substitution(i);
+            else target += src[i];
           }
-        } else if (src[i] === "'") i = src.indexOf("'", i + 1) < 0 ? src.length : src.indexOf("'", i + 1);
+        } else if (src[i] === "'") {
+          const j = src.indexOf("'", i + 1) < 0 ? src.length : src.indexOf("'", i + 1);
+          target += src.slice(i + 1, j);
+          i = j;
+        } else target += src[i];
       }
+      if (inputs && (op === '<' || op === '<>')) inputs.push(target);
       word = '';
       inWord = false;
       i--;
@@ -430,6 +439,8 @@ export const realDeps = {
   },
   deployFreshness: (dir) => checkDeployFreshness(dir),
   branch: (cwd) => git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+  pathExists: (cwd, p) => existsSync(resolve(cwd, hostPath(p))),
+  isRef: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`]) !== null,
   branchExists: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]) !== null,
   configAll: (cwd, key) => git(cwd, ['config', '--get-all', key])?.split('\n') ?? [],
   // The main checkout of a linked worktree, which may sit outside the folder the registry lists.
@@ -548,6 +559,74 @@ function checkGit(args, cwd, deps) {
   }
   return `\`git push ${remote}\` pushes to the "${remote}" remote. Push only to origin, never to another remote such as someone else's upstream: \`git push origin <branch>\`.`;
 }
+
+// ---- rule 8: git commands that throw away work ----
+
+const OWNER_RUNS_IT = 'If the owner really wants it, the owner runs it in their own terminal.';
+const DISCARD_FIX = `To set work aside, use \`git stash\` (and \`git stash pop\` to get it back); to undo a commit and keep its changes, use \`git reset --soft HEAD~1\`. ${OWNER_RUNS_IT}`;
+const discard = (what, why, fix = DISCARD_FIX) => `Rule 8: \`${what}\` ${why}, and nothing can bring that work back. ${fix}`;
+// checkout options that resolve a conflict or ask before each change: allowed with paths.
+const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?|-p|--patch)$/;
+const CHECKOUT_CREATE = new Set(['-b', '-B', '--orphan', '-t', '--track']);
+const CHECKOUT_VALUE = new Set(['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file']);
+
+/** True when `git checkout` with these arguments writes files from a commit or the index over the work tree. */
+function checkoutNamesPaths(rest, dir, deps) {
+  if (rest.some((a) => CHECKOUT_CONFLICT.test(a))) return false;
+  const dashes = rest.indexOf('--');
+  const opts = dashes < 0 ? rest : rest.slice(0, dashes);
+  if (dashes >= 0 && rest.length > dashes + 1) return true;
+  if (opts.some((a) => a === '--pathspec-from-file' || a.startsWith('--pathspec-from-file='))) return true;
+  const positionals = [];
+  for (let j = 0; j < opts.length; j++) {
+    if (CHECKOUT_VALUE.has(opts[j])) j++;
+    else if (!opts[j].startsWith('-') || opts[j] === '-') positionals.push(opts[j]);
+  }
+  if (positionals.length >= 2) return !opts.some((a) => CHECKOUT_CREATE.has(a) || a.startsWith('--track='));
+  if (positionals.length !== 1) return false;
+  const [word] = positionals;
+  // A ref never holds `*`, `?` or `[` (git check-ref-format), so such a word is a pathspec.
+  if (word === '.' || /[*?[]/.test(word)) return true;
+  if (word === '-' || dir === null || /[$`]/.test(word)) return false;
+  return deps.pathExists(dir, word) && !deps.isRef(dir, word);
+}
+
+/** Rule 8. A reason when this git subcommand throws away uncommitted work or stashes, else null. */
+function checkDiscard(sub, rest, dir, deps) {
+  const dashes = rest.indexOf('--');
+  const opts = dashes < 0 ? rest : rest.slice(0, dashes);
+  if (sub === 'reset' && opts.includes('--hard')) return discard('git reset --hard', 'overwrites every uncommitted change in the work tree and the index');
+  if (sub === 'clean') return discard(`git clean ${rest.join(' ')}`.trim(), 'deletes untracked files, which git never saved', `To set untracked files aside, use \`git stash -u\`. ${OWNER_RUNS_IT}`);
+  if (sub === 'restore') return discard(`git restore ${rest.join(' ')}`.trim(), 'overwrites the named files with their saved version');
+  if (sub === 'stash' && opts.find((a) => !a.startsWith('-')) === 'drop') return discard(`git stash ${rest.join(' ')}`, 'deletes a stash', `Leave the stash in place; \`git stash list\` shows it and \`git stash pop\` applies it. ${OWNER_RUNS_IT}`);
+  if (sub === 'checkout' && checkoutNamesPaths(rest, dir, deps)) return discard(`git checkout ${rest.join(' ')}`, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
+  return null;
+}
+
+// ---- rule 9: printing a secret env file ----
+
+// Commands that print a file they are given. Compared in lower case.
+const FILE_READERS = new Set(['cat', 'bat', 'less', 'more', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'sed', 'awk', 'gawk', 'cut', 'sort', 'uniq', 'nl', 'tac', 'strings', 'xxd', 'od', 'hexdump', 'base64', 'type', 'findstr', 'get-content', 'gc', 'select-string', 'sls']);
+
+/** A file named `.env` or `.env.<suffix>`, where the suffix does not mark an example file. */
+export function isSecretEnvFile(word) {
+  const m = basename(String(word).replace(/[\\/]+$/, '')).replace(/[. ]+$/, '').match(/^\.env(\..*)?$/i);
+  return Boolean(m) && !/example|sample|template|dist|defaults|schema/i.test(m[1] ?? '');
+}
+
+/** Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file, else null. */
+function checkSecretRead(name, word0, args) {
+  const reader = name.toLowerCase();
+  if (!FILE_READERS.has(reader)) return null;
+  // `sed -i` edits the file in place and prints nothing.
+  if (reader === 'sed' && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return null;
+  const file = args.map((a) => (a.startsWith('-') ? a.replace(/^[^=:]*[=:]?/, '') : a)).find(isSecretEnvFile);
+  return file === undefined ? null : secretRead(`${basename(word0)} ${file}`, file);
+}
+
+// Rule 9's reason for this line. It is given only when no other wall denies the line, whose reason says more.
+let lineSecret = null;
+const secretRead = (what, file) => `Rule 9: \`${what}\` prints the secret env file ${basename(file)} into the chat log, where its keys can leak. Read \`.env.example\` for the variable names, or pass the file to the program that needs it (\`--env-file\`, \`source\`). ${OWNER_RUNS_IT}`;
 
 // ---- git aliases ----
 
@@ -1300,6 +1379,158 @@ function scriptRuns(word0, name, args, dir) {
   return runs;
 }
 
+// ---- PowerShell and cmd text ----
+
+/** Index of the `)` that closes the PowerShell `(` at `at`, skipping quoted text. src.length when it never closes. */
+function psClose(src, at) {
+  let depth = 0;
+  for (let i = at; i < src.length; i++) {
+    const c = src[i];
+    if (c === '`') i++;
+    else if (c === "'") {
+      const j = src.indexOf("'", i + 1);
+      i = j < 0 ? src.length : j;
+    } else if (c === '"') {
+      for (i++; i < src.length && src[i] !== '"'; i++) if (src[i] === '`') i++;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return i;
+  }
+  return src.length;
+}
+
+const shQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+// What a backtick escape stands for inside a PowerShell double-quoted string.
+const PS_ESCAPES = { 0: '', a: '', b: '', e: '', f: ' ', n: '\n', r: '', t: '\t', v: ' ' };
+
+/** The body of a PowerShell double-quoted string from the `"` at `at`, as an sh double-quoted word. Returns [word, index of the closing quote]. */
+function psDoubleQuoted(src, at) {
+  let word = '';
+  const lit = (s) => (word += s.replace(/[\\"$`]/g, '\\$&'));
+  let i = at + 1;
+  for (; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' && src[i + 1] === '"') lit(src[++i]);
+    else if (c === '"') break;
+    else if (c === '`') {
+      i++;
+      lit(src[i] in PS_ESCAPES ? PS_ESCAPES[src[i]] : (src[i] ?? ''));
+    } else if (c === '$' && src[i + 1] === '(') {
+      // A subexpression runs PowerShell, so its text stays live.
+      const end = psClose(src, i + 1);
+      word += `$(${fromPowerShell(src.slice(i + 2, end))})`;
+      i = end;
+    } else lit(c === '\\' ? '/' : c);
+  }
+  return [`"${word}"`, i];
+}
+
+/**
+ * PowerShell command text as text this file's sh reader reads the same way. Each rewrite:
+ * - A here-string (@'...'@, @"..."@) becomes one quoted word. Its body is data, never commands.
+ * - The backtick is the escape: backtick + newline joins two lines; backtick + any other character is that character.
+ * - A backslash is a plain character. It becomes `/`, so Windows paths resolve.
+ * - The call operator `&` and the dot-source `.` before a command name are dropped.
+ * - `<# ... #>` and `# ...` comments are dropped.
+ * - `$(...)`, `@(...)` and `{ ... }` script blocks hold commands, so they are read as commands.
+ * - `;`, `|`, `&&`, `||` and newlines separate commands, as in sh.
+ * Odd text never throws: an unclosed quote or bracket runs to the end.
+ */
+export function fromPowerShell(src) {
+  let out = '';
+  // At the start of a command, where `&` and `.` are operators and not words.
+  let atStart = true;
+  const word = (s) => {
+    out += s;
+    atStart = false;
+  };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const wordStart = i === 0 || /[\s;|&(){}]/.test(src[i - 1]);
+    const here = c === '@' ? src.slice(i).match(/^@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/) : null;
+    if (here) {
+      word(shQuote(here[2]));
+      i += here[0].length - 1;
+    } else if (c === "'") {
+      let s = '';
+      for (i++; i < src.length; i++) {
+        if (src[i] === "'" && src[i + 1] === "'") s += src[++i];
+        else if (src[i] === "'") break;
+        else s += src[i];
+      }
+      word(shQuote(s.replace(/\\/g, '/')));
+    } else if (c === '"') {
+      const [w, end] = psDoubleQuoted(src, i);
+      word(w);
+      i = end;
+    } else if (c === '`') {
+      const n = src[i + 1];
+      if (n === '\n' || (n === '\r' && src[i + 2] === '\n')) {
+        i += n === '\n' ? 1 : 2;
+        out += ' ';
+      } else if (n !== undefined) {
+        word(`\\${n === '\\' ? '/' : n}`);
+        i++;
+      }
+    } else if (c === '<' && src[i + 1] === '#') {
+      const end = src.indexOf('#>', i + 2);
+      i = end < 0 ? src.length : end + 1;
+      out += ' ';
+    } else if (c === '#' && wordStart) {
+      while (i + 1 < src.length && src[i + 1] !== '\n') i++;
+    } else if ((c === '$' || c === '@') && src[i + 1] === '(') {
+      out += '$(';
+      i++;
+      atStart = true;
+    } else if (c === '$' && src[i + 1] === '{') {
+      // ${env:X} is one variable word.
+      const end = src.indexOf('}', i + 2);
+      word(shQuote(src.slice(i, end < 0 ? src.length : end + 1)));
+      i = end < 0 ? src.length : end;
+    } else if (c === '{' || c === '}') {
+      out += ' ; ';
+      atStart = true;
+    } else if (c === '&' && src[i + 1] === '&') {
+      out += '&&';
+      i++;
+      atStart = true;
+    } else if (c === '&') {
+      // The call operator, or PowerShell 7's trailing background `&`: either way a command starts next.
+      out += ' ; ';
+      atStart = true;
+    } else if (c === '.' && atStart && /[\s'"]/.test(src[i + 1] ?? '')) out += ' ';
+    else if (c === '\\') word('/');
+    else if (/[;|\n(]/.test(c)) {
+      out += c;
+      atStart = true;
+    } else if (/\s/.test(c)) out += c;
+    else word(c);
+  }
+  return out;
+}
+
+/** cmd.exe command text as sh text: a backslash is a plain character and `^` escapes the next one. */
+const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1');
+
+// powershell/pwsh options that take a value (lower case, without the dash).
+const PS_VALUE = new Set(['executionpolicy', 'ep', 'ex', 'windowstyle', 'w', 'version', 'v', 'outputformat', 'o', 'of', 'inputformat', 'if', 'i', 'configurationname', 'config', 'workingdirectory', 'wd', 'psconsolefile', 'settingsfile', 'custompipename']);
+const ENCODED = "`powershell -EncodedCommand` runs text the wall can't read, so it can't be checked. Pass the command as plain text: `powershell -Command \"...\"`.";
+
+/**
+ * The command text a `powershell` or `pwsh` call runs: what follows -Command (any prefix of it, `-` or `/`), or, for
+ * Windows PowerShell, the words after its options. {refuse} for -EncodedCommand; null for a script file or none.
+ */
+function psCommandText(name, args) {
+  for (let j = 0; j < args.length; j++) {
+    const flag = /^[-/]/.test(args[j]) ? args[j].replace(/^[-/]+/, '').toLowerCase() : null;
+    if (flag === null) return name === 'powershell' ? { text: args.slice(j).join(' ') } : null;
+    if (flag === 'e' || flag === 'ec' || (flag.startsWith('en') && 'encodedcommand'.startsWith(flag))) return { refuse: ENCODED };
+    if (flag && 'command'.startsWith(flag)) return { text: args.slice(j + 1).join(' ') };
+    if (flag && 'file'.startsWith(flag)) return null;
+    if (PS_VALUE.has(flag)) j++;
+  }
+  return null;
+}
+
 // ---- the whole command ----
 
 const SHELL_NAME = /^(sh|bash|zsh|dash|ksh|csh|tcsh|fish|source|\.|eval)$/;
@@ -1373,6 +1604,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineSawOther = false;
     lineText = command;
     lineAliases = new Map();
+    lineSecret = null;
   }
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
   // backslashes are dropped first (`VERCEL_PROJ''ECT_ID`); `export $(...)` and `set -a` can set it without naming it.
@@ -1385,7 +1617,11 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   let unlinked = false;
   const saved = [];
   const heads = new Map();
-  for (const raw of splitCommands(command)) {
+  const inputs = [];
+  const commands = splitCommands(command, inputs);
+  const secretInput = inputs.find(isSecretEnvFile);
+  if (secretInput !== undefined) lineSecret ??= secretRead(`< ${secretInput}`, secretInput);
+  for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
       saved.push(dir);
       continue;
@@ -1415,6 +1651,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     const name = commandName(words[0]);
     const args = words.slice(1);
+    lineSecret ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
     if (name === 'popd') {
@@ -1454,6 +1691,24 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const at = args[flagC + 1] === '--' ? flagC + 2 : flagC + 1;
       if (flagC >= 0 && args[at] != null) {
         const inner = decide(args[at], here, deps, depth + 1, env);
+        if (inner) return inner;
+      }
+      continue;
+    }
+    if (name === 'cmd') {
+      // `cmd /c text` runs the rest of the line; Git Bash writes the switch as //c.
+      const c = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a));
+      if (c >= 0 && c + 1 < args.length && depth < 3) {
+        const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env);
+        if (inner) return inner;
+      }
+      continue;
+    }
+    if (name === 'powershell' || name === 'pwsh') {
+      const ps = psCommandText(name, args);
+      if (ps?.refuse) return ps.refuse;
+      if (ps && depth < 3) {
+        const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env);
         if (inner) return inner;
       }
       continue;
@@ -1531,28 +1786,31 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       continue;
     }
     const gitArgs = alias.args;
-    const { sub, rest } = parseGit(gitArgs, here);
+    const { sub, rest, dir: gitDir } = parseGit(gitArgs, here);
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
-    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
+    // xargs adds words the wall can't see: count them as one more path.
+    const discard = checkDiscard(sub, unwrapped.xargs ? [...rest, '<xargs input>'] : rest, gitDir, deps);
+    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? discard ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
   }
-  return null;
+  return depth === 0 ? lineSecret : null;
 }
 
 /** Reads the hook input, prints a deny decision when a wall applies. Never throws. */
 export function main(stdin, deps = realDeps, write = (s) => process.stdout.write(s)) {
   try {
     const input = JSON.parse(stdin);
-    if (input?.tool_name !== 'Bash') return;
+    const tool = input?.tool_name;
+    if (tool !== 'Bash' && tool !== 'PowerShell') return;
     const command = input?.tool_input?.command;
     if (typeof command !== 'string') return;
-    const reason = decide(command, input.cwd || process.cwd(), deps);
+    const reason = decide(tool === 'PowerShell' ? fromPowerShell(command) : command, input.cwd || process.cwd(), deps);
     if (!reason) return;
     write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Harness wall (walls.mjs): ${reason}` } }));
   } catch {
-    // fail open: a bug in this hook must never block Bash
+    // fail open: a bug in this hook must never block a shell command
   }
 }
 
