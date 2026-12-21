@@ -1,0 +1,126 @@
+// How a command name becomes a process on this OS. Every call that runs a CLI other
+// than git, node or sh (gh, vercel, npx, claude, a queued command) goes through here.
+// On POSIX these are Node's own functions. On Windows, Node finds only .exe files and
+// refuses .cmd files and shebang scripts, so the command is resolved the way Git Bash
+// does it: PATH from the child's env, PATHEXT, then the file's kind.
+import * as cp from 'node:child_process';
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { basename, extname, isAbsolute, join } from 'node:path';
+
+/**
+ * A command resolved to what Windows can start.
+ * @typedef {{file: string, prefix: string[], viaCmd: boolean}} Resolved
+ * `file` is the program to start, `prefix` goes before the caller's arguments, and
+ * `viaCmd` says the program is a .cmd/.bat file that cmd.exe must run.
+ */
+
+const WIN = process.platform === 'win32';
+
+/** The PATH value the child sees: Node keeps the first key in sort order of those equal to PATH, ignoring case. */
+function pathOf(env) {
+  const key = Object.keys(env).sort().find((k) => k.toUpperCase() === 'PATH');
+  return key ? String(env[key] ?? '') : '';
+}
+
+function pathextOf(env) {
+  const key = Object.keys(env).sort().find((k) => k.toUpperCase() === 'PATHEXT');
+  const value = (key && env[key]) || '.COM;.EXE;.BAT;.CMD';
+  return value.split(';').filter(Boolean).map((e) => e.toLowerCase());
+}
+
+const isFile = (p) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** The full path of `name` in this dir or on PATH: each PATHEXT extension, then the bare name. Null when none is a file. */
+function locate(name, env) {
+  const exts = pathextOf(env);
+  const tryAt = (base) => [...exts.map((e) => base + e), base].find(isFile) ?? null;
+  if (/[\\/]/.test(name)) return tryAt(name);
+  for (const dir of pathOf(env).split(';')) {
+    if (!dir || !isAbsolute(dir)) continue;
+    const hit = tryAt(join(dir.replace(/^"(.*)"$/, '$1'), name));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** The interpreter words of a `#!` line, or null when the file has none. */
+function shebang(file) {
+  const buf = Buffer.alloc(256);
+  let n = 0;
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      n = readSync(fd, buf, 0, buf.length, 0);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  const head = buf.subarray(0, n).toString('utf8');
+  if (!head.startsWith('#!')) return null;
+  const words = head.slice(2).split(/\r?\n/)[0].trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  if (basename(words[0]) === 'env') {
+    words.shift();
+    if (words[0] === '-S') words.shift();
+  } else {
+    words[0] = basename(words[0]);
+  }
+  return words.length ? words : null;
+}
+
+/**
+ * How Windows starts `cmd`. Null when no file matches, so the caller makes the plain
+ * call and the error stays ENOENT.
+ * @returns {Resolved | null}
+ */
+export function resolveCommand(cmd, env = process.env) {
+  const file = locate(cmd, env);
+  if (!file) return null;
+  const ext = extname(file).toLowerCase();
+  if (ext === '.exe' || ext === '.com') return { file, prefix: [], viaCmd: false };
+  if (ext === '.cmd' || ext === '.bat') return { file, prefix: [], viaCmd: true };
+  if (ext === '.mjs' || ext === '.cjs' || ext === '.js') return { file: process.execPath, prefix: [file], viaCmd: false };
+  const words = shebang(file);
+  if (!words) return { file, prefix: [], viaCmd: false };
+  const [interpreter, ...flags] = words;
+  if (interpreter === 'node') return { file: process.execPath, prefix: [...flags, file], viaCmd: false };
+  const inner = resolveCommand(interpreter, env);
+  if (!inner || inner.viaCmd) return null;
+  return { file: inner.file, prefix: [...inner.prefix, ...flags, file], viaCmd: false };
+}
+
+// cmd.exe metacharacters. Each gets a caret; arguments to a .cmd file get two, since
+// the batch file's own `%*` line is parsed again (the cross-spawn rule).
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+/** One argument for a .cmd command line: quoted the way the C runtime reads it back, then caret-escaped for cmd.exe twice. */
+export function cmdArg(arg) {
+  let s = String(arg);
+  s = s.replace(/(\\*)"/g, '$1$1\\"');
+  s = s.replace(/(\\*)$/, '$1$1');
+  return `"${s}"`.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
+}
+
+/** The (file, args, options) triple Node needs on this OS. */
+function plan(cmd, args = [], options = {}) {
+  if (!WIN) return [cmd, args, options];
+  const r = resolveCommand(cmd, options.env ?? process.env);
+  if (!r) return [cmd, args, options];
+  if (!r.viaCmd) return [r.file, [...r.prefix, ...args], options];
+  const line = [r.file.replace(CMD_META, '^$1'), ...args.map(cmdArg)].join(' ');
+  const env = options.env ?? process.env;
+  const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || 'cmd.exe';
+  return [comspec, ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true }];
+}
+
+export const spawnSync = (cmd, args, options) => cp.spawnSync(...plan(cmd, args, options));
+export const spawn = (cmd, args, options) => cp.spawn(...plan(cmd, args, options));
+export const execFileSync = (cmd, args, options) => cp.execFileSync(...plan(cmd, args, options));
