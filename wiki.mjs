@@ -37,6 +37,9 @@ function localDate(d = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** A wiki text file with LF line ends: a Windows checkout can hold CRLF, and every parser here splits on LF. */
+const readText = (file) => readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+
 function parseDate(s) {
   if (typeof s !== 'string' || !DATE.test(s)) return null;
   const d = new Date(`${s}T00:00:00`);
@@ -147,7 +150,7 @@ export function loadWiki(wikiDir, registry, { today = new Date() } = {}) {
   const pages = all
     .filter((rel) => extname(rel).toLowerCase() === '.md')
     .map((rel) => {
-      const text = readFileSync(join(wikiDir, rel), 'utf8');
+      const text = readText(join(wikiDir, rel));
       return { rel, kind: kindOf(rel), meta: parseFrontmatter(text), text, links: linksIn(text) };
     });
   const cache = new Map();
@@ -367,7 +370,7 @@ function writeRaw(wikiDir, { body, title, origin, date, slug }) {
     '',
   ].join('\n');
   const sameSlug = existsSync(rawDir) ? readdirSync(rawDir).filter((f) => f.endsWith(`-${slug}.md`) && DATE.test(f.slice(0, 10))) : [];
-  const twin = sameSlug.find((f) => rawBody(readFileSync(join(rawDir, f), 'utf8')) === rawBody(doc));
+  const twin = sameSlug.find((f) => rawBody(readText(join(rawDir, f))) === rawBody(doc));
   if (twin) return { status: 'same', path: join(rawDir, twin), name: twin };
   if (existsSync(dest)) return { status: 'conflict', path: dest, name };
   mkdirSync(dirname(dest), { recursive: true });
@@ -379,7 +382,7 @@ function cmdIngest(wikiDir, flags, positional) {
   const src = positional[0];
   if (!src) throw new UsageError('ingest needs a file');
   requireWiki(wikiDir);
-  const body = redact(readFileSync(src, 'utf8'));
+  const body = redact(readText(src));
   const title = oneLine(flags.title ?? body.match(/^#\s+(.+)$/m)?.[1] ?? basename(src, extname(src))) || 'Source';
   const date = flags.date ?? localDate();
   if (!parseDate(date)) throw new UsageError('--date must be YYYY-MM-DD');
@@ -488,7 +491,7 @@ function cmdRecord(wikiDir, registry, flags, positional) {
     console.error(`${repo}#${number} is not merged; nothing recorded`);
     return 1;
   }
-  const pageText = readFileSync(pageFile, 'utf8');
+  const pageText = readText(pageFile);
   if (pr.url && pageText.includes(`](${pr.url})`)) {
     console.log(`already recorded: ${repo}#${number}`);
     return 0;
@@ -562,7 +565,7 @@ function cmdNewPage(wikiDir, registry, positional) {
   const template = join(wikiDir, 'projects', '_template.md');
   if (!existsSync(template)) throw new Error(`no template at ${template}`);
   const today = localDate();
-  const text = readFileSync(template, 'utf8')
+  const text = readText(template)
     .replace(/^updated: .*$/m, `updated: ${today}`)
     .replace(/^ {2}- "\[\[raw\/YYYY-MM-DD-source-name\]\]"$/m, `  - "projects.json (cos.mjs new, ${today})"`)
     .replace(/^# Project name$/m, `# ${oneLine(project.name)}`)
@@ -571,7 +574,7 @@ function cmdNewPage(wikiDir, registry, positional) {
   writeFileSync(file, text);
 
   const indexFile = join(wikiDir, 'index.md');
-  const index = existsSync(indexFile) ? readFileSync(indexFile, 'utf8') : '# Index\n';
+  const index = existsSync(indexFile) ? readText(indexFile) : '# Index\n';
   const link = `- [[projects/${id}]]`;
   const what = oneLine(project.what).replace(/\.$/, '');
   const entry = what ? `${link}: ${what}` : link;
