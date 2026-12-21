@@ -1567,3 +1567,49 @@ describe('rule 8: git commands that throw away work', () => {
     assert.match(viaBash('git clean -fd', repo, ruleDeps), /git stash -u/);
   });
 });
+
+const RULE9 = /^Harness wall \(walls\.mjs\): Rule 9: /;
+
+describe('rule 9: printing a secret env file', () => {
+  const FILES = ['.env', 'sub/.env.local', '/c/proj/.env', '.env.production', '.ENV.Dev'];
+  test('each reader prints a secret env file: denied in Bash', () => {
+    for (const f of FILES) {
+      for (const cmd of [`cat ${f}`, `head -n 3 ${f}`, `tail ${f}`, `grep KEY ${f}`, `rg KEY ${f}`, `sed -n 1p ${f}`, `awk 1 ${f}`, `base64 ${f}`, `type ${f}`, `findstr KEY ${f}`, `sort < ${f}`, `wc -l <${f}`, `sudo cat ${f}`, `bash -c "cat ${f}"`, `cmd //c "type ${f}"`, `cd sub && less ${f}`, `grep --file=${f} x`]) {
+        assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+      }
+    }
+  });
+  test('each reader prints a secret env file: denied in PowerShell', () => {
+    for (const f of ['.env', 'sub\\.env.local', 'C:\\proj\\.env', '.\\.env.staging']) {
+      for (const cmd of [`Get-Content ${f}`, `gc ${f}`, `Get-Content -Path ${f}`, `Get-Content -Path:${f}`, `Select-String KEY ${f}`, `sls -Pattern KEY -Path ${f}`, `cat ${f}`, `type ${f}`, `GET-CONTENT '${f}'`, `& cmd /c "type ${f}"`, `powershell -Command "Get-Content ${f}"`]) {
+        assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+      }
+    }
+  });
+  test('the deny names the file and a safe next step', () => {
+    const reason = viaBash('cat .env', repo, ruleDeps);
+    assert.match(reason, /`cat \.env`/);
+    assert.match(reason, /\.env\.example/);
+    assert.match(reason, /owner runs it in their own terminal/);
+  });
+  test('another wall on the same line keeps its own reason', () => {
+    assert.match(viaBash('cat .env && git push upstream main', repo, ruleDeps) ?? '', /upstream/);
+  });
+  test('example files, loading, copying and writes are allowed', () => {
+    for (const cmd of ['cat .env.example', 'cat .env.sample', 'head .env.local.example', 'cat .env.template', 'cat config/.env.dist', 'cat .envrc', 'cat env.txt', 'source .env', '. ./.env', 'cp .env.example .env', 'ls -la .env', 'echo X=1 >> .env', 'sed -i s/a/b/ .env', 'docker compose --env-file .env up', 'test -f .env', 'git add .env.example', 'cat <<EOF > .env\nA=1\nEOF']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+});
+
+describe('must stay allowed (the design list, both tools)', () => {
+  const BOTH = ['git status', 'git checkout main', 'git checkout -b x origin/main', 'git switch x', 'git reset HEAD~1', 'git reset --soft HEAD~1', 'git stash', 'git stash pop', 'git stash list', 'git commit -m "undo git reset --hard"', 'cat .env.example', 'cp .env.example .env', 'docker compose --env-file .env up', 'test -f .env'];
+  test('in Bash', () => {
+    for (const cmd of [...BOTH, "git commit -m \"$(cat <<'EOF'\ngit clean -fd\nEOF\n)\""]) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('in PowerShell', () => {
+    for (const cmd of [...BOTH, 'Get-ChildItem', 'Get-Content README.md | Select-Object -First 5', "$env:FOO = 'x'; node script.mjs", "git commit -m @'\nTidy the tree\n\ngit clean -fd\ngit reset --hard\n'@", 'git commit -m @"\nRead .env.example\ncat .env\n"@']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+});
