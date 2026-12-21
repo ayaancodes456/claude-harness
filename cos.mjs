@@ -85,7 +85,6 @@ function parseProject(p, where) {
     keywords: Array.isArray(p.keywords) ? p.keywords.map(String) : [],
     public: parsePublic(p.public),
     repos: Array.isArray(p.repos) ? p.repos.map(String) : [],
-    requiredChecks: Array.isArray(p.requiredChecks) ? p.requiredChecks : [],
     site: typeof p.site === 'string' ? p.site : null,
     secrets: parseSecrets(p.secrets, where),
     ops: parseOps(p.ops, where),
