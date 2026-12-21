@@ -9,7 +9,7 @@
 //
 // Exit 0 pass (open questions for the owner are printed), 1 fail, 2 could not read.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 

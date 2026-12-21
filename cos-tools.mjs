@@ -8,7 +8,7 @@
 //   cos.mjs worker-model <role>
 //
 // Optional settings live in cos.config.json next to cos.mjs (see cos.config.example.json), or --config <file>.
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

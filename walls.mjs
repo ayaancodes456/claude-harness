@@ -14,14 +14,17 @@
 //      that merge a PR, and GraphQL the wall can't read, are refused, so every PR merge goes through rule 3.
 //   7. `vercel curl` is refused for every session: it auto-creates a deployment-protection bypass secret on the project.
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks all Bash.
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { goLiveBlockMessage, goLiveVerdict, projectForFolder } from './ready.mjs';
 
 const HARNESS = dirname(fileURLToPath(import.meta.url));
+const WIN = process.platform === 'win32';
+// Git Bash sets HOME on Windows, and tests set it everywhere; homedir() ignores it on Windows.
+const homeDir = () => process.env.HOME || homedir();
 
 // cos.mjs is loaded inside try/catch so a failure there can only break the go-live check (which then fails closed), never every wall.
 let loadRegistry = null;
@@ -461,7 +464,7 @@ const HARMLESS_BEFORE = new Set(['cd', 'pushd', 'popd', 'export', 'true', ':', '
 // A shell startup file can export the ids for every later command, where no one command shows them.
 const rcNamesVercelIds = () => ['.zshenv', '.zshrc', '.zprofile', '.bashrc', '.bash_profile', '.profile'].some((f) => {
   try {
-    return /VERCEL_(PROJECT|ORG)_ID/.test(readFileSync(join(homedir(), f), 'utf8'));
+    return /VERCEL_(PROJECT|ORG)_ID/.test(readFileSync(join(homeDir(), f), 'utf8'));
   } catch {
     return false;
   }
@@ -471,12 +474,24 @@ const vercelTimeLeft = (cap) => {
   const left = Math.min(cap, vercelDeadline - Date.now());
   return left >= 1000 ? left : 0;
 };
-const vercelBin = () => process.env.VERCEL_BIN || (existsSync(join(homedir(), '.local', 'bin', 'vercel')) ? join(homedir(), '.local', 'bin', 'vercel') : 'vercel');
+const vercelBin = () => process.env.VERCEL_BIN || (existsSync(join(homeDir(), '.local', 'bin', 'vercel')) ? join(homeDir(), '.local', 'bin', 'vercel') : 'vercel');
 
-const expandHome = (p) => {
+/**
+ * A folder or file word from a command as a path on this machine. `~`, $HOME and ${HOME}
+ * are the home folder. On Windows the hook's commands run in Git Bash, so /c/x is C:\\x
+ * and /tmp is the temp folder. Every path the wall reads from a command goes through here.
+ */
+const hostPath = (p) => {
   const t = p.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, '~');
-  return t === '~' ? homedir() : t.startsWith('~/') ? join(homedir(), t.slice(2)) : t;
+  const word = t === '~' ? homeDir() : t.startsWith('~/') ? join(homeDir(), t.slice(2)) : t;
+  if (!WIN) return word;
+  const drive = word.match(/^\/([a-z])(?=\/|$)/i);
+  if (drive) return `${drive[1].toUpperCase()}:\\${word.slice(3)}`;
+  if (/^\/tmp(?=\/|$)/.test(word)) return join(tmpdir(), word.slice(4));
+  return word;
 };
+/** A word that names a path from the root or home, not from the current folder. */
+const absWord = (t) => /^[/~]/.test(t) || isAbsolute(t);
 
 // ---- git push ----
 
@@ -491,7 +506,7 @@ function checkGit(args, cwd, deps) {
   for (; i < args.length; i++) {
     const a = args[i];
     if (!a.startsWith('-')) break;
-    if (a === '-C') dir = resolve(dir, expandHome(args[++i] ?? '.'));
+    if (a === '-C') dir = resolve(dir, hostPath(args[++i] ?? '.'));
     else if (a === '-c' && REMOTE_CONFIG.test(args[i + 1] ?? '')) override = args[++i];
     else if (GIT_GLOBAL_VALUE.has(a)) i++;
   }
@@ -598,7 +613,7 @@ function parseGit(args, cwd) {
   let dir = cwd;
   let pushDefault = null;
   const move = (to) => {
-    dir = /[$`]/.test(expandHome(to)) || (dir === null && !/^[/~]/.test(expandHome(to))) ? null : resolve(dir ?? '/', expandHome(to));
+    dir = /[$`]/.test(hostPath(to)) || (dir === null && !absWord(hostPath(to))) ? null : resolve(dir ?? '/', hostPath(to));
   };
   let i = 0;
   for (; i < args.length && args[i].startsWith('-'); i++) {
@@ -896,7 +911,7 @@ function checkVercel(args, env, dir, deps) {
   const goLive = env.HARNESS_OWNER_GO_LIVE === '1';
   // The flag is the owner's yes. For a real-data project that is not live yet it also needs `ready` to pass. Other projects are report only.
   const cwdFlag = flag('--cwd');
-  const cwdBase = typeof cwdFlag === 'string' ? (dir === null ? (cwdFlag.startsWith('/') || cwdFlag.startsWith('~') ? resolve(expandHome(cwdFlag)) : null) : resolve(dir, expandHome(cwdFlag))) : dir;
+  const cwdBase = typeof cwdFlag === 'string' ? (dir === null ? (absWord(cwdFlag) ? resolve(hostPath(cwdFlag)) : null) : resolve(dir, hostPath(cwdFlag))) : dir;
   const readyGate = (folder, why, named = null) => {
     let v;
     try {
@@ -927,17 +942,17 @@ function checkVercel(args, env, dir, deps) {
   // Each of these runs the "set up and link a new project" flow when the folder is not linked.
   if (['pull', 'dev', 'build', 'git', 'env'].includes(sub) && !(sub === 'dev' && p.flags.has('--local'))) {
     const cwdFlag = flag('--cwd');
-    const base = typeof cwdFlag === 'string' ? (dir === null ? resolve(expandHome(cwdFlag)) : resolve(dir, expandHome(cwdFlag))) : dir;
-    if (base === null || /[$`]/.test(expandHome(`${cwdFlag ?? ''}`)) || !deps.linked(base)) return `\`vercel ${sub}\` in ${base ?? 'a folder named by a variable'}, which has no .vercel/project.json, can set up and create a new Vercel project: ${VERCEL_NO_PROJECT}. Link the folder to the owner's project first: \`vercel link --yes --project <name>\`.`;
+    const base = typeof cwdFlag === 'string' ? (dir === null ? resolve(hostPath(cwdFlag)) : resolve(dir, hostPath(cwdFlag))) : dir;
+    if (base === null || /[$`]/.test(hostPath(`${cwdFlag ?? ''}`)) || !deps.linked(base)) return `\`vercel ${sub}\` in ${base ?? 'a folder named by a variable'}, which has no .vercel/project.json, can set up and create a new Vercel project: ${VERCEL_NO_PROJECT}. Link the folder to the owner's project first: \`vercel link --yes --project <name>\`.`;
   }
   if (sub === 'deploy') {
     const path = implicit ? first : p.positionals[1];
     const cwdFlag = flag('--cwd');
     const unknown = dir === null && !(typeof cwdFlag === 'string' && cwdFlag.startsWith('/'));
-    const base = typeof cwdFlag === 'string' ? (dir === null ? resolve(expandHome(cwdFlag)) : resolve(dir, expandHome(cwdFlag))) : dir;
-    const target = base === null ? null : resolve(base, expandHome(path ?? '.'));
+    const base = typeof cwdFlag === 'string' ? (dir === null ? resolve(hostPath(cwdFlag)) : resolve(dir, hostPath(cwdFlag))) : dir;
+    const target = base === null ? null : resolve(base, hostPath(path ?? '.'));
     const where = target ?? 'a folder named by a variable';
-    if (unknown || /[$`]/.test(expandHome(`${cwdFlag ?? ''}`) + expandHome(`${path ?? ''}`)) || !deps.linked(target)) {
+    if (unknown || /[$`]/.test(hostPath(`${cwdFlag ?? ''}`) + hostPath(`${path ?? ''}`)) || !deps.linked(target)) {
       return `\`vercel deploy\` in ${where}, which has no .vercel/project.json, would create a new Vercel project (and its first deploy goes live to everyone): ${VERCEL_NO_PROJECT}. After that, link this folder with \`vercel link --yes --project <the owner's project>\` and deploy a preview. If the folder is only named by a variable, cd to its real path first.`;
     }
     const environment = String(flag('--environment', '--target') ?? '').toLowerCase();
@@ -1049,7 +1064,7 @@ function parseGhApi(args) {
 }
 
 /** The text of a file gh reads (`@file`, `--input file`), or null when it is stdin or can't be read. */
-const readArg = (f, cwd) => (f === '-' || (cwd === null && !/^[/~]/.test(f)) ? null : readSmall(resolve(cwd ?? '/', expandHome(f))));
+const readArg = (f, cwd) => (f === '-' || (cwd === null && !absWord(f)) ? null : readSmall(resolve(cwd ?? '/', hostPath(f))));
 
 /** @returns {string | null} a reason to block this `gh api` call as a billing write, or null */
 function ghSpend({ endpoint, verb }, env) {
@@ -1254,7 +1269,7 @@ function scriptRuns(word0, name, args, dir) {
       for (const w of head) {
         const m = w.match(/^(?:-C|--dir|--prefix|--cwd|-w|--workspace)=(.+)$/);
         const at = m ? m[1] : RUNNER_CHDIR.test(w) ? head[head.indexOf(w) + 1] : null;
-        const found = at && !at.startsWith('-') ? scriptsIn(resolve(dir, expandHome(at))) : null;
+        const found = at && !at.startsWith('-') ? scriptsIn(resolve(dir, hostPath(at))) : null;
         if (found) pkgs.set(found.dir, found);
       }
       if (near) for (const found of packagesBelow(near.dir)) pkgs.set(found.dir, found);
@@ -1270,7 +1285,7 @@ function scriptRuns(word0, name, args, dir) {
   }
   const files = SHELLS.has(name) ? args.filter((a) => !a.startsWith('-')) : name === 'source' || name === '.' ? args.slice(0, 1) : /\.(sh|bash|zsh)$/.test(word0) || word0.startsWith('./') ? [word0] : [];
   for (const f of files) {
-    const text = readSmall(resolve(dir, expandHome(f)));
+    const text = readSmall(resolve(dir, hostPath(f)));
     if (text) {
       runs.push({ text, dir });
       break;
@@ -1378,7 +1393,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     const env = { ...inherited, ...unwrapped.env };
     const words = unwrapped.words;
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
-    const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, expandHome(unwrapped.chdir));
+    const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
     if (unwrapped.inner && depth < 3) {
       const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
       if (nested) return nested;
@@ -1405,7 +1420,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         dir = null;
         continue;
       }
-      const t = expandHome(target ?? '~');
+      const t = hostPath(target ?? '~');
       // A folder named by a variable or command can't be known here; checks that need it are skipped.
       dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
       continue;

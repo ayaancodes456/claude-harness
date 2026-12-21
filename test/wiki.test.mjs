@@ -316,7 +316,7 @@ describe('wiki page and search', () => {
     assert.equal(r.out.trim(), join(dir, 'projects', 'alpha.md'));
     const missing = wiki(dir, registry, 'page', 'beta');
     assert.equal(missing.code, 1);
-    assert.match(missing.err, /projects\/beta\.md/);
+    assert.match(missing.err, /projects[\\/]beta\.md/);
   });
 
   test('page refuses an id that is not a slug', () => {
@@ -397,7 +397,7 @@ describe('starter-wiki', () => {
     write(dir, {
       'projects/demo.md': tpl.replaceAll('YYYY-MM-DD-source-name', '2026-01-02-notes').replaceAll('YYYY-MM-DD', '2026-01-02'),
       'raw/2026-01-02-notes.md': RAW,
-      'index.md': readFileSync(join(dir, 'index.md'), 'utf8').replace('## Projects\n', '## Projects\n\n- [[projects/demo]]\n'),
+      'index.md': readFileSync(join(dir, 'index.md'), 'utf8').replace(/## Projects\r?\n/, '## Projects\n\n- [[projects/demo]]\n'),
     });
     const registry = join(tmp, 'demo.json');
     writeFileSync(registry, JSON.stringify({ projects: [{ id: 'demo', checkouts: [] }] }));
@@ -493,7 +493,7 @@ describe('wiki record', () => {
     const { dir, registry } = makeWiki('rec-secret', {}, alphaProject);
     const gh = fakeGh('rec-secret', merged({ title: `Rotate ${secret}` }));
     assert.equal(record(dir, registry, gh).code, 0);
-    const files = Object.entries(snapshot(dir)).filter(([rel]) => rel.includes('pr-acme-alpha-7') || rel === 'projects/alpha.md' || rel === 'log.md');
+    const files = Object.entries(snapshot(dir)).filter(([rel]) => rel.includes('pr-acme-alpha-7') || rel === join('projects', 'alpha.md') || rel === 'log.md');
     assert.ok(files.length >= 3);
     for (const [rel, text] of files) assert.ok(!text.includes(secret), `${rel} holds the secret`);
     assert.match(readFileSync(join(dir, 'raw/2026-03-04-pr-acme-alpha-7.md'), 'utf8'), /API_KEY=\[secret\]/);

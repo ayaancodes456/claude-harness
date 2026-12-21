@@ -9,7 +9,7 @@
 // Actions: review (latest commit has no review), fix (failing checks, conflicts or review findings; max 3 tries),
 // merge (auto-merge eligible), owner (listed for the hub's next merge question), flag (out of tries: tell the hub),
 // wait (checks still running), skip (draft or closed).
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
