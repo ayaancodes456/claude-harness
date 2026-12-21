@@ -18,7 +18,7 @@
 // Exit 0 pass, 1 fail, 2 could not run. Results are cached by diff, so a gate
 // retry with no code change costs nothing. CLAUDE_BIN overrides the binary.
 
-import { execFileSync, spawnSync } from '../run.mjs';
+import { execFileSync, spawnSync, which } from '../run.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, lstatSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -222,7 +222,7 @@ function prSnapshot(spec) {
 
 function findClaude() {
   for (const bin of [process.env.CLAUDE_BIN, process.env.CLAUDE_CODE_EXECPATH]) if (bin && existsSync(bin)) return bin;
-  const onPath = spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).stdout.trim();
+  const onPath = which('claude');
   if (onPath) return onPath;
   const root = join(homedir(), 'Library', 'Application Support', 'Claude', 'claude-code');
   const found = [];
