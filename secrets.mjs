@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './run.mjs';
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 const CLI_TIMEOUT_MS = 15_000;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -13,7 +13,10 @@ const SLUG_PART = '[A-Za-z0-9._-]+';
  * @typedef {{name: string, where: string, purpose: string, required: boolean, status: 'present' | 'missing' | 'unknown', reason?: string, add?: string}} SecretResult
  */
 
-const tilde = (p) => (p === homedir() || p.startsWith(`${homedir()}/`) ? `~${p.slice(homedir().length)}` : p);
+const tilde = (p) => {
+  const home = process.env.HOME || homedir();
+  return p === home || p.startsWith(home + sep) ? `~${p.slice(home.length)}` : p;
+};
 
 function cli(cmd, args, cwd) {
   const r = spawnSync(cmd, args, {
@@ -23,7 +26,7 @@ function cli(cmd, args, cwd) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, CI: '1', NO_COLOR: '1', VERCEL_TELEMETRY_DISABLED: '1', NO_UPDATE_NOTIFIER: '1' },
   });
-  const name = tilde(cmd).split('/').pop();
+  const name = basename(cmd);
   if (r.error) return { ok: false, out: '', reason: r.error.code === 'ETIMEDOUT' ? `${name} timed out` : `${name} could not run: ${r.error.message}` };
   if (r.status !== 0) return { ok: false, out: '', err: r.stderr, reason: `${name} failed: ${failureLine(r.stderr) || `exit ${r.status}`}` };
   return { ok: true, out: r.stdout, err: r.stderr, reason: null };
@@ -39,7 +42,7 @@ function findExecutable(name, env) {
   const override = env[`${name.toUpperCase()}_BIN`];
   if (override) return existsSync(override) ? override : null;
   const home = env.HOME || homedir();
-  const dirs = [...String(env.PATH || '').split(':'), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const dirs = [...String(env.PATH || '').split(delimiter), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   const cached = (() => {
     try {
       const root = join(home, '.npm/_npx');
@@ -156,7 +159,7 @@ function listVercel(project, target, ctx) {
   return { names, error: null };
 }
 
-const ghShown = (ctx) => (ctx.gh.includes('/') ? tilde(ctx.gh) : ctx.gh);
+const ghShown = (ctx) => (/[\\/]/.test(ctx.gh) ? tilde(ctx.gh) : ctx.gh);
 
 /** One row per `where` kind: how to parse it, whether it needs the network, how to list names, and the command that adds one. */
 const KINDS = {

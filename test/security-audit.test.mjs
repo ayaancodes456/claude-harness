@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { diffFiles } from '../gate/security-audit.mjs';
 
+// A PATH with git and no claude. '/usr/bin:/bin' is a POSIX PATH; on Windows git.exe lives elsewhere.
+const GIT_ONLY_PATH = process.platform === 'win32' ? process.env.PATH.split(delimiter).find((d) => existsSync(join(d, 'git.exe'))) : '/usr/bin:/bin';
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const SCRIPT = join(ROOT, 'gate', 'security-audit.mjs');
 const GIT_ENV = {
@@ -138,7 +140,7 @@ describe('security-audit gate', () => {
     const r = spawnSync(process.execPath, [SCRIPT], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, CLAUDE_BIN: join(dir, 'missing'), CLAUDE_CODE_EXECPATH: '', PATH: '/usr/bin:/bin', HOME: dir },
+      env: { ...process.env, CLAUDE_BIN: join(dir, 'missing'), CLAUDE_CODE_EXECPATH: '', PATH: GIT_ONLY_PATH, HOME: dir },
     });
     assert.equal(r.status, 2);
     assert.match(r.stderr, /no claude binary/);
