@@ -1401,3 +1401,19 @@ describe('Git Bash folder words on Windows', { skip: process.platform !== 'win32
     assert.deepEqual(folders('cd sub && git push', 'C:\\work').seen, ['C:\\work\\sub']);
   });
 });
+
+describe('command names on Windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  // gh.exe and GIT once passed every rule: the wall compared the name as written.
+  test('case and a .exe, .cmd, .bat or .com ending do not hide gh or git', () => {
+    for (const cmd of ['GIT push upstream main', 'git.exe push upstream main', 'Git.Cmd push upstream main', '"/c/Program Files/Git/cmd/git.exe" push upstream main', 'SUDO git push upstream main']) {
+      assert.match(decide(cmd, repo) ?? '', /upstream/, cmd);
+    }
+    assert.match(decide('gh.exe pr list', repo) ?? '', /-R/);
+    assert.match(decide('GH.EXE pr merge 5', repo) ?? '', /-R|pr-check/);
+    assert.match(decide('Vercel.cmd deploy --prod', join(tmp, 'plain')) ?? '', /production|project/);
+  });
+  test('the same names still pass where the command is allowed', () => {
+    assert.equal(decide('GIT push origin main', repo), null);
+    assert.equal(decide(`gh.exe pr list -R ${MINE}`, repo), null);
+  });
+});

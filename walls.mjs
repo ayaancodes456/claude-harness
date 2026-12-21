@@ -25,6 +25,11 @@ const HARNESS = dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
 // Git Bash sets HOME on Windows, and tests set it everywhere; homedir() ignores it on Windows.
 const homeDir = () => process.env.HOME || homedir();
+/** The program a command word runs: its last path part; on Windows also lower case, without .exe, .cmd, .bat or .com. */
+export const commandName = (word) => {
+  const name = basename(word);
+  return WIN ? name.toLowerCase().replace(/\.(exe|cmd|bat|com)$/, '') : name;
+};
 
 // cos.mjs is loaded inside try/catch so a failure there can only break the go-live check (which then fails closed), never every wall.
 let loadRegistry = null;
@@ -259,7 +264,7 @@ function unwrap(words) {
       i++;
       continue;
     }
-    if (basename(w) === 'node') {
+    if (commandName(w) === 'node') {
       // `node [options] .../queue.mjs run [--] cmd`: the command after it is what runs.
       let j = i + 1;
       while (j < i + 7 && j < words.length && !(/(^|\/)queue\.mjs$/.test(words[j]) && words[j + 1] === 'run')) j++;
@@ -268,23 +273,24 @@ function unwrap(words) {
         continue;
       }
     }
-    const valued = WRAPPERS[basename(w)];
+    const wrapper = commandName(w);
+    const valued = Object.hasOwn(WRAPPERS, wrapper) ? WRAPPERS[wrapper] : null;
     if (!valued) break;
-    if (['xargs', 'parallel'].includes(basename(w))) xargs = true;
+    if (['xargs', 'parallel'].includes(wrapper)) xargs = true;
     for (i++; i < words.length && words[i].startsWith('-'); i++) {
-      const isEnvSudo = ['env', 'sudo'].includes(basename(w));
+      const isEnvSudo = ['env', 'sudo'].includes(wrapper);
       const attached = words[i].match(/^--chdir=(.*)$/) ?? (isEnvSudo ? words[i].match(/^-[CD](.+)$/) : null);
       if (attached && isEnvSudo) chdir = attached[1];
-      if (['script', 'flock'].includes(basename(w)) && words[i] === '-c') {
+      if (['script', 'flock'].includes(wrapper) && words[i] === '-c') {
         inner = words[++i] ?? null;
         continue;
       }
       if (!valued.includes(words[i])) continue;
-      if (['env', 'sudo'].includes(basename(w)) && ['-C', '--chdir', '-D'].includes(words[i]) && !(basename(w) === 'sudo' && words[i] === '-C')) chdir = words[i + 1] ?? '';
+      if (['env', 'sudo'].includes(wrapper) && ['-C', '--chdir', '-D'].includes(words[i]) && !(wrapper === 'sudo' && words[i] === '-C')) chdir = words[i + 1] ?? '';
       i++;
     }
-    if (['timeout', 'script', 'flock'].includes(basename(w))) i++;
-    if (basename(w) === 'flock' && words[i] === '-c') {
+    if (['timeout', 'script', 'flock'].includes(wrapper)) i++;
+    if (wrapper === 'flock' && words[i] === '-c') {
       inner = words[i + 1] ?? null;
       i += 2;
     }
@@ -874,7 +880,7 @@ const runnerVerb = (args) => {
 };
 const RUNNER_CHDIR = /^(-C|--dir|--prefix|--cwd|--filter|-F|--workspace|-w|--workspaces|-r|--recursive|-A|--all)(=|$)/;
 const MONOREPO_TOOLS = new Set(['workspace', 'workspaces', 'turbo', 'nx', 'lerna', 'foreach']);
-const isVercelBin = (w) => /^(vercel|vc)$/i.test(basename(w).replace(/@[^/]*$/, ''));
+const isVercelBin = (w) => /^(vercel|vc)$/i.test(commandName(w.replace(/@[^/]*$/, '')));
 
 const VERCEL_NO_PROJECT = 'creating a Vercel project is the owner\'s step; the owner creates it and turns on Deployment Protection';
 
@@ -1305,7 +1311,7 @@ function stdinShell(command) {
   if (!/(^|[^\w-])(vercel|vc)(?![\w-])/i.test(flat)) return false;
   if (/(^|[\s;&|])(eval|source)\s+["']?(\$\(|`)[^)`]*(^|[^\w-])(vercel|vc)(?![\w-])/i.test(command) || /(^|[\s;&|])(source|\.)\s+<\(/.test(flat) || />(?=\()[^)]*(^|[\s;&|/(])(sh|bash|zsh|dash|ksh|csh|tcsh|fish)(?![\w-])/.test(flat)) return true;
   const shell = (stage) => {
-    const words = stage.split(/[;&\n]/)[0].replace(/[(){}]/g, ' ').replace(/[<>]\S*/g, ' ').trim().split(/\s+/).map((w) => w.replace(/^.*\//, ''));
+    const words = stage.split(/[;&\n]/)[0].replace(/[(){}]/g, ' ').replace(/[<>]\S*/g, ' ').trim().split(/\s+/).map(commandName);
     if (SHELL_NAME.test(words[0])) return true;
     if (/^(xargs|parallel)$/.test(words[0]) && words.some((w) => /^(vercel|vc)$/i.test(w))) return true;
     return STDIN_WRAPPERS.test(words[0]) && words.some((w) => SHELL_NAME.test(w));
@@ -1315,7 +1321,7 @@ function stdinShell(command) {
   return /(^|[\s;&|(])(sh|bash|zsh|dash|ksh|csh|tcsh|fish)(\s+[^\s;&|<>]+)*?\s*\d*(<<|<\s*<?\()/.test(flat);
 }
 
-const isGitBin = (w) => /^(gh|git)$/i.test(basename(w));
+const isGitBin = (w) => /^(gh|git)$/i.test(commandName(w));
 // A command word that is wholly a substitution or default naming gh or git: `$(which gh)`, `${G:-git}`.
 const substitutesGit = (word) => /^(\$\(|\$\{|`)[\s\S]*[)}`]$/.test(word) && /(^|[^\w.])(gh|git)(?![\w.-])/i.test(word);
 
@@ -1400,13 +1406,14 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
-    // A command "name" with a space in it is a command line passed whole (`watch 'vercel --prod'`).
+    // A command "name" with a space in it is a command line passed whole (`watch 'vercel --prod'`), or a
+    // program path with a space (`"/c/Program Files/Git/cmd/git.exe"`), which the checks below read.
     if (/\s/.test(words[0]) && depth < 3) {
       const nested = decide(words.join(' '), here, deps, depth + 1, env);
       if (nested) return nested;
-      continue;
+      if (/\s/.test(commandName(words[0]))) continue;
     }
-    const name = basename(words[0]);
+    const name = commandName(words[0]);
     const args = words.slice(1);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
