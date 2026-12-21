@@ -631,8 +631,8 @@ function checkSecretRead(name, word0, args) {
   return file === undefined ? null : secretRead(`${basename(word0)} ${file}`, file);
 }
 
-// Rule 9's reason for this line. It is given only when no other wall denies the line, whose reason says more.
-let lineSecret = null;
+// The first rule 8 or rule 9 reason on this line. It is given only when no other wall denies the line, whose reason says more.
+let lineLate = null;
 const secretRead = (what, file) => `Rule 9: \`${what}\` prints the secret env file ${basename(file)} into the chat log, where its keys can leak. Read \`.env.example\` for the variable names, or pass the file to the program that needs it (\`--env-file\`, \`source\`). ${OWNER_RUNS_IT}`;
 
 // ---- git aliases ----
@@ -1611,7 +1611,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineSawOther = false;
     lineText = command;
     lineAliases = new Map();
-    lineSecret = null;
+    lineLate = null;
   }
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
   // backslashes are dropped first (`VERCEL_PROJ''ECT_ID`); `export $(...)` and `set -a` can set it without naming it.
@@ -1627,7 +1627,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const inputs = [];
   const commands = splitCommands(command, inputs);
   const secretInput = inputs.find(isSecretEnvFile);
-  if (secretInput !== undefined) lineSecret ??= secretRead(`< ${secretInput}`, secretInput);
+  if (secretInput !== undefined) lineLate ??= secretRead(`< ${secretInput}`, secretInput);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
       saved.push(dir);
@@ -1658,7 +1658,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     const name = commandName(words[0]);
     const args = words.slice(1);
-    lineSecret ??= checkSecretRead(name, words[0], args);
+    lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
     if (name === 'popd') {
@@ -1797,12 +1797,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
     // xargs adds words the wall can't see: count them as one more path.
-    const discard = checkDiscard(sub, unwrapped.xargs ? [...rest, '<xargs input>'] : rest, gitDir, deps);
-    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? discard ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
+    lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, '<xargs input>'] : rest, gitDir, deps);
+    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
   }
-  return depth === 0 ? lineSecret : null;
+  return depth === 0 ? lineLate : null;
 }
 
 /** Reads the hook input, prints a deny decision when a wall applies. Never throws. */
