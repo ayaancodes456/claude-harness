@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
+import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
 import { DEFAULT_APPROVAL, RISKY_LINES, resolveApproval, reviewClean, reviewOfHead, riskOf, tierOf } from './pr-policy.mjs';
 
 export { RISKY_LINES, riskOf };
@@ -165,10 +166,10 @@ const succeeded = (c) => String(c?.conclusion ?? c?.state ?? '').toUpperCase() =
 
 /**
  * @param {{body?: string, files?: ({path?: string} | string)[], statusCheckRollup?: object[]}} pr as `gh pr view --json body,files,statusCheckRollup` returns it
- * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean}} [opts] publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose harness-review comments count; harnessRepo: the PR is in the harness's own repo
+ * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose harness-review comments count; harnessRepo: the PR is in the harness's own repo
  * @returns {{ok: boolean, lines: {name: string, status: 'pass' | 'FAIL' | 'FLAG' | 'n/a', note: string}[]}}
  */
-export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false } = {}) {
+export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, requiredChecks = [] } = {}) {
   const body = typeof pr?.body === 'string' ? pr.body : '';
   const lines = [];
   const add = (name, status, note) => lines.push({ name, status, note });
@@ -186,6 +187,18 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
     add('checks', 'FAIL', parts.join('; '));
   } else if (!rollup.some(succeeded) && !allowNoChecks) add('checks', 'FAIL', 'no check actually succeeded (all neutral or skipped); missing is not a pass');
   else add('checks', 'pass', `${rollup.length}/${rollup.length} completed and successful (neutral/skipped count as in status)`);
+
+  // Named CI jobs must have run and passed; a green CodeQL run alone does not stand in for them. --allow-no-checks does not waive these.
+  if (!requiredChecks.length) add('required-checks', 'n/a', 'no required checks named for this project in projects.json');
+  else {
+    const states = requiredCheckStates(requiredChecks, rollup);
+    const bad = states.filter((s) => s.state !== 'ok');
+    const hard = bad.filter((s) => !s.waived);
+    const say = (s) => `required check "${s.name}" ${s.state === 'missing' ? 'did not run' : s.state === 'pending' ? 'has not finished' : s.state === 'skipped' ? 'was skipped' : 'failed'}`;
+    if (hard.length) add('required-checks', 'FAIL', hard.map(say).join('; '));
+    else if (bad.length) add('required-checks', 'FLAG', bad.map((s) => `${say(s)}; waived: ${s.waived}`).join('; '));
+    else add('required-checks', 'pass', `${states.map((s) => s.name).join(', ')} ran and passed${states.filter((s) => s.waived).map((s) => `; the waiver for ${s.name} can go: it ran and passed`).join('')}`);
+  }
 
   const ledger = checkLedger(body);
   const noSection = ledger.problems.some((p) => /No "## Asked vs delivered" section/.test(p));
@@ -329,6 +342,7 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
   const p = projects.find((x) => (x.repos ?? []).some((r) => String(r).toLowerCase() === want));
   return {
     approval: resolveApproval(p?.approval),
+    requiredChecks: resolveRequiredChecks(p?.requiredChecks),
     trusted: want.includes('/') ? [want.split('/')[0]] : [],
     harnessRepo: !!harnessOrigin && harnessOrigin.toLowerCase() === want,
   };

@@ -132,6 +132,12 @@ repo owner's login (`cos.mjs pr-marker`, review markers signed with a per-instal
 key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands away from; any session on this Mac can still run pr-marker); a
 review counts for its own commit, and with no key nothing auto-merges.
 
+`pr-check` prints a `required-checks` line. A project names its CI jobs in
+`requiredChecks` in `projects.json` (`resolveRequiredChecks` in
+`H/required-checks.mjs`). A named job that is missing, skipped or not passed fails
+the line. An entry with `waived: "<reason>"` only flags it. `--allow-no-checks`
+does not waive it.
+
 `pr-check` prints `tier` and `auto-merge`. A project may tighten auto-merge
 with `approval` in `projects.json` (`resolveApproval` in `H/pr-policy.mjs`
 reads it). The steward merges only through
