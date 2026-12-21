@@ -1,4 +1,5 @@
 import os
+import sys
 
 from app.core.security import get_password_hash, verify_password
 from app.db.session import SessionLocal
@@ -6,13 +7,16 @@ from app.models.user import User
 
 email = os.environ["AKER_LOGIN_EMAIL"].strip().lower()
 password = os.environ["AKER_LOGIN_PASSWORD"]
+name = "Verify Agent"
 wanted = {"status": "approved", "is_active": True, "is_superuser": True}
 
 db = SessionLocal()
 user = db.query(User).filter(User.email == email).first()
+if user is not None and user.full_name != name:
+    sys.exit(f"refusing: {email} exists and is not named {name!r}, so aker-verify did not make it")
 created = user is None
 if created:
-    user = User(email=email, username=email.split("@")[0], full_name="Verify Agent")
+    user = User(email=email, username=email.split("@")[0], full_name=name)
     db.add(user)
 
 changed = created

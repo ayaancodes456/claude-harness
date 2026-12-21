@@ -15,6 +15,7 @@ function agentLogin() {
   const email = section.match(/^- email: (\S+)/m)?.[1];
   const password = section.match(/^- password: (\S+)/m)?.[1];
   if (!email || !password) throw new Error(`${LOGINS} has no "- email:" and "- password:" lines under "## Agent login"`);
+  if (!email.endsWith('@example.com')) throw new Error(`refusing: the agent login must use an @example.com address, not ${email}`);
   return { email, password };
 }
 
@@ -30,9 +31,9 @@ function inspect(name) {
   return { name, env, port, mount, cmd, state: info.State.Status };
 }
 
-async function health(url) {
+async function health(url, ms) {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(60000) });
+    const r = await fetch(url, { signal: AbortSignal.timeout(ms) });
     return r.ok ? 'ok' : `HTTP ${r.status}`;
   } catch (e) {
     return `down (${e.cause?.code ?? e.name})`;
@@ -67,14 +68,14 @@ async function doctor() {
     const db = isLocalDb(b.env.MYSQL_SERVER) ? `local ${b.env.MYSQL_SERVER}/${b.env.MYSQL_DATABASE}` : `SHARED DB ${b.env.MYSQL_SERVER || '?'} (not a running container: no account changes)`;
     const until = b.env.LOCAL_PASSWORD_LOGIN_EXPIRES_AT || 'no end date set';
     const login = b.env.LOCAL_PASSWORD_LOGIN_ENABLED === 'true' ? `password login on (ends ${until})` : 'password login OFF';
-    const h = b.port ? await health(`http://127.0.0.1:${b.port}/api/health`) : 'no host port';
+    const h = b.port ? await health(`http://127.0.0.1:${b.port}/api/health`, 5000) : 'no host port';
     console.log(`  ${b.name}  :${b.port ?? '-'}  ${db}  ${login}  health ${h}\n    code: ${b.mount ?? '?'}`);
   }
 
   console.log('\nFrontends (next dev on ports 3000-3999):');
   const fronts = devServers();
   if (!fronts.length) console.log('  none');
-  for (const f of fronts) console.log(`  :${f.port}  ${f.folder}  /api/health ${await health(`http://127.0.0.1:${f.port}/api/health`)}`);
+  for (const f of fronts) console.log(`  :${f.port}  ${f.folder}  /api/health ${await health(`http://127.0.0.1:${f.port}/api/health`, 60000)}`);
 
   const compose = out('docker', ['ps', '-a', '--filter', 'name=aker-ai-platform-backend-1', '--filter', 'name=aker-ai-platform-frontend-1', '--format', '{{.Names}}: {{.Status}}']).trim();
   console.log(`\nCompose dev stack (shared remote DB): ${compose ? compose.replace(/\n/g, '; ') : 'not created'}`);

@@ -85,7 +85,7 @@ Copy the settings of a running local backend, then mount your worktree:
 
 ```
 docker inspect noi-val-backend --format '{{range .Config.Env}}{{println .}}{{end}}' > <scratchpad>/<slug>.env
-docker run -d --name <slug>-backend --network fsgen-net --env-file <scratchpad>/<slug>.env -v <worktree>\backend:/app -p <port>:8000 guides-backend-dev:local sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+docker run -d --name <slug>-backend --network fsgen-net --env-file <scratchpad>/<slug>.env -v <worktree>\backend:/app -p 127.0.0.1:<port>:8000 guides-backend-dev:local sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000"
 ```
 
 - Delete the env file at once. It holds secrets.
@@ -108,7 +108,8 @@ Never run a bare `docker compose up -d`: it starts the wrong stack.
 1. Make or repair the agent login on the backend behind your frontend:
    `aker-stack ensure-login <backend container>`. It prints `created`,
    `repaired` or `unchanged`. It refuses a shared database, a container that
-   is not a backend, and a backend with password login off.
+   is not a backend, and a backend with password login off. It changes only
+   an `@example.com` account named "Verify Agent", which it made.
 2. Read the email and password under "Agent login" in
    `C:\Users\ayaan\Desktop\aker-work\local-stack\LOGINS.md`.
 3. In the browser pane, open
@@ -130,6 +131,10 @@ Use the host `verify.localhost`, never `127.0.0.1` or plain `localhost`:
 
 If the right password gives "Incorrect email/username or password.", the
 frontend uses a different backend. Run `ensure-login` on that backend.
+"Password fallback is unavailable." means the backend's
+`LOCAL_PASSWORD_LOGIN_ALLOWED_IPS` does not include your address. A code
+prompt means `LOCAL_PASSWORD_LOGIN_TOTP_REQUIRED` is on. Ask the owner for
+either one.
 
 ## Drive
 
