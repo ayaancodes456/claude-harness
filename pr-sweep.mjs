@@ -3,7 +3,7 @@
 // runs the reviewers and fixers, then merges only PRs whose pr-check shows "auto-merge: pass - ELIGIBLE", through walls.mjs.
 //
 //   cos.mjs pr-sweep [--json] [--project <id>] [--registry projects.json] [--fixture <file>]
-//   cos.mjs pr-marker review --commit <sha> --base <branch> --verdict pass|findings --scope pass|fail --reviewer <model>
+//   cos.mjs pr-marker review --record <file.json>   (the record names commit, base, verdict, scope and reviewer)
 //   cos.mjs pr-marker steward --commit <sha> --try <n>
 //
 // Actions: review (latest commit has no review), fix (failing checks, conflicts or review findings; max 3 tries),
@@ -15,6 +15,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluatePr, ghFetchPr, policyFor, repoFromRemote, checkState, publicBaseOf } from './cos-tools.mjs';
+import { loadRecord, writeBlock } from './review-record.mjs';
 import { MAX_TRIES, reviewClean, reviewMarker, reviewOfHead, riskOf, stewardMarker, stewardTries } from './pr-policy.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -180,17 +181,19 @@ export function runSweep(args, { out = console.log, err = console.error } = {}) 
   }
 }
 
-/** `cos.mjs pr-marker review|steward ...` prints the comment's first line. */
+/** `cos.mjs pr-marker review|steward ...` prints the comment's first line; review then prints the record block. */
 export function runMarker(args, { out = console.log, err = console.error } = {}) {
   try {
     const [kind, ...rest] = args;
     const f = {};
     for (let i = 0; i < rest.length; i += 2) f[String(rest[i]).replace(/^--/, '')] = rest[i + 1];
-    if (!/^[0-9a-f]{40}$/i.test(f.commit ?? '')) throw new Error('--commit must be the full 40-character sha');
     if (kind === 'review') {
-      if (!f.base || !['pass', 'findings'].includes(f.verdict) || !['pass', 'fail'].includes(f.scope) || !f.reviewer) throw new Error('review needs --base <branch> --verdict pass|findings --scope pass|fail --reviewer <model>');
-      out(reviewMarker(f));
+      if (!f.record) throw new Error('review needs --record <file.json> (write the record, check it with cos.mjs review-record)');
+      const record = loadRecord(f.record);
+      out(reviewMarker(record));
+      out(writeBlock(record));
     } else if (kind === 'steward') {
+      if (!/^[0-9a-f]{40}$/i.test(f.commit ?? '')) throw new Error('--commit must be the full 40-character sha');
       if (!/^\d+$/.test(f.try ?? '')) throw new Error('steward needs --try <n>');
       out(stewardMarker(f));
     } else throw new Error('usage: pr-marker review|steward ...');

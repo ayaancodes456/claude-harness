@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { writeBlock } from '../review-record.mjs';
 import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, workerModel } from '../cos-tools.mjs';
 
 const COS = fileURLToPath(new URL('../cos.mjs', import.meta.url));
@@ -44,7 +45,10 @@ Phone screenshots at 375 and 390 are attached.
 const LIST_REVIEW = /^- \[x\] Independent review:.*$/m;
 const withoutListReview = (body) => body.replace(LIST_REVIEW, '');
 const OK_CHECKS = [{ name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }, { context: 'vercel', state: 'SUCCESS' }];
-const good = (over = {}) => ({ body: BODY, files: [{ path: 'app/page.tsx' }], statusCheckRollup: OK_CHECKS, ...over });
+// A passing typed review record for the head sits in a comment, so a body override keeps it.
+const HEAD = 'a'.repeat(40);
+const RECORD = { version: 1, commit: HEAD, base: 'main', reviewer: 'opus', covers: ['correctness', 'scope', 'security'], verdict: 'pass', scope: 'pass', findings: [] };
+const good = (over = {}) => ({ body: BODY, files: [{ path: 'app/page.tsx' }], statusCheckRollup: OK_CHECKS, headRefOid: HEAD, comments: [{ author: { login: 'me' }, body: writeBlock(RECORD) }], ...over });
 const failing = (r, name) => r.lines.find((l) => l.name === name && l.status === 'FAIL');
 
 describe('pr-check', () => {
@@ -57,16 +61,16 @@ describe('pr-check', () => {
     assert.match(riskOf({ additions: 327, deletions: 1 }, ['app/status/page.tsx']), /328 changed lines/);
     for (const f of ['db/migrations/0042.sql', 'lib/billing.ts', 'mc/merge.mjs', 'lib/delete-account.ts']) assert.ok(riskOf({}, [f]), f);
     assert.equal(line(evaluatePr(good({ body: sonnet })), 'review-model').status, 'n/a', 'small and safe: Sonnet is enough');
-    const auth = evaluatePr(good({ body: sonnet, additions: 27, deletions: 1, files: [{ path: 'lib/auth-actions.ts' }] }));
+    const auth = evaluatePr(good({ comments: [], body: sonnet, additions: 27, deletions: 1, files: [{ path: 'lib/auth-actions.ts' }] }));
     assert.ok(failing(auth, 'review-model'));
     assert.match(line(auth, 'review-model').note, /Opus/, 'the error names the fix');
     assert.equal(line(evaluatePr(good({ additions: 400 })), 'review-model').status, 'pass', 'an Opus review line passes it');
     const scopeOnly = sonnet.replace('(scope reviewer subagent, sonnet)', '(scope reviewer subagent, opus)');
-    assert.ok(failing(evaluatePr(good({ body: scopeOnly, additions: 400 })), 'review-model'), 'an Opus scope review is not the code review');
+    assert.ok(failing(evaluatePr(good({ comments: [], body: scopeOnly, additions: 400 })), 'review-model'), 'an Opus scope review is not the code review');
     const sameLine = sonnet.replace(/^Code review:.*$/m, 'Reviewers: thermo-nuclear subagent (Sonnet); Scope review: pass (scope subagent, Opus)');
-    assert.ok(failing(evaluatePr(good({ body: sameLine, additions: 400 })), 'review-model'), 'an Opus scope verdict on the code review line does not count');
+    assert.ok(failing(evaluatePr(good({ comments: [], body: sameLine, additions: 400 })), 'review-model'), 'an Opus scope verdict on the code review line does not count');
     const outOfUsage = sonnet.replace(/^Code review:.*$/m, 'Independent review: Sonnet subagent (Opus was out of usage)');
-    assert.ok(failing(evaluatePr(good({ body: outOfUsage, additions: 400 })), 'review-model'), '"Opus was out of usage" is not an Opus review');
+    assert.ok(failing(evaluatePr(good({ comments: [], body: outOfUsage, additions: 400 })), 'review-model'), '"Opus was out of usage" is not an Opus review');
     for (const ok of ['Independent review: Opus, which is thorough', 'Reviewed by Opus - not blocking', 'Scope review: pass (x, Sonnet); Code review: Opus subagent']) {
       assert.equal(line(evaluatePr(good({ body: sonnet.replace(/^Code review:.*$/m, ok), additions: 400 })), 'review-model').status, 'pass', ok);
     }
@@ -128,7 +132,7 @@ describe('pr-check', () => {
   });
 
   test('fails when no reviewer or no Security audit line', () => {
-    assert.ok(failing(evaluatePr(good({ body: withoutListReview(BODY.replace(/^Code review:.*$/m, '')) })), 'reviewer'));
+    assert.ok(failing(evaluatePr(good({ comments: [], body: withoutListReview(BODY.replace(/^Code review:.*$/m, '')) })), 'reviewer'));
     assert.ok(failing(evaluatePr(good({ body: BODY.replace(/^Security audit:.*$/m, '') })), 'security-audit'));
   });
 
@@ -157,7 +161,7 @@ describe('pr-check', () => {
 
   test('negated reviewer lines do not count', () => {
     for (const line of ['Code review: none ran, Opus reviewer pending.', 'Reviewed by Opus: not reviewed yet.', 'No review by a subagent.', 'Independent review (Opus) pending', 'Review: waiting on a different model']) {
-      assert.ok(failing(evaluatePr(good({ body: withoutListReview(BODY.replace(/^Code review:.*$/m, line)) })), 'reviewer'), line);
+      assert.ok(failing(evaluatePr(good({ comments: [], body: withoutListReview(BODY.replace(/^Code review:.*$/m, line)) })), 'reviewer'), line);
     }
     assert.equal(evaluatePr(good({ body: BODY.replace(/^Code review:.*$/m, 'Code review: Opus subagent, no findings.') })).ok, true);
   });
@@ -165,7 +169,7 @@ describe('pr-check', () => {
   test('a line that only names the scope review is not the independent code review', () => {
     for (const line of ['Reviewers: scope review by Opus', 'Scope review by Opus subagent', 'Reviewers: scope reviewer (sonnet)']) {
       const body = withoutListReview(BODY.replace(/^Code review:.*$/m, line).replace(/^Scope review:.*$/m, ''));
-      assert.ok(failing(evaluatePr(good({ body })), 'reviewer'), line);
+      assert.ok(failing(evaluatePr(good({ comments: [], body })), 'reviewer'), line);
     }
     const both = BODY.replace(/^Code review:.*$/m, 'Reviewers: code review by Opus subagent; scope review by Sonnet');
     assert.equal(evaluatePr(good({ body: both })).lines.find((l) => l.name === 'reviewer').status, 'pass');
