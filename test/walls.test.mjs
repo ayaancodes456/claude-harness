@@ -1343,6 +1343,18 @@ describe('git push to a public branch', () => {
     runs('git -c alias.p=push p origin feature');
     runs('git -c alias.st=status st');
   });
+  test('PowerShell: an assignment before the push, or a Set-Location before it, does not hide it', () => {
+    checkout('feature');
+    const ps = (cmd, cwd = live) => viaPs(cmd, cwd, { ...realDeps, registry: () => [project()] });
+    for (const cmd of ['$null = git push origin main', '$r = git push origin main', '$r=git push origin main', '$r += git push origin main', '[string]$r = git push origin main']) {
+      assert.match(ps(cmd) ?? '', /HARNESS_OWNER_PUSH=1/, cmd);
+    }
+    const outside = join(tmp, 'plain');
+    for (const cmd of [`Set-Location ${live}; git push origin main`, `sl ${live}; git push origin HEAD:main`, `Push-Location ${live}; git push origin main`, `set-location -Path ${live}; git push origin main`, `Set-Location -LiteralPath:${live}; git push origin main`, `chdir ${live}; git push origin main`]) {
+      assert.match(ps(cmd, outside) ?? '', /HARNESS_OWNER_PUSH=1/, cmd);
+    }
+    assert.equal(ps(`Set-Location ${live}; git push origin feature`, outside), null);
+  });
   test('checking out an existing branch again before a bare push runs', () => {
     checkout('main');
     sh(live, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x');
@@ -1614,5 +1626,37 @@ describe('must stay allowed (the design list, both tools)', () => {
     for (const cmd of [...BOTH, 'Get-ChildItem', 'Get-Content README.md | Select-Object -First 5', "$env:FOO = 'x'; node script.mjs", "git commit -m @'\nTidy the tree\n\ngit clean -fd\ngit reset --hard\n'@", 'git commit -m @"\nRead .env.example\ncat .env\n"@']) {
       assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
     }
+  });
+});
+
+describe('the walls review fixes', () => {
+  const noPrCheck = { ...ruleDeps, prCheck: () => ({ code: 1, out: 'FAIL checks are not green' }) };
+  test('PowerShell: an assignment target before a command does not hide the command', () => {
+    for (const cmd of ['$r = git reset --hard', '$null = git reset --hard', '$r=git reset --hard', '$r += git reset --hard', '[string]$r = git reset --hard', '[System.Collections.Generic.List[string]]$r = git reset --hard', '$a, $b = git reset --hard', '$env:X = git reset --hard', '$script:x = git reset --hard', '${x} = git reset --hard', '$h.key = git reset --hard', '$x ??= git reset --hard', '$x = & git reset --hard', 'git status; $r = git reset --hard', 'if ($true) { $r = git reset --hard }']) {
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    assert.match(viaPs('$r = Get-Content .env', repo, ruleDeps) ?? '', RULE9);
+    assert.match(viaPs('$r = git push upstream main') ?? '', /upstream/);
+    assert.match(viaPs(`$pr = gh pr create -R someone/else --fill`) ?? '', /someone\/else/);
+    for (const cmd of [`$r = gh pr merge 1 -R ${MINE} --squash`, `$r=gh pr merge 1 -R ${MINE}`, `[string]$r = gh pr merge 1 -R ${MINE}`]) {
+      assert.ok(viaPs(cmd, repo, noPrCheck), cmd);
+    }
+  });
+  test('PowerShell: an assignment of a value is not a command', () => {
+    for (const cmd of ["$msg = 'git clean -fd'", '$msg = "git reset --hard"', '$env:FOO = "bar"', '$x = 5', '$x = -1', '$x = $true', '$files = Get-ChildItem', 'foreach ($f in $files) { git status }', 'if ($x -eq 1) { git status }', '$h = @{ a = 1; b = \'git reset --hard\' }', '@{ a = 1 }', 'git status 2>&1', "$m = @'\ngit clean -fd\n'@", 'git checkout main | Out-Null', '& git status', 'Get-ChildItem C:\\Users\\x | Select-Object Name']) {
+      assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+    }
+  });
+  test('Set-Location, sl, chdir, Push-Location and Pop-Location move the folder like cd, pushd and popd', () => {
+    const outside = join(tmp, 'plain');
+    // The test repo has a sub/ folder and no commits, so `sub` there is a path and not a ref.
+    for (const cmd of [`Set-Location ${repo}; git checkout sub`, `sl ${repo}; git checkout sub`, `SET-LOCATION -Path ${repo}; git checkout sub`, `Push-Location -LiteralPath ${repo}; git checkout sub`, `chdir ${repo}; git checkout sub`]) {
+      assert.match(viaPs(cmd, outside) ?? '', RULE8, cmd);
+    }
+    assert.match(viaBash(`cd ${repo} && git checkout sub`, outside) ?? '', RULE8);
+    assert.equal(viaPs(`Set-Location ${repo}; gh pr view 1 -R ${MINE}`, outside), null);
+    assert.match(viaPs(`Set-Location ${repo}; gh pr view 1 -R someone/else`, outside) ?? '', /someone\/else/);
+    assert.equal(viaPs(`Push-Location ${repo}; Pop-Location; git checkout sub`, outside), viaBash(`pushd ${repo}; popd; git checkout sub`, outside));
+    assert.equal(viaPs(`Set-Location ${repo}; git checkout main`, outside), null);
   });
 });
