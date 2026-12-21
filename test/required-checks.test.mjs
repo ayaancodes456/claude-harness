@@ -169,6 +169,16 @@ describe('pr-check wiring', () => {
   test('the repo match ignores case, and the project key reaches the line', () => {
     assert.deepEqual(policyFor('acme/app', registry({ requiredChecks: ['x'] })).requiredChecks, [{ name: 'x', waived: null }]);
   });
+  test('no registry file is no policy; a registry that is not JSON stops pr-check', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reg-'));
+    assert.deepEqual(policyFor('acme/app', join(dir, 'absent.json')).requiredChecks, []);
+    const broken = join(dir, 'projects.json');
+    writeFileSync(broken, '{ "projects": [');
+    const { code, text, errs } = check(broken);
+    assert.equal(code, 2);
+    assert.equal(text, '');
+    assert.match(errs, /projects\.json can't be read/);
+  });
   test('waived "Test Services" on an Acme rollup: FLAG, and pr-check does not fail for it', () => {
     const { code, text } = check(registry({ requiredChecks: [{ name: 'Test Services', waived: 'CI disabled' }] }));
     assert.match(text, /required-checks[^\n]*FLAG/);

@@ -194,7 +194,8 @@ describe('pr-check review-record line', () => {
   test('writeBlock refuses a block over 60,000 characters', () => {
     const big = rec({ verdict: 'findings', findings: Array.from({ length: 20 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) });
     assert.throws(() => writeBlock(big), /shorten the finding texts/);
-    writeBlock(rec({ verdict: 'findings', findings: Array.from({ length: 10 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) }));
+    assert.throws(() => writeBlock(rec({ verdict: 'findings', findings: Array.from({ length: 10 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) })), /shorten the finding texts/);
+    writeBlock(rec({ verdict: 'findings', findings: Array.from({ length: 5 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) }));
   });
 
   test('evaluatePr: a missing record is a FLAG and ok stays true; the record is not the reviewer line', () => {
