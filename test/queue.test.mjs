@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { QueueTimeout, status, withSlot } from "../gate/queue.mjs";
 
 // The gate runs this suite inside a queue slot, which sets the flag; these tests need it unset.
@@ -12,7 +13,7 @@ delete process.env.HARNESS_QUEUE_HELD;
 const tmp = () => mkdtempSync(join(tmpdir(), "queue-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = { pollMs: 5, onWait() {} };
-const CLI = new URL("../gate/queue.mjs", import.meta.url).pathname;
+const CLI = fileURLToPath(new URL("../gate/queue.mjs", import.meta.url));
 
 test("FIFO order with one slot", async () => {
   const stateDir = tmp();
