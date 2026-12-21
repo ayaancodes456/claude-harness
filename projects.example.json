@@ -7,6 +7,13 @@
       "checkouts": [
         "~/Projects/recipe-box"
       ],
+      "repos": [
+        "you/recipe-box"
+      ],
+      "requiredChecks": [
+        "test",
+        { "name": "visual-tests", "waived": "the visual CI job is off until the runner is fixed" }
+      ],
       "aliases": [
         "recipe box"
       ],
