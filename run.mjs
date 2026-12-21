@@ -110,7 +110,7 @@ export function resolveCommand(cmd, env = process.env) {
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
 
 /** One argument for a .cmd command line: quoted the way the C runtime reads it back, then caret-escaped for cmd.exe twice. */
-export function cmdArg(arg) {
+function cmdArg(arg) {
   let s = String(arg);
   s = s.replace(/(\\*)"/g, '$1$1\\"');
   s = s.replace(/(\\*)$/, '$1$1');
