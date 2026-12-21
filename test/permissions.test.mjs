@@ -52,7 +52,7 @@ describe('denyRules', () => {
     assert.throws(bad(['C:/a.txt']), /relative/);
     assert.throws(bad(['a/../b.txt']), /"\.\."/);
     for (const v of [' a.txt', 'a.txt ', './a.txt', 'tests/']) assert.throws(bad([v]), /must name a file or a glob/, v);
-    for (const v of ['*', '**', '**/*']) assert.throws(bad([v]), /every edit/, v);
+    for (const v of ['*', '**', '**/*', '*.*', '*.js', '**/*.py']) assert.throws(bad([v]), /wildcard in every part/, v);
   });
   test('throws for a permissions file with no deny list', () => {
     assert.throws(() => denyRules({}, null), /permissions\.json/);
@@ -66,5 +66,5 @@ describe('denyRules', () => {
 describe('parseProtectedPaths', () => {
   test('a missing key is an empty list', () => assert.deepEqual(parseProtectedPaths(undefined), []));
   test('a valid list passes through', () => assert.deepEqual(parseProtectedPaths([PATH]), [PATH]));
-  test('a glob under a named folder is valid', () => assert.deepEqual(parseProtectedPaths(['tests/golden/**']), ['tests/golden/**']));
+  test('a glob with one part named in full is valid', () => assert.deepEqual(parseProtectedPaths(['tests/golden/**', 'tests/test_*_golden.py']), ['tests/golden/**', 'tests/test_*_golden.py']));
 });

@@ -13,7 +13,7 @@ export function parseProtectedPaths(value, where = 'protectedPaths') {
     if (p.startsWith('/') || /^[A-Za-z]:/.test(p)) throw new Error(`${at} "${p}" must be relative to the repo, with no leading "/"`);
     if (p.split('/').includes('..')) throw new Error(`${at} "${p}" must not hold a ".." segment`);
     if (p !== p.trim() || p.startsWith('./') || p.endsWith('/')) throw new Error(`${at} "${p}" must name a file or a glob, with no outer space, no leading "./" and no trailing "/"`);
-    if (p.split('/').every((part) => /^\*+$/.test(part))) throw new Error(`${at} "${p}" would stop every edit in every project: name a folder or a file`);
+    if (p.split('/').every((part) => /[*?[]/.test(part))) throw new Error(`${at} "${p}" has a wildcard in every part, so it would stop edits across every project: name at least one folder or file in full`);
     return p;
   });
 }
