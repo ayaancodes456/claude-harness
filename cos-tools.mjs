@@ -342,7 +342,10 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
   let projects = [];
   try {
     projects = JSON.parse(readFileSync(registryFile, 'utf8')).projects ?? [];
-  } catch {}
+  } catch (e) {
+    // No registry is a harness with no projects. A registry that can't be read hides the required checks, so it is an error.
+    if (e.code !== 'ENOENT') throw new Error(`projects.json can't be read (${e.message}), so the policy for ${repo} is unknown`);
+  }
   const p = projects.find((x) => (x.repos ?? []).some((r) => String(r).toLowerCase() === want));
   return {
     approval: resolveApproval(p?.approval),

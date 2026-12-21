@@ -46,28 +46,26 @@ const me = (body) => ({ author: { login: 'acme' }, body });
 const clean = (commit = H) => me(reviewMarker({ commit, base: 'dev', verdict: 'pass', scope: 'pass', reviewer: 'sonnet' }));
 const record = (over = {}) => ({ version: 1, commit: H, base: 'dev', reviewer: 'sonnet', covers: ['correctness', 'scope', 'security'], verdict: 'pass', scope: 'pass', findings: [], ...over });
 const typed = (over) => me(writeBlock(record(over)));
-const pr = (over = {}) => ({ number: 7, title: 't', url: 'u', state: 'OPEN', isDraft: false, author: { login: 'acme' }, body: BODY, baseRefName: 'dev', headRefOid: H, mergeable: 'MERGEABLE', additions: 20, deletions: 5, files: [{ path: 'src/a.ts' }], statusCheckRollup: OK, comments: [clean()], ...over });
-// Auto-merge also needs a passing typed review record of the head.
-const eligible = (over = {}) => pr({ comments: [clean(), typed()], ...over });
+const pr = (over = {}) => ({ number: 7, title: 't', url: 'u', state: 'OPEN', isDraft: false, author: { login: 'acme' }, body: BODY, baseRefName: 'dev', headRefOid: H, mergeable: 'MERGEABLE', additions: 20, deletions: 5, files: [{ path: 'src/a.ts' }], statusCheckRollup: OK, comments: [clean(), typed()], ...over });
 const opts = (over = {}) => ({ publicBase: false, trusted: ['acme'], ...over });
 const plan = (p, o) => planPr(p, opts(o));
 
 describe('pr-check auto-merge line', () => {
   const line = (r) => r.lines.find((l) => l.name === 'auto-merge');
   test('routine, private, clean review of this commit, all steps passing: eligible, with the head sha', () => {
-    const r = evaluatePr(eligible(), opts());
+    const r = evaluatePr(pr(), opts());
     assert.equal(r.eligible, true);
     assert.match(line(r).note, new RegExp(`^ELIGIBLE head=${H}`));
   });
   test('no passing typed record of the head: not eligible; a stranger\'s record does not help; the owner\'s does', () => {
-    const noRecord = evaluatePr(pr(), opts());
+    const noRecord = evaluatePr(pr({ comments: [clean()] }), opts());
     assert.equal(noRecord.eligible, false);
     assert.match(line(noRecord).note, /no typed review record of the latest commit/);
     assert.equal(noRecord.ok, true, 'a missing record is a FLAG, not a FAIL');
     const stranger = evaluatePr(pr({ comments: [clean(), { author: { login: 'stranger' }, body: writeBlock(record()) }] }), opts());
     assert.equal(stranger.eligible, false);
-    assert.equal(evaluatePr(eligible(), opts()).eligible, true);
-    const findings = evaluatePr(eligible({ comments: [clean(), typed({ verdict: 'findings', findings: [{ severity: 'low', area: 'correctness', file: 'a.js', line: 1, text: 'x' }] })] }), opts());
+    assert.equal(evaluatePr(pr(), opts()).eligible, true);
+    const findings = evaluatePr(pr({ comments: [clean(), typed({ verdict: 'findings', findings: [{ severity: 'low', area: 'correctness', file: 'a.js', line: 1, text: 'x' }] })] }), opts());
     assert.equal(findings.eligible, false);
     assert.equal(findings.ok, false);
   });
@@ -129,7 +127,7 @@ describe('planPr', () => {
     assert.equal(plan(pr({ state: 'MERGED' })).action, 'skip');
   });
   test('merge only for the eligible case; a public base or risky diff goes to the owner', () => {
-    assert.equal(plan(eligible()).action, 'merge');
+    assert.equal(plan(pr()).action, 'merge');
     assert.equal(plan(pr(), { publicBase: true }).action, 'owner');
     assert.equal(plan(pr({ files: [{ path: 'lib/auth.ts' }] })).action, 'owner');
     assert.equal(plan(pr(), { publicBase: null }).action, 'owner');
@@ -242,13 +240,13 @@ describe('pr-automerge', () => {
     return { code, calls, outs };
   };
   test('merges only an eligible PR, pinned to the reviewed head', () => {
-    const r = run(eligible());
+    const r = run(pr());
     assert.equal(r.code, 0);
     assert.deepEqual(r.calls[0], ['pr', 'merge', '7', '-R', 'acme/app', '--squash', '--delete-branch', '--match-head-commit', H]);
-    assert.equal(run(eligible(), ['--dry-run']).calls.length, 0);
+    assert.equal(run(pr(), ['--dry-run']).calls.length, 0);
   });
   test('merges nothing for a public base, a risky diff or a findings review', () => {
-    assert.equal(run(pr({ baseRefName: 'main', comments: [clean()] })).calls.length, 0);
+    assert.equal(run(pr({ baseRefName: 'main' })).calls.length, 0);
     assert.equal(run(pr({ files: [{ path: 'lib/auth.ts' }] })).calls.length, 0);
     assert.equal(run(pr({ comments: [me(reviewMarker({ commit: H, base: 'dev', verdict: 'findings', scope: 'pass', reviewer: 'opus' }))] })).code, 1);
   });

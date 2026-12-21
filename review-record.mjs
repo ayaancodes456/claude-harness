@@ -12,7 +12,7 @@ export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'nit'];
 export const MAX_FINDINGS = 32;
 export const MAX_NITS = 5;
 export const MAX_TEXT = 4000;
-const MAX_BLOCK = 60000; // GitHub refuses a body or comment above 65,536 characters
+const MAX_BLOCK = 30000; // GitHub refuses a body or comment above 65,536 characters, and the steward's comment also holds the findings in plain words
 
 const KEYS = ['version', 'commit', 'base', 'reviewer', 'covers', 'verdict', 'scope', 'findings'];
 const FINDING_KEYS = ['severity', 'area', 'file', 'line', 'text'];

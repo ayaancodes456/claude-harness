@@ -163,7 +163,8 @@ The `review-record` line has three results:
 - `pass`: a valid pass record names the head commit and the PR's base branch.
 - `FLAG`: no record, or only records of older commits. A FLAG does not fail
   `pr-check`. It blocks auto-merge only.
-- `FAIL`: a record of the head has findings, a scope fail or a wrong base, or
+- `FAIL`: a record of the head has the verdict `findings`, a scope fail or a
+  wrong base, or
   a block of the head is invalid. A block that does not parse and names no
   commit also fails, when an allowed author wrote it.
 
