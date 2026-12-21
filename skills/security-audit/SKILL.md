@@ -16,6 +16,15 @@ This skill is guidance by default. Loading it does not authorize the complete au
 
 If the request could mean either mode, ask one focused question before creating files or starting the complete workflow.
 
+## Before a PR
+
+Every PR gets this quick check (global rule "Security audit before a PR"). Skip it when the project's `.claude/gate.json` already runs `gate/security-audit.mjs`. It is not full audit mode.
+
+1. In the work folder, run `node ~/Projects/claude-harness/gate/security-audit.mjs`.
+2. Fix every confirmed high or critical finding.
+3. In the PR body, list every other finding under "Security audit", or write "Security audit: no findings".
+4. For a frontend, build it, then run `node ~/Projects/claude-harness/gate/leak-scan.mjs --dir <build>`. A finding blocks the PR until you fix it.
+
 ## Platform terminology
 
 This skill is agent-neutral:
