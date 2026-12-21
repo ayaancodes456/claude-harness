@@ -126,6 +126,13 @@ describe('Windows resolution', { skip: !WIN && 'Windows only' }, () => {
     assert.equal(resolveCommand('gh', { PATH: second }).file, join(second, 'gh.cmd'));
   });
 
+  test('a quoted PATH entry is read', () => {
+    const bin = join(tmp, 'quoted dir');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'tool.cmd'), '@echo off\r\n');
+    assert.equal(which('tool', { PATH: `"${bin}"`, PATHEXT: '.CMD' })?.toLowerCase(), join(bin, 'tool.cmd').toLowerCase());
+  });
+
   test("PATH comes from the child's env, under any key case", () => {
     const bin = join(tmp, 'env-path');
     mkdirSync(bin);

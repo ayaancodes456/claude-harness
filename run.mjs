@@ -48,9 +48,10 @@ export function which(name, env = process.env) {
   const exts = WIN ? pathextOf(env) : [];
   const tryAt = (base) => [...exts.map((e) => base + e), base].find(runnable) ?? null;
   if (/[\\/]/.test(name)) return tryAt(name);
-  for (const dir of pathOf(env).split(delimiter)) {
+  for (const entry of pathOf(env).split(delimiter)) {
+    const dir = entry.replace(/^"(.*)"$/, '$1');
     if (!dir || !isAbsolute(dir)) continue;
-    const hit = tryAt(join(dir.replace(/^"(.*)"$/, '$1'), name));
+    const hit = tryAt(join(dir, name));
     if (hit) return hit;
   }
   return null;
