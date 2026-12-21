@@ -159,3 +159,9 @@ shows `gate no` for a project with code, send a worker: "draft
 script), prove each step passes, commit it on a task branch, open a PR".
 Every gate you draft or review ends with `{"name": "security audit", "run":
 "node <H>/gate/security-audit.mjs"}`.
+
+## Sessions talk to each other
+
+The global rule lets any session message any other. Get the other session's
+`local_…` id from `mcp__ccd_session_mgmt__list_sessions` with
+`{"linked": true}`, then call `SendMessage` with `to` set to that id.
