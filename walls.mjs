@@ -467,10 +467,10 @@ export const realDeps = {
   branch: (cwd) => git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
   pathExists: (cwd, p) => existsSync(resolve(cwd, hostPath(p))),
   isRef: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`]) !== null,
-  // False when git can't tell.
-  conflictInProgress: (cwd) => {
-    const gitDir = git(cwd, ['rev-parse', '--absolute-git-dir']);
-    return gitDir !== null && ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].some((f) => existsSync(join(gitDir, f)));
+  // The unmerged files that the pathspecs name, as paths from cwd. null when git can't tell.
+  unmergedFiles: (cwd, paths) => {
+    const out = git(cwd, ['ls-files', '-u', '-z', '--', ...paths]);
+    return out === null ? null : out.split('\0').filter(Boolean).map((entry) => entry.slice(entry.indexOf('\t') + 1));
   },
   branchExists: (cwd, name) => git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]) !== null,
   configAll: (cwd, key) => git(cwd, ['config', '--get-all', key])?.split('\n') ?? [],
@@ -598,7 +598,7 @@ const DISCARD_FIX = `To set work aside, use \`git stash\` (and \`git stash pop\`
 const discard = (what, why, fix = DISCARD_FIX) => `Rule 8: \`${what}\` ${why}, and nothing can bring that work back. ${fix}`;
 // checkout options that ask before each change: allowed with paths.
 const CHECKOUT_PATCH = /^(-p|--patch)$/;
-// checkout options that resolve a conflict. Outside one, git restores the paths from the index and unstaged edits are lost.
+// checkout options that resolve a conflict. On a path that is not an unmerged file, git restores it from the index and unstaged edits are lost.
 const CHECKOUT_CONFLICT = /^(--ours|--theirs|-m|--merge|--conflict(=.*)?)$/;
 const CHECKOUT_CREATE = new Set(['-b', '-B', '--orphan', '-t', '--track']);
 const CHECKOUT_VALUE = new Set(['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file']);
@@ -635,9 +635,27 @@ function checkDiscard(sub, rest, dir, deps) {
   if (sub === 'clean') return discard(`git clean ${rest.join(' ')}`.trim(), 'deletes untracked files, which git never saved', `To set untracked files aside, use \`git stash -u\`. ${OWNER_RUNS_IT}`);
   if (sub === 'restore') return discard(`git restore ${rest.join(' ')}`.trim(), 'overwrites the named files with their saved version');
   if (sub === 'stash' && opts.find((a) => !a.startsWith('-')) === 'drop') return discard(`git stash ${rest.join(' ')}`, 'deletes a stash', `Leave the stash in place; \`git stash list\` shows it and \`git stash pop\` applies it. ${OWNER_RUNS_IT}`);
-  const resolvesConflict = () => opts.some((a) => CHECKOUT_CONFLICT.test(a)) && dir !== null && deps.conflictInProgress(dir);
-  if (sub === 'checkout' && checkoutNamesPaths(rest, dir, deps) && !resolvesConflict()) return discard(`git checkout ${rest.join(' ')}`, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
-  return null;
+  if (sub !== 'checkout' || !checkoutNamesPaths(rest, dir, deps)) return null;
+  const what = `git checkout ${rest.join(' ')}`;
+  if (!opts.some((a) => CHECKOUT_CONFLICT.test(a))) return discard(what, 'overwrites the named paths with their saved version', `To switch branches, use \`git switch <branch>\`; to set work aside, use \`git stash\`. ${OWNER_RUNS_IT}`);
+  const paths = checkoutPaths(rest);
+  const unmerged = paths.length && dir !== null ? deps.unmergedFiles(dir, paths)?.map(plainPath) : null;
+  if (unmerged && paths.every((p) => unmerged.includes(plainPath(p)))) return null;
+  return discard(what, 'overwrites every named path that is not an unmerged file with its saved version', `To resolve a conflict, name each conflicted file: \`git checkout --theirs <file>\` (\`git status\` lists them), never a folder or a glob. ${OWNER_RUNS_IT}`);
+}
+
+const plainPath = (p) => p.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+
+/** The paths a `git checkout` names: the words after `--`, else the words that are not options. */
+function checkoutPaths(rest) {
+  const dashes = rest.indexOf('--');
+  if (dashes >= 0) return rest.slice(dashes + 1);
+  const paths = [];
+  for (let j = 0; j < rest.length; j++) {
+    if (CHECKOUT_VALUE.has(rest[j])) j++;
+    else if (!rest[j].startsWith('-')) paths.push(rest[j]);
+  }
+  return paths;
 }
 
 // ---- rule 9: printing a secret env file ----

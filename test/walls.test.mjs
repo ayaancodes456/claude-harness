@@ -1559,10 +1559,15 @@ describe('rule 8: git commands that throw away work', () => {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
   });
-  test('a conflict form of checkout with paths is allowed only while a conflict is in progress', () => {
-    for (const cmd of ['git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f']) {
-      assert.equal(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => true }), null, cmd);
-      assert.match(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => false }) ?? '', RULE8, cmd);
+  test('a conflict form of checkout is allowed only when every named path is an unmerged file', () => {
+    const fUnmerged = { ...ruleDeps, unmergedFiles: (dir, paths) => ['f', 'sub/g'].filter((u) => paths.some((p) => p === '.' || p.replace(/^\.\//, '') === u)) };
+    for (const cmd of ['git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f', 'git checkout --theirs ./f sub/g']) {
+      assert.equal(viaBash(cmd, repo, fUnmerged), null, cmd);
+      assert.match(viaBash(cmd, repo, { ...ruleDeps, unmergedFiles: () => [] }) ?? '', RULE8, cmd);
+      assert.match(viaBash(cmd, repo, { ...ruleDeps, unmergedFiles: () => null }) ?? '', RULE8, `git fails: ${cmd}`);
+    }
+    for (const cmd of ['git checkout --theirs .', 'git checkout --ours -- src', 'git checkout --theirs "*.js"', 'git checkout --theirs f README.md']) {
+      assert.match(viaBash(cmd, repo, fUnmerged) ?? '', /name each conflicted file/, cmd);
     }
   });
   test('a path that is also a ref is a branch switch; real git answers the question', () => {
@@ -1805,40 +1810,48 @@ describe('the walls review fixes', () => {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
   });
-  test('checkout --ours, --theirs, -m, --merge and --conflict with paths run only while a conflict is in progress', () => {
+  test('checkout --ours, --theirs, -m, --merge and --conflict run only on paths that are each an unmerged file', () => {
     const forms = ['git checkout --theirs .', 'git checkout --ours -- .', 'git checkout --theirs f', 'git checkout --ours -- f', 'git checkout -m src', 'git checkout --merge .', 'git checkout --conflict=diff3 f'];
-    const inConflict = { ...ruleDeps, conflictInProgress: () => true };
-    const noConflict = { ...ruleDeps, conflictInProgress: () => false };
+    const allUnmerged = { ...ruleDeps, unmergedFiles: (dir, paths) => paths };
+    const noneUnmerged = { ...ruleDeps, unmergedFiles: () => [] };
     for (const cmd of forms) {
-      assert.match(viaBash(cmd, repo, noConflict) ?? '', RULE8, `Bash: ${cmd}`);
-      assert.match(viaPs(cmd, repo, noConflict) ?? '', RULE8, `PowerShell: ${cmd}`);
-      assert.equal(viaBash(cmd, repo, inConflict), null, `Bash: ${cmd}`);
-      assert.equal(viaPs(cmd, repo, inConflict), null, `PowerShell: ${cmd}`);
+      assert.match(viaBash(cmd, repo, noneUnmerged) ?? '', RULE8, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd, repo, noneUnmerged) ?? '', RULE8, `PowerShell: ${cmd}`);
+    }
+    for (const cmd of ['git checkout --theirs f', 'git checkout --ours -- f', 'git checkout --conflict=diff3 f']) {
+      assert.equal(viaBash(cmd, repo, allUnmerged), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd, repo, allUnmerged), null, `PowerShell: ${cmd}`);
     }
     // An unknown folder can't be asked, so the path form is refused.
-    assert.match(viaBash('cd $X && git checkout --theirs .', repo, inConflict) ?? '', RULE8);
-    // A branch switch and the patch form never ask git about a conflict.
-    const asks = { ...ruleDeps, conflictInProgress: () => assert.fail('asked about a conflict') };
-    for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
+    assert.match(viaBash('cd $X && git checkout --theirs -- f', repo, allUnmerged) ?? '', RULE8);
+    // A branch switch, the patch form and a checkout with no path never ask git.
+    const asks = { ...ruleDeps, unmergedFiles: () => assert.fail('asked git for unmerged files') };
+    for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main', 'git checkout --theirs']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
+    assert.match(viaBash('git checkout --theirs --pathspec-from-file=list.txt', repo, asks) ?? '', RULE8);
   });
-  test('real git tells whether a merge, rebase, cherry-pick or revert is in progress', () => {
+  test('real git names the unmerged files: only those may be checked out with --ours or --theirs', () => {
     const cr = join(tmp, 'conflict');
     mkdirSync(join(cr, 'src'), { recursive: true });
-    sh(cr, 'init', '-q', '-b', 'main');
-    const gitDir = join(cr, '.git');
-    assert.match(viaBash('git checkout --theirs src', cr) ?? '', RULE8);
-    for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
-      writeFileSync(join(gitDir, marker), '0'.repeat(40));
-      assert.equal(viaBash('git checkout --theirs src', cr), null, marker);
-      assert.equal(viaPs('$null = git checkout --ours -- src', cr), null, marker);
-      rmSync(join(gitDir, marker));
+    const run = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: cr, encoding: 'utf8' });
+    run('init', '-q', '-b', 'main');
+    writeFileSync(join(cr, 'src', 'f.txt'), 'base\n');
+    writeFileSync(join(cr, 'g.txt'), 'base\n');
+    run('add', '.');
+    run('commit', '-qm', 'base');
+    run('switch', '-qc', 'other');
+    writeFileSync(join(cr, 'src', 'f.txt'), 'other\n');
+    run('commit', '-qam', 'other');
+    run('switch', '-q', 'main');
+    writeFileSync(join(cr, 'src', 'f.txt'), 'main\n');
+    run('commit', '-qam', 'main');
+    assert.match(viaBash('git checkout --theirs src/f.txt', cr) ?? '', RULE8, 'no conflict yet');
+    assert.notEqual(run('merge', 'other').status, 0, 'the merge stops on a conflict');
+    writeFileSync(join(cr, 'g.txt'), 'unstaged edit\n');
+    for (const cmd of ['git checkout --theirs src/f.txt', 'git checkout --ours -- ./src/f.txt', 'cd src && git checkout --theirs f.txt']) assert.equal(viaBash(cmd, cr), null, cmd);
+    assert.equal(viaPs('$null = git checkout --ours -- src\\f.txt', cr), null);
+    assert.equal(viaBash(`git -C ${cr} checkout --theirs src/f.txt`, join(tmp, 'plain')), null);
+    for (const cmd of ['git checkout --theirs .', 'git checkout --theirs src', 'git checkout --theirs g.txt', 'git checkout --theirs "src/*.txt"', 'git checkout --merge src/f.txt g.txt']) {
+      assert.match(viaBash(cmd, cr) ?? '', /name each conflicted file/, cmd);
     }
-    for (const marker of ['rebase-merge', 'rebase-apply']) {
-      mkdirSync(join(gitDir, marker));
-      assert.equal(viaBash('git checkout --ours src', cr), null, marker);
-      rmSync(join(gitDir, marker), { recursive: true });
-    }
-    assert.match(viaBash('git checkout --merge src', cr) ?? '', RULE8);
-    assert.match(viaBash(`git -C ${cr} checkout --theirs src`, join(tmp, 'plain')) ?? '', RULE8);
   });
 });
