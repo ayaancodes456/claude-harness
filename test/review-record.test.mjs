@@ -191,7 +191,7 @@ describe('pr-check review-record line', () => {
     assert.equal(line(other, ['Boss']).status, 'pass');
   });
 
-  test('writeBlock refuses a block over 60,000 characters', () => {
+  test('writeBlock refuses a block over 30,000 characters', () => {
     const big = rec({ verdict: 'findings', findings: Array.from({ length: 20 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) });
     assert.throws(() => writeBlock(big), /shorten the finding texts/);
     assert.throws(() => writeBlock(rec({ verdict: 'findings', findings: Array.from({ length: 10 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) })), /shorten the finding texts/);

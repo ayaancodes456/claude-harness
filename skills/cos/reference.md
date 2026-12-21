@@ -188,7 +188,7 @@ key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands aw
 review counts for its own commit, and with no key nothing auto-merges.
 `pr-marker review --record` takes the commit, base, verdict, scope and reviewer
 from a valid review record, then prints the marker line and the record block.
-A block longer than 60,000 characters is refused: shorten the finding texts.
+A block longer than 30,000 characters is refused: shorten the finding texts.
 
 `pr-check` prints a `required-checks` line. A project names its CI jobs in
 `requiredChecks` in `projects.json` (`resolveRequiredChecks` in
