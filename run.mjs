@@ -4,8 +4,8 @@
 // refuses .cmd files and shebang scripts, so the command is resolved the way Git Bash
 // does it: PATH from the child's env, PATHEXT, then the file's kind.
 import * as cp from 'node:child_process';
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { basename, extname, isAbsolute, join } from 'node:path';
+import { accessSync, closeSync, constants as fsConstants, openSync, readSync, statSync } from 'node:fs';
+import { basename, delimiter, extname, isAbsolute, join } from 'node:path';
 
 /**
  * A command resolved to what Windows can start.
@@ -28,20 +28,27 @@ function pathextOf(env) {
   return value.split(';').filter(Boolean).map((e) => e.toLowerCase());
 }
 
-const isFile = (p) => {
+// Windows has no execute bit: any file counts.
+const runnable = (p) => {
   try {
-    return statSync(p).isFile();
+    if (!statSync(p).isFile()) return false;
+    if (!WIN) accessSync(p, fsConstants.X_OK);
+    return true;
   } catch {
     return false;
   }
 };
 
-/** The full path of `name` in this dir or on PATH: each PATHEXT extension, then the bare name. Null when none is a file. */
-function locate(name, env) {
-  const exts = pathextOf(env);
-  const tryAt = (base) => [...exts.map((e) => base + e), base].find(isFile) ?? null;
+/**
+ * The full path `name` runs from: as given when it holds a slash, else the first PATH
+ * dir that has it. On Windows each PATHEXT extension comes before the bare name. Null
+ * when nothing matches.
+ */
+export function which(name, env = process.env) {
+  const exts = WIN ? pathextOf(env) : [];
+  const tryAt = (base) => [...exts.map((e) => base + e), base].find(runnable) ?? null;
   if (/[\\/]/.test(name)) return tryAt(name);
-  for (const dir of pathOf(env).split(';')) {
+  for (const dir of pathOf(env).split(delimiter)) {
     if (!dir || !isAbsolute(dir)) continue;
     const hit = tryAt(join(dir.replace(/^"(.*)"$/, '$1'), name));
     if (hit) return hit;
@@ -82,7 +89,7 @@ function shebang(file) {
  * @returns {Resolved | null}
  */
 export function resolveCommand(cmd, env = process.env) {
-  const file = locate(cmd, env);
+  const file = which(cmd, env);
   if (!file) return null;
   const ext = extname(file).toLowerCase();
   if (ext === '.exe' || ext === '.com') return { file, prefix: [], viaCmd: false };

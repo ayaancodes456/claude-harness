@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { execFileSync, resolveCommand, spawn, spawnSync } from '../run.mjs';
+import { execFileSync, resolveCommand, spawn, spawnSync, which } from '../run.mjs';
 
 const WIN = process.platform === 'win32';
 let tmp;
@@ -67,6 +67,15 @@ describe('shebang and script files', () => {
       child.on('close', () => done(text));
     });
     assert.deepEqual(JSON.parse(out), ['s']);
+  });
+
+  test('which finds a command on the PATH given, or answers null', () => {
+    const bin = join(tmp, 'which');
+    mkdirSync(bin);
+    exe(join(bin, 'finder'), '#!/bin/sh\n');
+    assert.equal(which('finder', { PATH: [join(tmp, 'empty'), bin].join(delimiter) }), join(bin, 'finder'));
+    assert.equal(which('finder', { PATH: join(tmp, 'empty') }), null);
+    assert.equal(which(join(bin, 'finder'), {}), join(bin, 'finder'));
   });
 
   test('a command that is not found fails with ENOENT', () => {
