@@ -618,10 +618,29 @@ function checkDiscard(sub, rest, dir, deps) {
 // Commands that print a file they are given. Compared in lower case.
 const FILE_READERS = new Set(['cat', 'bat', 'less', 'more', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'sed', 'awk', 'gawk', 'cut', 'sort', 'uniq', 'nl', 'tac', 'strings', 'xxd', 'od', 'hexdump', 'base64', 'type', 'findstr', 'get-content', 'gc', 'select-string', 'sls']);
 
-/** A file named `.env` or `.env.<suffix>`, where the suffix does not mark an example file. */
+// The secret env files the owner's Read deny rules name, plus `.env.x` for any other suffix (as for a plain word). A glob word must not be able to match one.
+const SECRET_ENV_NAMES = ['.env', '.env.x', '.env.local', '.env.x.local', '.env.development.local', '.env.production.local', '.env.test.local', '.env.development', '.env.dev', '.env.production', '.env.prod', '.env.staging', '.env.test'];
+
+/** The words a brace expansion makes (`.env{,.local}` is `.env` and `.env.local`), at most 64. */
+const braces = (word) => {
+  const m = word.match(/^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s);
+  return m ? m[2].split(',').flatMap((alt) => braces(m[1] + alt + m[3])).slice(0, 64) : [word];
+};
+
+/** A glob over one file name as a regex. */
+const globRegex = (glob) => new RegExp(`^${glob.replace(/\[(!?)([^\]]*)\]|[*?]|\W/g, (t, not, set) => (set !== undefined ? `[${not ? '^' : ''}${set.replace(/[\\\]^]/g, '\\$&')}]` : t === '*' ? '.*' : t === '?' ? '.' : `\\${t}`))}$`, 'i');
+
+/**
+ * A file named `.env` or `.env.<suffix>`, where the suffix does not mark an example file. A glob word (`.env*`, `.e?v`,
+ * `.env{,}`) counts when it can match a secret env file; as in the shell, only a glob that starts with `.` matches one.
+ */
 export function isSecretEnvFile(word) {
-  const m = basename(String(word).replace(/[\\/]+$/, '')).replace(/[. ]+$/, '').match(/^\.env(\..*)?$/i);
-  return Boolean(m) && !/example|sample|template|dist|defaults|schema/i.test(m[1] ?? '');
+  return braces(String(word)).some((w) => {
+    const name = basename(w.replace(/[\\/]+$/, '')).replace(/[. ]+$/, '');
+    if (/[*?[]/.test(name)) return name.startsWith('.') && SECRET_ENV_NAMES.some((n) => globRegex(name).test(n));
+    const m = name.match(/^\.env(\..*)?$/i);
+    return Boolean(m) && !/example|sample|template|dist|defaults|schema/i.test(m[1] ?? '');
+  });
 }
 
 /** Rule 9. A reason when the command `word0 args` (`name` is its commandName) prints a secret env file, else null. */

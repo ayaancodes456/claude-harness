@@ -1679,4 +1679,15 @@ describe('the walls review fixes', () => {
       assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
     }
   });
+  test('a glob or brace word that can match a secret env file counts as one', () => {
+    for (const w of ['.env*', '.e*', '.env{,}', './.env*', 'sub/.env.*', '.env.loc?l', '.[e]nv', '.*', '{.env,README.md}', '.env.prod*', '.env.?']) {
+      assert.match(viaBash(`cat ${w}`, repo, ruleDeps) ?? '', RULE9, `cat ${w}`);
+      assert.match(viaBash(`grep KEY ${w}`, repo, ruleDeps) ?? '', RULE9, `grep KEY ${w}`);
+    }
+    for (const w of ['.env*', '.e*', '.\\.env.*']) assert.match(viaPs(`Get-Content ${w}`, repo, ruleDeps) ?? '', RULE9, `Get-Content ${w}`);
+    for (const cmd of ['cat *', 'cat *.md', 'cat src/*', 'cat .env.ex*', 'cat .env.example*', 'cat .env.sample{,}', 'cat .git*', 'cat .envrc*', 'ls .env*', 'cat x{a,b}']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+    assert.equal(viaPs('Get-Content .env.ex*', repo, ruleDeps), null);
+  });
 });
