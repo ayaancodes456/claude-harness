@@ -1,0 +1,5 @@
+# LF in every working tree, on every OS. Shell scripts with CRLF break a POSIX
+# sh (dash: "set: Illegal option -"), and tests compare text with LF.
+# Git still detects binary files and leaves them alone.
+* text=auto eol=lf
+*.sh text eol=lf
