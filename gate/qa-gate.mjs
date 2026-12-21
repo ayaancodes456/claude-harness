@@ -94,7 +94,7 @@ while (!takeLock()) {
   // An empty lock is a holder between create and write: treat it as live.
   if (Date.now() - takenAt > LOCK_STALE_MS || (pid > 0 && !alive(pid))) { rmSync(lock, { force: true }); continue; }
   heldSince ||= takenAt;
-  if (Date.now() >= waitEnds) say(`Gate: an earlier gate run for this session (pid ${pid}) still works after ${Math.round(LOCK_WAIT_MS / 1000)}s. The gate has not passed and no try was used. End your turn again: the gate then repeats that run's verdict or reruns.`);
+  if (Date.now() >= waitEnds) say(`Gate: an earlier gate run for this session (pid ${pid}) is still running after ${Math.round(LOCK_WAIT_MS / 1000)} s. The gate has not passed and no try was used. End your turn again: the gate then repeats the verdict of that run, or it runs again.`);
   await sleep(250);
 }
 
