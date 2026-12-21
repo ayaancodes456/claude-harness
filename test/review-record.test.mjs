@@ -102,13 +102,14 @@ describe('the record block', () => {
 
 describe('pr-check review-record line', () => {
   const block = (r) => writeBlock(r);
-  const prOf = (blocks, over = {}) => ({ body: 'text', headRefOid: HEAD, comments: blocks.map((b) => ({ author: { login: 'x' }, body: b })), ...over });
-  const line = (pr) => reviewRecordLine(pr, pr.headRefOid);
+  const brokenBlock = `<!-- harness-review-record\n{"commit": "${HEAD}", oops\n-->`;
+  const prOf = (blocks, over = {}) => ({ author: { login: 'me' }, body: 'text', headRefOid: HEAD, baseRefName: 'main', comments: blocks.map((b) => ({ author: { login: 'me' }, body: b })), ...over });
+  const line = (pr, trusted) => reviewRecordLine(pr, pr.headRefOid, trusted);
+  const by = (login, body) => ({ author: { login }, body });
 
   test('pass: a valid passing record for the head', () => {
     const r = line(prOf([block(rec({ findings: [finding({ severity: 'nit' }), finding({ severity: 'low' })] }))]));
     assert.equal(r.status, 'pass');
-    assert.equal(r.reviewer, 'opus');
     assert.match(r.note, /typed review of aaaaaaa by opus: correctness, scope, security; 2 findings, 1 nits/);
   });
 
@@ -134,16 +135,11 @@ describe('pr-check review-record line', () => {
     assert.match(r.note, /invalid: review: reviewer must name a model/);
   });
 
-  test('FAIL: a record of an older commit, naming both', () => {
-    const r = line(prOf([block(rec({ commit: OLD }))]));
+  test('FAIL: a record for another base than the PR base; a PR with no known base accepts any', () => {
+    const r = line(prOf([block(rec({ base: 'dev' }))]));
     assert.equal(r.status, 'FAIL');
-    assert.match(r.note, /the review is of bbbbbbb, the head is aaaaaaa: review the new commit/);
-  });
-
-  test('FAIL: no record, with the how-to', () => {
-    const r = line(prOf([]));
-    assert.equal(r.status, 'FAIL');
-    assert.match(r.note, /no review record.*cos\.mjs review-record/);
+    assert.match(r.note, /for base "dev", the PR base is "main"/);
+    assert.equal(line(prOf([block(rec({ base: 'dev' }))], { baseRefName: undefined })).status, 'pass');
   });
 
   test('FAIL: one valid and one invalid for the head', () => {
@@ -157,17 +153,59 @@ describe('pr-check review-record line', () => {
     assert.equal(line(prOf([found, block(rec())])).status, 'FAIL');
   });
 
-  test('FAIL: head unknown', () => {
-    assert.equal(reviewRecordLine(prOf([block(rec())]), '').status, 'FAIL');
+  test('FAIL: a broken block that names no commit, from an allowed author (fail closed)', () => {
+    const r = line(prOf(['<!-- harness-review-record\n{oops\n-->']));
+    assert.equal(r.status, 'FAIL');
+    assert.match(r.note, /not valid JSON/);
   });
 
-  test('evaluatePr: the line sits in the result, and a passing record names the reviewer', () => {
+  test('FLAG: no record at all, with the how-to', () => {
+    const r = line(prOf([]));
+    assert.equal(r.status, 'FLAG');
+    assert.match(r.note, /no review record.*cos\.mjs review-record/);
+  });
+
+  test('FLAG: only a record of an older commit, naming both', () => {
+    const r = line(prOf([block(rec({ commit: OLD }))]));
+    assert.equal(r.status, 'FLAG');
+    assert.match(r.note, /the review is of bbbbbbb, the head is aaaaaaa: review the new commit/);
+  });
+
+  test('FLAG: head unknown', () => {
+    assert.equal(reviewRecordLine(prOf([block(rec())]), '').status, 'FLAG');
+  });
+
+  test('a stranger\'s comment is ignored: a pass record gives no pass, a broken block gives no FAIL', () => {
+    const stranger = (b) => prOf([], { comments: [by('stranger', b)] });
+    assert.equal(line(stranger(block(rec()))).status, 'FLAG');
+    assert.equal(line(stranger(brokenBlock)).status, 'FLAG');
+    assert.equal(line(stranger(block(rec({ verdict: 'findings', findings: [finding()] })))).status, 'FLAG');
+    const both = prOf([brokenBlock, block(rec())], { comments: [by('stranger', brokenBlock), by('me', block(rec()))] });
+    assert.equal(line(both).status, 'pass');
+  });
+
+  test('the PR author counts (any case); so does a trusted login, but not for a PR by someone else without it', () => {
+    assert.equal(line(prOf([], { author: { login: 'Me' }, comments: [by('ME', block(rec()))] })).status, 'pass');
+    const other = prOf([], { comments: [by('boss', block(rec()))] });
+    assert.equal(line(other).status, 'FLAG');
+    assert.equal(line(other, ['Boss']).status, 'pass');
+  });
+
+  test('writeBlock refuses a block over 60,000 characters', () => {
+    const big = rec({ verdict: 'findings', findings: Array.from({ length: 20 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) });
+    assert.throws(() => writeBlock(big), /shorten the finding texts/);
+    writeBlock(rec({ verdict: 'findings', findings: Array.from({ length: 10 }, () => finding({ severity: 'low', text: 'x'.repeat(3500) })) }));
+  });
+
+  test('evaluatePr: a missing record is a FLAG and ok stays true; the record is not the reviewer line', () => {
+    const empty = evaluatePr(prOf([]));
+    assert.equal(empty.lines.find((l) => l.name === 'review-record').status, 'FLAG');
+    assert.equal(empty.lines.some((l) => l.name === 'review-record' && l.status === 'FAIL'), false);
     const pr = prOf([block(rec({ reviewer: 'opus' }))]);
-    const lines = evaluatePr(pr).lines;
-    assert.equal(lines.find((l) => l.name === 'review-record').status, 'pass');
-    assert.equal(lines.find((l) => l.name === 'reviewer').status, 'pass');
-    assert.equal(evaluatePr({ ...pr, additions: 400, files: [{ path: 'a.ts' }] }).lines.find((l) => l.name === 'review-model').status, 'pass');
-    assert.equal(evaluatePr(prOf([])).lines.find((l) => l.name === 'review-record').status, 'FAIL');
+    const r = evaluatePr(pr);
+    assert.equal(r.lines.find((l) => l.name === 'review-record').status, 'pass');
+    assert.equal(r.lines.find((l) => l.name === 'reviewer').status, 'FAIL', 'a record names no body reviewer');
+    assert.equal(evaluatePr(prOf([block(rec({ verdict: 'findings', findings: [finding()] }))])).ok, false);
   });
 });
 
