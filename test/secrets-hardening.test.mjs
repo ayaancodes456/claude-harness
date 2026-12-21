@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// The fake CLIs are #!/bin/sh scripts. '/usr/bin:/bin' is a POSIX PATH; on Windows the
+// minimal PATH that still holds sh is the folder of sh.exe.
+const MIN_PATH = process.platform === 'win32' ? process.env.PATH.split(delimiter).find((d) => existsSync(join(d, 'sh.exe'))) : '/usr/bin:/bin';
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
 const PLANTED = 'PLANTED_SECRET_VALUE_77c1';
@@ -37,7 +40,7 @@ const find = (r, id, name) => JSON.parse(r.out).projects.find((p) => p.id === id
 before(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'secrets-hard-')));
   mkdirSync(join(tmp, 'home'));
-  env = { HOME: join(tmp, 'home'), PATH: '/usr/bin:/bin', GH_BIN: join(tmp, 'gh'), VERCEL_BIN: join(tmp, 'vercel') };
+  env = { HOME: join(tmp, 'home'), PATH: MIN_PATH, GH_BIN: join(tmp, 'gh'), VERCEL_BIN: join(tmp, 'vercel') };
   script(join(tmp, 'gh'), `echo x >> "${join(tmp, 'gh.count')}"\ncase "$1" in secret) echo '[{"name":"GH_HAVE"}]' ;; *) echo '[]' ;; esac`);
   script(join(tmp, 'vercel'), `echo "$*" >> "${join(tmp, 'vercel.args')}"\necho "NAME  VALUE\nVC_HAVE  ${PLANTED}"`);
 });

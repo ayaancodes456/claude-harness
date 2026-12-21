@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// The fake CLIs are #!/bin/sh scripts. '/usr/bin:/bin' is a POSIX PATH; on Windows the
+// minimal PATH that still holds sh is the folder of sh.exe.
+const MIN_PATH = process.platform === 'win32' ? process.env.PATH.split(delimiter).find((d) => existsSync(join(d, 'sh.exe'))) : '/usr/bin:/bin';
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
 const WIKI = join(ROOT, 'wiki.mjs');
@@ -47,14 +50,15 @@ case "$1" in
   variable) echo '[{"name":"GH_VAR","value":"${PLANTED}"}]' ;;
 esac`);
   script(join(tmp, 'vercel'), `
-echo "$(pwd) $*" >> "${vercelLog}"
+d=$(pwd); command -v cygpath >/dev/null && d=$(cygpath -w "$d")
+echo "$d $*" >> "${vercelLog}"
 echo "Retrieving project ${PLANTED}" >&2
 echo "> Environment Variables found"
 echo "name        value       environments   created"
 echo "VC_HAVE     Encrypted   Production     1d ago"
 echo "VC_LEAK     ${PLANTED}  Production     1d ago"`);
 
-  env = { HOME: home, PATH: '/usr/bin:/bin', GH_BIN: join(tmp, 'gh'), VERCEL_BIN: join(tmp, 'vercel') };
+  env = { HOME: home, PATH: MIN_PATH, GH_BIN: join(tmp, 'gh'), VERCEL_BIN: join(tmp, 'vercel') };
 
   registry = join(tmp, 'projects.json');
   writeFileSync(
@@ -109,7 +113,7 @@ describe('secrets', () => {
     assert.match(block, /Breaks: the nightly sync/);
     assert.match(block, new RegExp(`Add it: ${join(tmp, 'gh').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} secret set GH_MISSING -R acme/app`));
     assert.match(block, /Add it: cd .*alpha && vercel env add VC_MISSING production/);
-    assert.match(block, new RegExp(`Add it: add LOCAL_MISSING=\\.\\.\\. to ${join(dirs.alpha, '.env')}`));
+    assert.match(block, new RegExp(`Add it: add LOCAL_MISSING=\\.\\.\\. to ${join(dirs.alpha, '.env').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   });
 
   test('present secrets (gh secret, gh variable, vercel, .env with export) are not reported missing', () => {
@@ -132,7 +136,7 @@ describe('secrets', () => {
   });
 
   test('vercel runs in the linked checkout with the default environment', () => {
-    assert.match(readFileSync(vercelLog, 'utf8'), new RegExp(`^${dirs.alpha} env ls --environment production$`, 'm'));
+    assert.match(readFileSync(vercelLog, 'utf8'), new RegExp(`^${dirs.alpha.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} env ls --environment production$`, 'm'));
   });
 
   test('a missing vercel CLI is "can\'t check"', () => {
