@@ -209,11 +209,10 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   const head = typeof pr?.headRefOid === 'string' ? pr.headRefOid : '';
   const review = reviewOfHead(pr?.comments, head, trusted, pr?.baseRefName ?? '');
   const clean = reviewClean(review);
-  const typed = reviewRecordLine(pr, head);
+  const typed = reviewRecordLine(pr, head, trusted);
   // A clean harness review of this exact commit counts as the independent reviewer, with the model it names.
   const reviewLines = body.split('\n').filter(namesReviewer);
   if (clean) reviewLines.push(`Independent review: ${review.reviewer} (harness review of ${head.slice(0, 7)})`);
-  if (typed.reviewer) reviewLines.push(`Independent review: ${typed.reviewer} (typed review of ${head.slice(0, 7)})`);
   add('reviewer', reviewLines.length ? 'pass' : 'FAIL', clean ? `harness review of ${head.slice(0, 7)} by ${review.reviewer}` : reviewLines.length ? 'a review line (other than the scope verdict) names who or which model' : 'body names no independent reviewer and model; run one on the final diff and add "Independent review: <reviewer>, <model>"');
 
   const files = (pr?.files ?? []).map((f) => (typeof f === 'string' ? f : f?.path ?? '')).filter(Boolean);
@@ -253,6 +252,7 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   if (harnessRepo) no.push("the harness's own repo is always the owner's call");
   if (tier.tier !== 'routine') no.push(`tier is needs-you: ${tier.why}`);
   if (!clean) no.push('latest commit has no clean review');
+  if (typed.status !== 'pass') no.push('no typed review record of the latest commit');
   if (!trusted.some((t) => String(t).toLowerCase() === String(pr?.author?.login ?? '').toLowerCase())) no.push('PR author is not the owner');
   if (pr?.isDraft) no.push('draft');
   if (pr?.mergeable !== 'MERGEABLE') no.push(`mergeable is ${String(pr?.mergeable ?? 'unknown').toLowerCase()}`);

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { evaluatePr, policyFor, runPrCheck } from '../cos-tools.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from '../required-checks.mjs';
-import { writeBlock } from '../review-record.mjs';
 
 const BODY = `Outcome: done.
 
@@ -40,9 +39,7 @@ const run = (name, status, conclusion, workflowName = '') => ({ __typename: 'Che
 const done = (name, conclusion = 'SUCCESS', wf) => run(name, 'COMPLETED', conclusion, wf);
 // The real Acme shape: only CodeQL runs.
 const ACME = [done('Analyze (python)', 'SUCCESS', 'CodeQL'), done('Analyze (javascript-typescript)', 'SUCCESS', 'CodeQL'), done('CodeQL', 'SUCCESS', '')];
-const HEAD = 'a'.repeat(40);
-const RECORD = { version: 1, commit: HEAD, base: 'main', reviewer: 'opus', covers: ['correctness', 'scope', 'security'], verdict: 'pass', scope: 'pass', findings: [] };
-const pr = (rollup) => ({ body: BODY, files: [{ path: 'app/page.tsx' }], statusCheckRollup: rollup, headRefOid: HEAD, comments: [{ author: { login: 'me' }, body: writeBlock(RECORD) }] });
+const pr = (rollup) => ({ body: BODY, files: [{ path: 'app/page.tsx' }], statusCheckRollup: rollup });
 const line = (r) => r.lines.find((l) => l.name === 'required-checks');
 const stateOf = (entry, rollup) => requiredCheckStates(resolveRequiredChecks([entry]), rollup)[0].state;
 const req = (list) => ({ requiredChecks: resolveRequiredChecks(list) });
