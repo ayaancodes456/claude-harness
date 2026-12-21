@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +40,12 @@ function makeRepo(dir, { gate = true } = {}) {
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'init');
 }
+
+// A home outside tmp, so cos writes these test folders as absolute paths, not ~/: the Windows temp folder sits under the real home.
+const awayHome = () => {
+  const home = join(tmp, 'away-home');
+  return { HOME: home, USERPROFILE: home };
+};
 
 function cos(args, { input, registry, env } = {}) {
   const r = spawnSync('node', [COS, ...args, ...(registry ? ['--registry', registry] : [])], {
@@ -423,14 +429,14 @@ describe('gh targets the origin repo', () => {
     makeRepo(repo);
     git(repo, 'remote', 'add', 'origin', originUrl);
     git(repo, 'remote', 'add', 'upstream', 'https://github.com/someone/public-repo.git');
-    const bin = join(repo, '..', `bin-${repo.split('/').pop()}`);
+    const bin = join(repo, '..', `bin-${basename(repo)}`);
     mkdirSync(bin);
     const log = join(bin, 'gh.log');
     writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\necho '[]'\n`);
     chmodSync(join(bin, 'gh'), 0o755);
     const reg = join(bin, 'projects.json');
     writeFileSync(reg, JSON.stringify({ projects: [{ id: 'g', name: 'G', checkouts: [repo] }] }));
-    const r = cos(['status', '--json'], { registry: reg, env: { PATH: `${bin}:${process.env.PATH}` } });
+    const r = cos(['status', '--json'], { registry: reg, env: { PATH: `${bin}${delimiter}${process.env.PATH}` } });
     return { r, log, checkout: JSON.parse(r.out).projects[0].checkouts[0] };
   };
 
@@ -507,7 +513,7 @@ describe('new', () => {
   test('creates the folder, repo, files, commit and registry entry, and a rerun skips them', () => {
     const { root, reg } = setup();
     const dir = join(root, 'my-app');
-    const first = make(root, reg);
+    const first = make(root, reg, [], awayHome());
     assert.equal(first.code, 0, first.err);
     assert.match(first.out, /created folder/);
     assert.ok(first.out.trim().endsWith(dir));
@@ -768,7 +774,7 @@ describe('add', () => {
     git(root, 'clone', seed, dir);
     git(dir, 'remote', 'set-url', 'origin', `${GIT_AT}:acme/cool-tool.git`);
     const before = git(dir, 'status', '--porcelain', '--ignored') + git(dir, 'rev-parse', 'HEAD');
-    const r = cos(['add', dir, '--what', 'A tool.', '--keywords', 'cool, tooling,,'], { registry: reg });
+    const r = cos(['add', dir, '--what', 'A tool.', '--keywords', 'cool, tooling,,'], { registry: reg, env: awayHome() });
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /origin: acme\/cool-tool; default branch: trunk/);
     assert.match(r.out, /fill in "public" for cool-tool/);
@@ -778,6 +784,19 @@ describe('add', () => {
     });
     assert.equal(git(dir, 'status', '--porcelain', '--ignored') + git(dir, 'rev-parse', 'HEAD'), before);
     assert.equal(existsSync(`${reg}.tmp`), false);
+  });
+
+  test('a folder under home is stored as ~/ with / and found again by path', () => {
+    const { root, reg } = setup();
+    const env = { HOME: root, USERPROFILE: root };
+    const dir = join(root, 'code', 'thing');
+    makeRepo(dir);
+    const r = cos(['add', dir], { registry: reg, env });
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(projects(reg)[1].checkouts, ['~/code/thing']);
+    const again = cos(['add', dir, '--id', 'other'], { registry: reg, env });
+    assert.match(again.err, /already registered as "thing"/);
+    assert.equal(projects(reg).length, 2);
   });
 
   test('--id and --name override the folder name', () => {

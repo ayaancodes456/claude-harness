@@ -428,7 +428,12 @@ function gatherStatus(projects, opts) {
   }));
 }
 
-const tilde = (p) => (p.startsWith(homedir()) ? `~${p.slice(homedir().length)}` : p);
+/** A path under home as `~/` plus `/`-separated parts: the only home form expandHome and the registry readers expand. */
+const tilde = (p) => {
+  const home = homedir();
+  if (p === home) return '~';
+  return p.startsWith(home + sep) ? `~/${p.slice(home.length + 1).split(sep).join('/')}` : p;
+};
 
 function describeCheckout(c, { full = false } = {}) {
   if (!c.exists) return 'missing';
@@ -1001,11 +1006,14 @@ function cmdLearned(flags) {
 
 const shellQuote = (s) => (/^[\w./@%+=:,~-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
-/** `~` only expands unquoted, so a home-relative path keeps `~/` bare and quotes the rest. */
+/**
+ * `~` only expands unquoted, so a home-relative path keeps `~/` bare and quotes the rest.
+ * The shell expands `~` from HOME, which os.homedir() ignores on Windows; the rest uses `/` for sh.
+ */
 const shellPath = (p) => {
-  const home = homedir();
+  const home = process.env.HOME || homedir();
   if (p === home) return '~';
-  return p.startsWith(home + sep) ? `~/${shellQuote(p.slice(home.length + 1))}` : shellQuote(p);
+  return p.startsWith(home + sep) ? `~/${shellQuote(p.slice(home.length + 1).split(sep).join('/'))}` : shellQuote(p);
 };
 
 /**
