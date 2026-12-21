@@ -10,7 +10,7 @@ change. Drop a row once its mistake can't happen.
 Enforcer kinds: **hook** (Claude Code runs it; a block stops the tool call),
 **check** (a command whose FAIL a hook or gate acts on), **gate** (a
 `.claude/gate.json` step), **test** (`node --test test/*.test.mjs`),
-**review** (the daily review looks for it after the fact), **nothing**.
+**review** (the daily review looks for it after the fact), **permission rule** (a deny rule in `~/.claude/settings.json`), **nothing**.
 
 | Rule (global/CLAUDE.md) | Enforced by | Kind |
 | --- | --- | --- |
@@ -36,6 +36,7 @@ Enforcer kinds: **hook** (Claude Code runs it; a block stops the tool call),
 | Go-live readiness: a real-data project's first go-live needs backup with a tested restore, error alerts received, uptime and a runbook | `cos.mjs ready <project>` (`ready.mjs`) prints four PASS/FAIL lines; `walls.mjs` accepts `HARNESS_OWNER_GO_LIVE=1` for a project with `ops.realData` yes and `ops.live` no only when it passes. Live projects and `ask-owner` ones are report only and blocked nowhere. Partial because: a git-linked Vercel project publishes on merge to main and skips this gate; the check reads hand-recorded fields (it does not check that the alert channel is the Telegram bot), so nothing proves they are real; an unmapped folder with an unrelated URL is unchanged; a go-live command from an unmapped folder that names no project (e.g. `promote dpl_abc`, `rollback`) is not checked | check + hook (partial) |
 | Merges: the owner's yes, except the steward's auto-merge | `cos.mjs pr-automerge` merges only a PR that `pr-check` calls `auto-merge: pass`; nothing checks the owner's yes on any other merge | check (partial) |
 | Publishing the starter | `make-starter.mjs` refuses to publish when its leak scan finds anything; nothing runs `publish-starter` after a merge | check (partial) |
+| Never destroy work or read secrets: no `git reset --hard`, `git clean`, `git checkout -- <file>`, `git restore`, `git stash drop`; no reading `.env` files; no editing a project's `protectedPaths` | `install.sh` adds deny rules from `global/permissions.json` and each project's `protectedPaths` to `~/.claude/settings.json`; Claude Code enforces them for Bash, PowerShell, Read and Edit. A text rule misses forms such as `git -C . reset --hard` | permission rule (partial) |
 | GitHub: your own repo only | `walls.mjs`: `git push` only to `origin`, `gh pr`/`gh repo` only with `-R <origin>` | hook |
 | Lessons on the right layer | the daily review's ledger (rung per row) and this table | review |
 | All my projects at once goes to `/cos` | nothing | nothing |

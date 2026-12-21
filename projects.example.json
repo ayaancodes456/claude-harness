@@ -21,6 +21,9 @@
         "recipes",
         "meal plan"
       ],
+      "protectedPaths": [
+        "tests/golden/family-favorites.json"
+      ],
       "public": {
         "branches": [
           "main"

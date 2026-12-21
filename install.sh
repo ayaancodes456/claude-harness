@@ -1,6 +1,7 @@
 #!/bin/sh
 # registers the hooks: the wrong-folder and chat-size warning (UserPromptSubmit), the
-# until-ready gate (Stop) and the push/gh/merge walls (PreToolUse on Bash), and sets CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000 in settings.json env when unset. Safe to rerun. Pass --dry-run to only print actions.
+# until-ready gate (Stop) and the push/gh/merge walls (PreToolUse on Bash and PowerShell), adds the deny rules of global/permissions.json
+# and each project's protectedPaths to permissions.deny, and sets CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000 in settings.json env when unset. Safe to rerun. Pass --dry-run to only print actions.
 set -eu
 
 DRY=0
@@ -168,17 +169,18 @@ else
   node "$HERE/cos.mjs" init --harness "$HARNESS" || STATUS=1
 fi
 
-node - "$HARNESS" "$CLAUDE_DIR/settings.json" "$DRY" <<'EOF' || STATUS=1
-const fs = require('node:fs');
-const path = require('node:path');
-const [harness, file, dry] = process.argv.slice(2);
+node --input-type=module - "$HARNESS" "$CLAUDE_DIR/settings.json" "$DRY" "$HERE" <<'EOF' || STATUS=1
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [harness, file, dry, here] = process.argv.slice(2);
 
 // One row per hook. `ours` recognises an older copy of the same hook (another
 // folder) so a rerun replaces it instead of adding a second one.
 const HOOKS = [
   { event: 'UserPromptSubmit', command: `node "${harness}/cos.mjs" hook`, timeout: 5, ours: /cos\.mjs"? hook$/ },
   { event: 'Stop', command: `node "${harness}/gate/qa-gate.mjs"`, timeout: 1800, ours: /gate\/qa-gate\.mjs"?$/ },
-  { event: 'PreToolUse', matcher: 'Bash', command: `node "${harness}/walls.mjs"`, timeout: 45, ours: /\/walls\.mjs"?$/ },
+  { event: 'PreToolUse', matcher: 'Bash|PowerShell', command: `node "${harness}/walls.mjs"`, timeout: 45, ours: /\/walls\.mjs"?$/ },
 ];
 
 // Settings env values set only when the owner has not set them. A fresh desktop chat already holds 85k-123k tokens,
@@ -188,13 +190,38 @@ const ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' };
 // Values an earlier install.sh wrote; a rerun upgrades these but never touches a value the owner chose.
 const OLD_ENV = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '150000' };
 
+const fail = (msg) => {
+  console.error(`install.sh: ${msg}. Nothing was written to ${file}.`);
+  process.exit(1);
+};
+const readJson = (f, what) => {
+  try {
+    return JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch (e) {
+    return fail(`${what} (${f}) is not valid JSON: ${e.message}`);
+  }
+};
+
+// The deny rules: global/permissions.json (from this copy of the harness, a task worktree included) plus each
+// project's protectedPaths (from the live projects.json). Computed before any write,
+// so a bad file stops the install with nothing changed.
+const { denyRules } = await import(pathToFileURL(path.join(here, 'permissions.mjs')).href);
+const registryFile = path.join(harness, 'projects.json');
+let DENY;
+try {
+  DENY = denyRules(readJson(path.join(here, 'global', 'permissions.json'), 'permissions.json'), fs.existsSync(registryFile) ? readJson(registryFile, 'projects.json') : null);
+} catch (e) {
+  fail(e.message);
+}
+
 const exists = fs.existsSync(file);
-const settings = exists ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+const settings = exists ? readJson(file, 'settings.json') : {};
+if (settings.permissions?.deny !== undefined && !Array.isArray(settings.permissions.deny)) fail(`permissions.deny in ${file} is not a list`);
 settings.hooks ??= {};
 const todo = HOOKS.filter((h) => {
   const groups = settings.hooks[h.event] ?? [];
   const all = groups.flatMap((g) => g.hooks ?? []);
-  const current = all.some((x) => x.command === h.command) && !all.some((x) => h.ours.test(x.command ?? '') && x.command !== h.command);
+  const current = groups.some((g) => g.matcher === h.matcher && (g.hooks ?? []).some((x) => x.command === h.command)) && !all.some((x) => h.ours.test(x.command ?? '') && x.command !== h.command);
   if (current) console.log(`already hook ${h.command} in ${file}`);
   return !current;
 });
@@ -205,9 +232,14 @@ const envTodo = Object.entries(ENV).filter(([k]) => {
   return have === undefined || String(have) === OLD_ENV[k];
 });
 
-if (!todo.length && !envTodo.length) {
+const have = new Set(settings.permissions?.deny ?? []);
+const denyTodo = DENY.filter((r) => !have.has(r));
+if (DENY.length > denyTodo.length) console.log(`already deny rules (${DENY.length - denyTodo.length}) in ${file}`);
+
+if (!todo.length && !envTodo.length && !denyTodo.length) {
   // nothing to write
 } else if (dry === '1') {
+  for (const r of denyTodo) console.log(`[dry-run] added deny rule ${r} to ${file}`);
   for (const h of todo) console.log(`[dry-run] added hook ${h.command} to ${file}`);
   for (const [k, v] of envTodo) console.log(`[dry-run] set env ${k}=${v} in ${file}`);
 } else {
@@ -222,6 +254,10 @@ if (!todo.length && !envTodo.length) {
     settings.hooks[h.event] = groups.filter((g) => g.hooks.length);
     settings.hooks[h.event].push({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command: h.command, timeout: h.timeout }] });
     console.log(`added hook ${h.command} to ${file}`);
+  }
+  if (denyTodo.length) {
+    settings.permissions = { ...settings.permissions, deny: [...(settings.permissions?.deny ?? []), ...denyTodo] };
+    for (const r of denyTodo) console.log(`added deny rule ${r} to ${file}`);
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');

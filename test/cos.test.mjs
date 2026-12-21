@@ -350,6 +350,120 @@ describe('install.sh', () => {
     assert.equal(readFileSync(join(home, '.claude/skills/wiki/mine.md'), 'utf8'), 'mine');
   });
 
+  // A copy of the harness outside git, so the test controls projects.json (a worktree install reads the main checkout's).
+  const sandbox = (registry) => {
+    const dir = mkdtempSync(join(tmp, 'harness-'));
+    cpSync(ROOT, dir, { recursive: true, filter: (p) => !/[\\/](\.git|node_modules|test|\.audit)([\\/]|$)/.test(p.slice(ROOT.length)) });
+    rmSync(join(dir, 'projects.json'), { force: true });
+    if (registry !== undefined) writeFileSync(join(dir, 'projects.json'), typeof registry === 'string' ? registry : JSON.stringify(registry));
+    return dir;
+  };
+  const installFrom = (dir, home, ...args) =>
+    spawnSync('sh', [join(dir, 'install.sh'), ...args], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
+  const settingsOf = (home) => JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8'));
+  const GENERIC = JSON.parse(readFileSync(join(ROOT, 'global/permissions.json'), 'utf8')).deny;
+  const GOLDEN = 'app/tests/golden_example.py';
+  const wallsGroups = (settings) => settings.hooks.PreToolUse.filter((g) => g.hooks.some((h) => h.command.includes('walls.mjs')));
+
+  test('adds the deny rules and the Bash|PowerShell walls hook', () => {
+    const dir = sandbox({ projects: [{ id: 'a', name: 'A', checkouts: [], protectedPaths: [GOLDEN] }] });
+    const home = freshHome();
+    const r = installFrom(dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    const settings = settingsOf(home);
+    assert.deepEqual(settings.permissions.deny, [...GENERIC, `Edit(//**/${GOLDEN})`]);
+    assert.match(r.stdout, /added deny rule Bash\(git reset --hard\*\)/);
+    assert.match(r.stdout, /added deny rule Edit\(\/\/\*\*\/app\/tests\/golden_example\.py\)/);
+    const groups = wallsGroups(settings);
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].matcher, 'Bash|PowerShell');
+  });
+
+  test('a fresh install with no projects.json adds the generic rules only', () => {
+    const home = freshHome();
+    const r = installFrom(sandbox(), home);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(settingsOf(home).permissions.deny, GENERIC);
+  });
+
+  test('a second run changes no byte and prints only already lines for the rules', () => {
+    const dir = sandbox({ projects: [{ id: 'a', name: 'A', checkouts: [], protectedPaths: [GOLDEN] }] });
+    const home = freshHome();
+    installFrom(dir, home);
+    const before = readFileSync(join(home, '.claude/settings.json'));
+    const second = installFrom(dir, home);
+    assert.equal(second.status, 0, second.stderr);
+    assert.deepEqual(readFileSync(join(home, '.claude/settings.json')), before);
+    assert.match(second.stdout, /already deny rules \(\d+\)/);
+    assert.doesNotMatch(second.stdout, /added deny rule/);
+  });
+
+  test('keeps the owner rules and other keys, and adds only what is missing', () => {
+    const home = freshHome();
+    mkdirSync(join(home, '.claude'));
+    const mine = {
+      defaultMode: 'plan',
+      permissions: { allow: ['Bash(ls)'], ask: ['Bash(rm *)'], deny: ['Bash(curl *)', GENERIC[0]] },
+      hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command: 'other-tool' }] }] },
+    };
+    writeFileSync(join(home, '.claude/settings.json'), JSON.stringify(mine));
+    const r = installFrom(sandbox(), home);
+    assert.equal(r.status, 0, r.stderr);
+    const s = settingsOf(home);
+    assert.equal(s.defaultMode, 'plan');
+    assert.deepEqual(s.permissions.allow, ['Bash(ls)']);
+    assert.deepEqual(s.permissions.ask, ['Bash(rm *)']);
+    assert.deepEqual(s.permissions.deny, ['Bash(curl *)', ...GENERIC]);
+    assert.equal(r.stdout.includes(`added deny rule ${GENERIC[0]}`), false);
+    assert.ok(s.hooks.PreToolUse.some((g) => g.matcher === 'Write' && g.hooks[0].command === 'other-tool'));
+  });
+
+  test('a rerun upgrades an installed Bash matcher in place and leaves one walls hook', () => {
+    const dir = sandbox();
+    const home = freshHome();
+    installFrom(dir, home);
+    const file = join(home, '.claude/settings.json');
+    const s = settingsOf(home);
+    wallsGroups(s)[0].matcher = 'Bash';
+    writeFileSync(file, JSON.stringify(s));
+    const r = installFrom(dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    const groups = wallsGroups(settingsOf(home));
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].matcher, 'Bash|PowerShell');
+    assert.equal(groups[0].hooks.length, 1);
+  });
+
+  test('a malformed protectedPaths fails with exit 1 and writes nothing to settings.json', () => {
+    const home = freshHome();
+    mkdirSync(join(home, '.claude'));
+    const file = join(home, '.claude/settings.json');
+    writeFileSync(file, '{"theme":"dark"}\n');
+    const r = installFrom(sandbox({ projects: [{ id: 'bad', name: 'B', checkouts: [], protectedPaths: ['../x'] }] }), home);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /bad.*protectedPaths\[0\].*"\.\."/);
+    assert.equal(readFileSync(file, 'utf8'), '{"theme":"dark"}\n');
+    assert.equal(existsSync(`${file}.bak`), false);
+  });
+
+  test('a permissions.json that does not parse fails with exit 1 and writes nothing', () => {
+    const dir = sandbox();
+    writeFileSync(join(dir, 'global/permissions.json'), '{ not json');
+    const home = freshHome();
+    const r = installFrom(dir, home);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /permissions\.json .* is not valid JSON/);
+    assert.equal(existsSync(join(home, '.claude/settings.json')), false);
+  });
+
+  test('dry run prints each deny rule and writes nothing', () => {
+    const home = freshHome();
+    const r = installFrom(sandbox(), home, '--dry-run');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\[dry-run\] added deny rule Read\(\/\/\*\*\/\.env\)/);
+    assert.equal(existsSync(join(home, '.claude/settings.json')), false);
+  });
+
   test('dry run changes nothing', () => {
     const home = freshHome();
     const r = install(home, '--dry-run');
