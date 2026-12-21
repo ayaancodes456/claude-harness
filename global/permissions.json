@@ -1,0 +1,23 @@
+{
+  "deny": [
+    "Bash(git reset --hard*)",
+    "Bash(git clean*)",
+    "Bash(git checkout -- *)",
+    "Bash(git restore*)",
+    "Bash(git stash drop*)",
+    "PowerShell(git reset --hard*)",
+    "PowerShell(git clean*)",
+    "PowerShell(git checkout -- *)",
+    "PowerShell(git restore*)",
+    "PowerShell(git stash drop*)",
+    "Read(//**/.env)",
+    "Read(//**/.env.local)",
+    "Read(//**/.env.*.local)",
+    "Read(//**/.env.development)",
+    "Read(//**/.env.dev)",
+    "Read(//**/.env.production)",
+    "Read(//**/.env.prod)",
+    "Read(//**/.env.staging)",
+    "Read(//**/.env.test)"
+  ]
+}
