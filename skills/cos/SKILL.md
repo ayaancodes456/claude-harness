@@ -214,9 +214,12 @@ The owner: "build it, keep asking me for merges unless they're private."
 Only the PR steward (`scheduled/pr-steward.md`) merges without a yes, and only when
 `pr-check` shows `auto-merge: pass - ELIGIBLE` (reference.md, "PR steward").
 
-`pr-check` shows a `review-record` line. A PR passes it only with a valid pass
-record for its head commit. A high or critical finding blocks a pass. Send a
-PR with a failing line back to its worker to get a new review of the head.
+`pr-check` shows a `review-record` line. A missing record, or one of an older
+commit, is a FLAG: it blocks auto-merge only. A record of the head with
+findings, a scope fail or a wrong base is a FAIL, and so is a broken block of
+the head. Only the PR body, the PR author and trusted logins can supply a
+record. A FAIL stays on that commit. Send the PR back to its worker for a new
+commit and a new review of it.
 
 Don't ask about routine PRs one at a time. Gather every ready PR into a private
 base (`node H/cos.mjs pr-sweep` lists them as `owner`, status lists them under
