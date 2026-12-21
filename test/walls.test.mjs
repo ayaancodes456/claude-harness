@@ -1559,10 +1559,15 @@ describe('rule 8: git commands that throw away work', () => {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
   });
-  test('a conflict form of checkout with paths is allowed only while a conflict is in progress', () => {
-    for (const cmd of ['git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f']) {
-      assert.equal(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => true }), null, cmd);
-      assert.match(viaBash(cmd, repo, { ...ruleDeps, conflictInProgress: () => false }) ?? '', RULE8, cmd);
+  test('a conflict form of checkout is allowed only when every named path is an unmerged file', () => {
+    const fUnmerged = { ...ruleDeps, unmergedFiles: (dir, paths) => ['f', 'sub/g'].filter((u) => paths.some((p) => p === '.' || p.replace(/^\.\//, '') === u)) };
+    for (const cmd of ['git checkout --ours -- f', 'git checkout --theirs f', 'git checkout --merge -- f', 'git checkout --conflict=diff3 f', 'git checkout --theirs ./f sub/g']) {
+      assert.equal(viaBash(cmd, repo, fUnmerged), null, cmd);
+      assert.match(viaBash(cmd, repo, { ...ruleDeps, unmergedFiles: () => [] }) ?? '', RULE8, cmd);
+      assert.match(viaBash(cmd, repo, { ...ruleDeps, unmergedFiles: () => null }) ?? '', RULE8, `git fails: ${cmd}`);
+    }
+    for (const cmd of ['git checkout --theirs .', 'git checkout --ours -- src', 'git checkout --theirs "*.js"', 'git checkout --theirs f README.md']) {
+      assert.match(viaBash(cmd, repo, fUnmerged) ?? '', /name each conflicted file/, cmd);
     }
   });
   test('a path that is also a ref is a branch switch; real git answers the question', () => {
@@ -1655,6 +1660,31 @@ describe('the walls review fixes', () => {
       assert.ok(viaPs(cmd, repo, noPrCheck), cmd);
     }
   });
+  test('PowerShell: a backtick after the assignment, and a hashtable key, do not hide the command', () => {
+    for (const cmd of ['$x = `\ngit reset --hard', '$x = `\r\n  git reset --hard', '$x = `git reset --hard', '$h = @{ a = git reset --hard }', '$h = @{a=git reset --hard}', '[string] [int[]]$r = git reset --hard']) {
+      assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE8, cmd);
+    }
+    for (const cmd of ["$h = @{ a = 1; b = 'x' }", '[string]$r = 5', "[IO.File]::Exists('a')"]) assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('PowerShell: type literals before a command are read fast and do not hide the rest of the line', () => {
+    const t = Date.now();
+    assert.match(viaPs(`${'[a]'.repeat(40)}x; git push upstream main`) ?? '', /upstream/);
+    assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  });
+  test('no worst-case text makes one call take more than 1 second, and none throws', () => {
+    const runs = ['*', '?', '[a]', '{a,b}', '$(', '"', "'", '`', ';', '|', '('];
+    const cases = [];
+    for (const run of runs) for (const n of [10, 100, 2000]) for (const at of ['', 'cat ', '$x = ']) cases.push(at + run.repeat(n));
+    cases.push(`echo ${'a'.repeat(20000)}`);
+    for (const cmd of cases) {
+      for (const [tool, text] of [['Bash', () => cmd], ['PowerShell', () => fromPowerShell(cmd)]]) {
+        const t = Date.now();
+        decideRaw(text(), repo, ruleDeps);
+        const took = Date.now() - t;
+        assert.ok(took < 1000, `${tool}: ${cmd.slice(0, 30)}... (${cmd.length} characters) took ${took} ms`);
+      }
+    }
+  });
   test('PowerShell: an assignment of a value is not a command', () => {
     for (const cmd of ["$msg = 'git clean -fd'", '$msg = "git reset --hard"', '$env:FOO = "bar"', '$x = 5', '$x = -1', '$x = $true', '$files = Get-ChildItem', 'foreach ($f in $files) { git status }', 'if ($x -eq 1) { git status }', '$h = @{ a = 1; b = \'git reset --hard\' }', '@{ a = 1 }', 'git status 2>&1', "$m = @'\ngit clean -fd\n'@", 'git checkout main | Out-Null', '& git status', 'Get-ChildItem C:\\Users\\x | Select-Object Name']) {
       assert.equal(viaPs(cmd, repo, ruleDeps), null, cmd);
@@ -1703,6 +1733,15 @@ describe('the walls review fixes', () => {
     }
     assert.equal(viaPs('Get-Content .env.ex*', repo, ruleDeps), null);
   });
+  test('a long glob or brace word is read fast and does not hide the rest of the line', () => {
+    for (const cmd of [`cat .${'*'.repeat(40)}z; git push upstream main`, `cat ${'{a,b}'.repeat(30)}; git push upstream main`, `cat ${'{a,b}'.repeat(20000)}; git push upstream main`, `cat .en[v-[]${'*'.repeat(20)}; git push upstream main`]) {
+      const t = Date.now();
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', /upstream/, cmd.slice(0, 40));
+      assert.ok(Date.now() - t < 1000, `${cmd.slice(0, 40)} took ${Date.now() - t} ms`);
+    }
+    for (const w of [`.env${'{,}'.repeat(5000)}`, '.EN[A-Z]', '.e[m-o]v', '.env.[a-z]*']) assert.match(viaBash(`cat ${w}`, repo, ruleDeps) ?? '', RULE9, w.slice(0, 40));
+    for (const w of ['.en[!v]', '.env.[0-9]x', `.${'*'.repeat(30)}q`]) assert.equal(viaBash(`cat ${w}`, repo, ruleDeps), null, w);
+  });
   test('rule 9: a form that prints no file content is allowed', () => {
     for (const cmd of ['grep -q KEY .env', 'grep --quiet KEY .env', 'grep --silent KEY .env', 'grep -c KEY .env', 'grep --count KEY .env', 'grep -l KEY .env', 'grep --files-with-matches KEY .env', 'grep -qi key .env', 'grep -rl KEY .env', 'rg -q KEY .env', 'grep -c KEY < .env', 'grep -q KEY .env && echo yes', 'wc -l <.env', 'wc -l < sub/.env.local']) {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
@@ -1715,9 +1754,29 @@ describe('the walls review fixes', () => {
     }
     for (const cmd of ['Select-String KEY .env -CaseSensitive', 'Select-String -Path .env -Pattern KEY -Quiet:$false']) assert.match(viaPs(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
   });
-  test('rule 9: \`< file\` counts only when a reader (or tee) gets it', () => {
-    for (const cmd of ['while read l; do export "$l"; done < .env', 'while IFS== read -r k v; do export "$k=$v"; done < .env.local']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
-    for (const cmd of ['less < .env', 'sort < .env', 'cat < .env.local', 'tee < .env', 'sudo cat < .env', 'grep KEY < .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+  test('rule 9: \`< file\` is refused for every command, loops included, except wc and a grep or rg that prints nothing', () => {
+    for (const cmd of ['while read l; do export "$l"; done < .env', 'while IFS== read -r k v; do export "$k=$v"; done < .env.local', 'while read l; do echo "$l"; done < .env', 'xargs < .env', 'envsubst < .env', "tr -d '\\r' < .env", 'jq -R . < .env', "mapfile -t a < .env; printf '%s\\n' \"${a[@]}\"", 'less < .env', 'sort < .env', 'cat < .env.local', 'tee < .env', 'sudo cat < .env', 'grep KEY < .env']) {
+      const reason = viaBash(cmd, repo, ruleDeps);
+      assert.match(reason ?? '', RULE9, cmd);
+      assert.ok(reason.includes('set -a; . ./.env; set +a') && reason.includes('--env-file'), `the deny names a safe load form: ${cmd}`);
+    }
+    for (const cmd of ['wc -l < .env', 'grep -c KEY < .env', 'rg -q KEY < .env', 'sort < README.md', 'while read l; do echo "$l"; done < list.txt']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('rule 9: an input redirect with no command, as in \`$(< .env)\`, reads the file like cat', () => {
+    for (const cmd of ['echo "$(< .env)"', 'echo "$(<.env)"', `printf '%s\\n' "$(< .env)"`, 'x=$(< sub/.env.local); echo "$x"']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    assert.equal(viaBash('echo "$(< README.md)"', repo, ruleDeps), null);
+  });
+  test('rule 9: a long option that may take the next word as its value makes a quiet grep count as printing', () => {
+    for (const cmd of ["grep --exclude -q '' .env", "grep --regexp -l --regexp '' .env", 'grep --file -c .env', 'grep --context -q .env', 'grep --unknown -q x .env', 'rg --glob -q x .env', 'rg --type -l x .env']) {
+      assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
+    }
+    for (const cmd of ['grep --ignore-case -q KEY .env', 'grep --regexp=KEY -q .env', 'grep -q --max-count=1 KEY .env', 'rg --hidden -l KEY .env']) assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+  });
+  test('rule 9: the value of a grep --exclude, --exclude-dir or --include, or an rg -g or --glob, is a name pattern and not a file it prints', () => {
+    for (const cmd of ["grep -rn API_KEY --exclude='.env*' .", 'grep -rn KEY --exclude=.env .', 'grep -rn KEY --exclude .env .', 'grep -rn KEY --exclude-dir=.env --include .env.local .', "rg KEY -g '!.env' .", 'rg KEY --glob .env .', 'rg KEY --glob=.env* .']) {
+      assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
+    }
+    for (const cmd of ['grep --file=.env x', 'grep --exclude=x KEY .env', 'rg -g x KEY .env']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
   });
   test('rule 9: a reader whose output goes on to another command is still refused, and the deny names a load form that works', () => {
     for (const cmd of ["export $(grep -v '^#' .env | xargs)", 'export $(cat .env | xargs)', 'cat .env | xargs -I{} echo {}']) assert.match(viaBash(cmd, repo, ruleDeps) ?? '', RULE9, cmd);
@@ -1751,40 +1810,48 @@ describe('the walls review fixes', () => {
       assert.equal(viaBash(cmd, repo, ruleDeps), null, cmd);
     }
   });
-  test('checkout --ours, --theirs, -m, --merge and --conflict with paths run only while a conflict is in progress', () => {
+  test('checkout --ours, --theirs, -m, --merge and --conflict run only on paths that are each an unmerged file', () => {
     const forms = ['git checkout --theirs .', 'git checkout --ours -- .', 'git checkout --theirs f', 'git checkout --ours -- f', 'git checkout -m src', 'git checkout --merge .', 'git checkout --conflict=diff3 f'];
-    const inConflict = { ...ruleDeps, conflictInProgress: () => true };
-    const noConflict = { ...ruleDeps, conflictInProgress: () => false };
+    const allUnmerged = { ...ruleDeps, unmergedFiles: (dir, paths) => paths };
+    const noneUnmerged = { ...ruleDeps, unmergedFiles: () => [] };
     for (const cmd of forms) {
-      assert.match(viaBash(cmd, repo, noConflict) ?? '', RULE8, `Bash: ${cmd}`);
-      assert.match(viaPs(cmd, repo, noConflict) ?? '', RULE8, `PowerShell: ${cmd}`);
-      assert.equal(viaBash(cmd, repo, inConflict), null, `Bash: ${cmd}`);
-      assert.equal(viaPs(cmd, repo, inConflict), null, `PowerShell: ${cmd}`);
+      assert.match(viaBash(cmd, repo, noneUnmerged) ?? '', RULE8, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd, repo, noneUnmerged) ?? '', RULE8, `PowerShell: ${cmd}`);
+    }
+    for (const cmd of ['git checkout --theirs f', 'git checkout --ours -- f', 'git checkout --conflict=diff3 f']) {
+      assert.equal(viaBash(cmd, repo, allUnmerged), null, `Bash: ${cmd}`);
+      assert.equal(viaPs(cmd, repo, allUnmerged), null, `PowerShell: ${cmd}`);
     }
     // An unknown folder can't be asked, so the path form is refused.
-    assert.match(viaBash('cd $X && git checkout --theirs .', repo, inConflict) ?? '', RULE8);
-    // A branch switch and the patch form never ask git about a conflict.
-    const asks = { ...ruleDeps, conflictInProgress: () => assert.fail('asked about a conflict') };
-    for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
+    assert.match(viaBash('cd $X && git checkout --theirs -- f', repo, allUnmerged) ?? '', RULE8);
+    // A branch switch, the patch form and a checkout with no path never ask git.
+    const asks = { ...ruleDeps, unmergedFiles: () => assert.fail('asked git for unmerged files') };
+    for (const cmd of ['git checkout -m main', 'git checkout --merge feature', 'git checkout -p', 'git checkout -p -- f', 'git checkout --patch src', 'git checkout main', 'git checkout --theirs']) assert.equal(viaBash(cmd, repo, asks), null, cmd);
+    assert.match(viaBash('git checkout --theirs --pathspec-from-file=list.txt', repo, asks) ?? '', RULE8);
   });
-  test('real git tells whether a merge, rebase, cherry-pick or revert is in progress', () => {
+  test('real git names the unmerged files: only those may be checked out with --ours or --theirs', () => {
     const cr = join(tmp, 'conflict');
     mkdirSync(join(cr, 'src'), { recursive: true });
-    sh(cr, 'init', '-q', '-b', 'main');
-    const gitDir = join(cr, '.git');
-    assert.match(viaBash('git checkout --theirs src', cr) ?? '', RULE8);
-    for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
-      writeFileSync(join(gitDir, marker), '0'.repeat(40));
-      assert.equal(viaBash('git checkout --theirs src', cr), null, marker);
-      assert.equal(viaPs('$null = git checkout --ours -- src', cr), null, marker);
-      rmSync(join(gitDir, marker));
+    const run = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: cr, encoding: 'utf8' });
+    run('init', '-q', '-b', 'main');
+    writeFileSync(join(cr, 'src', 'f.txt'), 'base\n');
+    writeFileSync(join(cr, 'g.txt'), 'base\n');
+    run('add', '.');
+    run('commit', '-qm', 'base');
+    run('switch', '-qc', 'other');
+    writeFileSync(join(cr, 'src', 'f.txt'), 'other\n');
+    run('commit', '-qam', 'other');
+    run('switch', '-q', 'main');
+    writeFileSync(join(cr, 'src', 'f.txt'), 'main\n');
+    run('commit', '-qam', 'main');
+    assert.match(viaBash('git checkout --theirs src/f.txt', cr) ?? '', RULE8, 'no conflict yet');
+    assert.notEqual(run('merge', 'other').status, 0, 'the merge stops on a conflict');
+    writeFileSync(join(cr, 'g.txt'), 'unstaged edit\n');
+    for (const cmd of ['git checkout --theirs src/f.txt', 'git checkout --ours -- ./src/f.txt', 'cd src && git checkout --theirs f.txt']) assert.equal(viaBash(cmd, cr), null, cmd);
+    assert.equal(viaPs('$null = git checkout --ours -- src\\f.txt', cr), null);
+    assert.equal(viaBash(`git -C ${cr} checkout --theirs src/f.txt`, join(tmp, 'plain')), null);
+    for (const cmd of ['git checkout --theirs .', 'git checkout --theirs src', 'git checkout --theirs g.txt', 'git checkout --theirs "src/*.txt"', 'git checkout --merge src/f.txt g.txt']) {
+      assert.match(viaBash(cmd, cr) ?? '', /name each conflicted file/, cmd);
     }
-    for (const marker of ['rebase-merge', 'rebase-apply']) {
-      mkdirSync(join(gitDir, marker));
-      assert.equal(viaBash('git checkout --ours src', cr), null, marker);
-      rmSync(join(gitDir, marker), { recursive: true });
-    }
-    assert.match(viaBash('git checkout --merge src', cr) ?? '', RULE8);
-    assert.match(viaBash(`git -C ${cr} checkout --theirs src`, join(tmp, 'plain')) ?? '', RULE8);
   });
 });
