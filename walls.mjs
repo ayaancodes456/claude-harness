@@ -1932,7 +1932,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       if (nested) return nested;
     }
     // Before the skip of an empty command: `done < .env` and `xargs < .env` have no words left after unwrap.
-    if (!scriptLevel) lineLate ??= checkSecretStdin(words, raw, inputs.flatMap((s) => (s.words === raw && s.file !== undefined ? [s.file] : [])));
+    const stdin = inputs.filter((s) => s.words === raw);
+    if (!scriptLevel) lineLate ??= checkSecretStdin(words, raw, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
     // A command "name" with a space in it is a command line passed whole (`watch 'vercel --prod'`), or a
