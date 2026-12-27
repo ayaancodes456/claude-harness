@@ -8,6 +8,7 @@ import { DEFAULT_DESKTOP_DIR, DEFAULT_PROJECTS_DIR, findPaused, markResumed } fr
 import { USER_FILES } from './starter-update.mjs';
 import { uptimeWarningOn } from './uptime.mjs';
 import { scopeStatus } from './scope-check.mjs';
+import { copyDrift, dockerHealth } from './machine.mjs';
 import { runTool } from './cos-tools.mjs';
 import { runReviewRecord } from './review-record.mjs';
 import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
@@ -562,7 +563,7 @@ const secretsCacheFor = (registryFile) => join(dirname(resolve(registryFile)), '
 const NO_PROJECTS = 'No projects yet. Register a folder with `node cos.mjs add <folder>`, or start one with `node cos.mjs new <slug> --what "..."`.';
 
 /** Installed scheduled task -> its prompt in this repo's scheduled/ folder. */
-const SCHEDULED_PROMPTS = { 'resume-paused-sessions': 'resume-paused.md', 'cos-morning-brief': 'morning-brief.md', 'daily-harness-review': 'daily-review.md', 'pr-steward': 'pr-steward.md' };
+const SCHEDULED_PROMPTS = { 'resume-paused-sessions': 'resume-paused.md', 'cos-morning-brief': 'morning-brief.md', 'daily-harness-review': 'daily-review.md', 'pr-steward': 'pr-steward.md', 'cos-cleanup': 'cleanup.md' };
 
 const normalizePrompt = (text) => text.replaceAll(homedir(), '~').trim();
 
@@ -593,8 +594,14 @@ function cmdStatus(projects, flags, _positional, registryFile) {
   const uptimeSec = Number(fakeUptime ?? osUptime());
   const machine = { uptimeDays: Math.floor(uptimeSec / 86_400), warning: uptimeWarningOn(fakeUptime === undefined ? process.platform : 'darwin', uptimeSec) };
   const drift = scheduledDrift(process.env.COS_SCHEDULED_DIR ?? join(homedir(), '.claude', 'scheduled-tasks'));
-  if (flags.json) console.log(JSON.stringify(projects.length ? { machine, scheduledDrift: drift, projects: report } : { projects: report }, null, 2));
-  else console.log(renderStatus(report, [machine.warning, ...drift.map((d) => d.message)].filter(Boolean), { full: flags.full === true }));
+  const copies = copyDrift(process.env.COS_CLAUDE_DIR ?? join(homedir(), '.claude'), SELF_DIR);
+  const docker = dockerHealth();
+  if (flags.json) console.log(JSON.stringify(projects.length ? { machine, scheduledDrift: drift, copyDrift: copies, docker, projects: report } : { projects: report }, null, 2));
+  else {
+    const notices = [machine.warning, ...drift.map((d) => d.message), ...copies.map((d) => d.message), docker?.up === false && docker.line].filter(Boolean);
+    console.log(renderStatus(report, notices, { full: flags.full === true }));
+    if (docker?.up) console.log(docker.line);
+  }
 }
 
 /** Linked worktrees whose work is already in the default branch (or whose remote branch is gone) and that hold nothing uncommitted. */
@@ -1227,6 +1234,11 @@ function main() {
 
   if (command === 'startup') {
     import('./startup-size.mjs').then((m) => m.main(rest));
+    return;
+  }
+
+  if (command === 'cleanup') {
+    import('./cleanup.mjs').then((m) => m.main(rest)).catch((e) => refuse(`cleanup: ${e.message}`, 1));
     return;
   }
 

@@ -6,7 +6,9 @@ import { resolve } from 'node:path';
 const DAY_MS = 86_400_000;
 
 function git(cwd, ...args) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  // A removal of a worktree with node_modules takes minutes on Windows, and a kill would leave half of it.
+  const timeout = args[1] === 'remove' ? 600_000 : 10_000;
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
   return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd() };
 }
 
