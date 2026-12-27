@@ -1,7 +1,7 @@
 // What counts as a routine PR, and the review/steward markers the PR steward leaves in PR comments.
 // Leaf module: cos-tools.mjs (pr-check), pr-sweep.mjs and walls.mjs all read it.
 //
-// Markers are the first line of a PR comment written by the owner's own gh login (comments by anyone else are ignored):
+// Markers are the first line of a PR comment written by a trusted login (comments by anyone else are ignored):
 //   <!-- harness-review commit=<sha> base=<branch> verdict=pass|findings scope=pass|fail reviewer=<model> sig=<hmac> -->
 //   <!-- harness-steward commit=<sha> try=<n> -->
 // A review counts only for the commit and base branch it names, so a new push is reviewed again and an unchanged commit never is.
