@@ -217,7 +217,8 @@ export function tierOf(pr, files, approval = DEFAULT_APPROVAL) {
   const instructions = files.filter((f) => GATE_PATH.test(f) || INSTRUCTION_FILE.test(f));
   if (instructions.length) return { tier: 'needs you', why: `agent instruction or gate file: ${short(instructions)}` };
   if (files.every(plainDoc)) return { tier: 'routine', why: 'docs only' };
-  const risky = riskRows(files, { tests: true }).flatMap((r) => r.paths);
+  // Main's path rule still counts, so a doc or picture with a risky name beside code needs the owner, as it does on main.
+  const risky = [...riskRows(files, { tests: true }).flatMap((r) => r.paths), ...files.filter((f) => RISKY_PATH.test(f))];
   if (risky.length) return { tier: 'needs you', why: `risky path: ${[...new Set(risky)].slice(0, 3).join(', ')}` };
   const size = sizeOf(pr);
   if (size >= approval.routineMaxLines) return { tier: 'needs you', why: `${size} changed lines (routine is under ${approval.routineMaxLines})` };
