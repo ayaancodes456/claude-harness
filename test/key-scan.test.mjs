@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -117,6 +117,9 @@ describe('key-scan patterns', () => {
     assert.match(text, /skipped by \.key-scan-allow: test\/fixtures\/keys\.txt \(1\)/);
     assert.match(text, /lists a folder \(test\/fixtures\/\)/);
     assert.match(text, /this change edits \.key-scan-allow/);
+  });
+  test("every entry of the harness's own .key-scan-allow names a file that exists", () => {
+    for (const entry of readAllow(readFileSync(join(ROOT, '.key-scan-allow'), 'utf8'))) assert.ok(existsSync(join(ROOT, entry)), `${entry} is listed but does not exist`);
   });
 });
 
