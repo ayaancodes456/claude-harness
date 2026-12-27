@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -189,8 +189,9 @@ describe('key-scan on a real repo', () => {
 
     const named = newRepo('named');
     writeFileSync(join(named, `note-${STRIPE}.txt`), `k=${GH_OAUTH}\n`);
-    mkdirSync(join(named, 'we"ird'));
-    writeFileSync(join(named, 'we"ird', '.env'), 'A=1\n');
+    const odd = process.platform === 'win32' ? 'w\u00e9ird' : 'we"ird';
+    mkdirSync(join(named, odd));
+    writeFileSync(join(named, odd, '.env'), 'A=1\n');
     git(named, 'add', '-A');
     const n = run(named);
     assert.equal(n.code, 1);
@@ -270,11 +271,13 @@ describe('key-scan on a real repo', () => {
     assert.match(r.text, /wide\.txt:1: github token/);
 
     const two = newRepo('typechange');
-    symlinkSync('README.md', join(two, 'conf'));
-    commitAll(two, 'a link');
-    unlinkSync(join(two, 'conf'));
+    // The link goes into the index directly: Windows needs a privilege to make one on disk.
+    writeFileSync(join(two, 'conf'), 'README.md');
+    const target = git(two, 'hash-object', '-w', 'conf').stdout.trim();
+    git(two, 'update-index', '--add', '--cacheinfo', `120000,${target},conf`);
+    assert.equal(git(two, 'commit', '-q', '-m', 'a link').status, 0);
     writeFileSync(join(two, 'conf'), `k=${STRIPE}\n`);
-    git(two, 'add', '-A');
+    git(two, '-c', 'core.symlinks=true', 'add', '-A');
     assert.match(run(two).text, /conf:1: stripe secret key/);
   });
   test('--range reads each commit of a branch, so a key that a later commit removed is still found, and the allow list comes from the base', () => {
@@ -337,7 +340,7 @@ describe('key-scan on a real repo', () => {
     writeFileSync(join(dir, 'pay.js'), `const k = "${STRIPE}";\n`);
     git(dir, 'add', '.');
     const link = join(tmp, 'harness-link');
-    symlinkSync(ROOT, link);
+    symlinkSync(ROOT, link, 'junction');
     const r = spawnSync('node', [join(link, 'gate', 'key-scan.mjs')], { cwd: dir, encoding: 'utf8' });
     assert.equal(r.status, 1);
     assert.match(r.stdout, /^key-scan: 1 finding/);
@@ -391,7 +394,8 @@ describe('the key scan hooks', () => {
     const copy = join(tmp, 'harness-copy');
     mkdirSync(join(copy, 'gate'), { recursive: true });
     spawnSync('cp', ['-R', HOOKS, join(copy, 'gate', 'hooks')]);
-    symlinkSync(join(copy, 'gate', 'hooks', 'pre-commit'), join(dir, '.git', 'hooks', 'pre-commit'));
+    const link = process.platform === 'win32' ? linkSync : symlinkSync;
+    link(join(copy, 'gate', 'hooks', 'pre-commit'), join(dir, '.git', 'hooks', 'pre-commit'));
     writeFileSync(join(dir, 'a.js'), 'x\n');
     git(dir, 'add', '.');
     const r = spawnSync('git', [...ID, 'commit', '-q', '-m', 'x'], { cwd: dir, encoding: 'utf8', timeout: 20000, env: { ...process.env, HARNESS_DIR: ROOT } });
