@@ -28,7 +28,7 @@ const GIT_ENV = {
 
 let tmp;
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'wiki-test-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'wiki-test-')));
 });
 
 function wiki(dir, registry, ...args) {

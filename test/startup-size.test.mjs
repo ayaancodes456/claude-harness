@@ -13,7 +13,7 @@ const { measure, varying, frontmatter, approxTokens } = await import(__u(join(RO
 
 let tmp;
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'start-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'start-')));
   writeFileSync(join(tmp, 'extra.md'), 'imported text '.repeat(10));
   writeFileSync(join(tmp, 'CLAUDE.md'), 'Rules, written 2026-11-05.\n\n' + '@' + 'extra.md\n');
   mkdirSync(join(tmp, 'skills', 's1'), { recursive: true });
@@ -48,7 +48,7 @@ describe('startup size', () => {
 
   test('counts project CLAUDE.md, the shared memory of a worktree and enabled plugin listings', (t) => {
     // Its own temp folder: the suite folder has a CLAUDE.md that a child folder would load.
-    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'start-repo-')));
+    const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'start-repo-')));
     t.after(() => rmSync(tmp, { recursive: true, force: true }));
     const claudeDir = join(tmp, 'cl');
     const repo = join(tmp, 'My_Repo.x');
