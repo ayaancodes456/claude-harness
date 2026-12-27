@@ -48,8 +48,12 @@ before(() => {
   writeFileSync(join(repo, 'a.txt'), 'a');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'init');
-  for (const name of ['done', 'served', 'dirty']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  for (const name of ['done', 'served', 'dirty', 'ahead']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
   writeFileSync(join(tmp, 'dirty', 'scratch.txt'), 'x'.repeat(5000));
+  // Clean, with a commit that main lacks: git would remove it, so only the plan keeps it.
+  writeFileSync(join(tmp, 'ahead', 'b.txt'), 'b');
+  git(join(tmp, 'ahead'), 'add', '-A');
+  git(join(tmp, 'ahead'), 'commit', '-q', '-m', 'unmerged');
   mkdirSync(join(repo, '.claude', 'worktrees', 'orphan'), { recursive: true });
   writeFileSync(join(repo, '.claude', 'worktrees', 'orphan', 'big'), 'x'.repeat(100));
   // A junction (a symlink elsewhere) must not add the target to the size.
@@ -97,7 +101,7 @@ describe('cleanup', () => {
     const out = cleanup();
     const [c] = out.checkouts;
     const states = Object.fromEntries(c.worktrees.map((w) => [w.branch, w.state]));
-    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work' });
+    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work' });
     assert.match(c.worktrees.find((w) => w.branch === 'served').why, /a process runs from it/);
     assert.equal(c.untracked[0].bytes, 100);
     assert.ok(c.worktrees.find((w) => w.branch === 'dirty').bytes > 5000);
@@ -126,7 +130,7 @@ describe('cleanup', () => {
     const out = cleanup('--apply');
     assert.equal(out.done.removed.length, 1);
     assert.ok(!existsSync(join(tmp, 'done')));
-    for (const keep of ['served', 'dirty']) assert.ok(existsSync(join(tmp, keep)), keep);
+    for (const keep of ['served', 'dirty', 'ahead']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
     assert.equal(readFileSync(join(archive, 'old.md'), 'utf8'), 'earlier');
     assert.equal(readFileSync(join(archive, 'old-2.md'), 'utf8'), 'old');
     assert.ok(existsSync(join(home, 'drafts', 'named.md')) && existsSync(join(home, 'reports', 'old.md')));
