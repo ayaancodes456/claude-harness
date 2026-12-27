@@ -18,6 +18,7 @@ Run each command with the Bash tool. PowerShell does not expand `~` for `node` o
 1. Run `node ~/Projects/claude-harness/cos.mjs cleanup --apply` in the background.
    Wait for it to end. It takes more than 5 minutes.
    It removes merged, clean worktrees and moves old chief-of-staff files to the archive.
+   It moves old Docker aside folders to `%LOCALAPPDATA%\docker-stale-archive`.
    It deletes no branch and stops no process.
 2. Call `mcp__ccd_session_mgmt__list_sessions` with `limit: 100`.
    Note each session that is idle for more than 7 days or whose work is finished.
