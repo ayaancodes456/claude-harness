@@ -56,28 +56,28 @@ Pick a frontend from the doctor list. Its worktree must have your code. If no
 running frontend has your code, use B. Use C only when your change is in the
 backend.
 
-### B. Start your own frontend (not proven yet)
+### Ports
 
-Pick a free port in 3100-3199 that the doctor does not list. In PowerShell,
-from your worktree's `frontend` folder:
+Each worktree has its own port pair, so two sessions can run the app at once.
+From your worktree, run `aker-stack ports`. It prints your frontend port
+(3100-3199) and your backend port (8300-8399). The pair stays the same for
+that worktree.
+
+### B. Start your own frontend
+
+From your worktree:
 
 ```
-$env:COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
-corepack pnpm install --prefer-offline
-$env:BACKEND_INTERNAL_URL = 'http://127.0.0.1:8141'
-$env:NEXT_DIST_DIR = '.next-<slug>'
-corepack pnpm exec next dev -p <port>
+node "$HOME/.claude/skills/aker-verify/aker-stack.mjs" frontend <backend port>
 ```
 
-- Run the `install` line only if `node_modules` is missing.
-- Run `next dev` in the background (a terminal tab or a background shell).
-- `BACKEND_INTERNAL_URL` is the backend that `/api/*` goes to. Use the port
-  of a local backend from the doctor.
-- `NEXT_DIST_DIR` keeps your build away from other servers on the same
-  worktree. Git does not ignore `.next-<slug>`, so add
-  `frontend/.next-<slug>/` to `$(git rev-parse --git-common-dir)/info/exclude`.
-- Ready: `http://127.0.0.1:<port>/api/health` returns `"status":"healthy"`
-  and `/login/password` returns 200. The first compile can take minutes.
+- If `frontend\node_modules` is missing, first run `corepack pnpm install --prefer-offline` in `frontend`.
+- Run it in the background (a terminal tab or a background shell).
+- `<backend port>` is the port of a local backend from the doctor. Without it,
+  the frontend uses your own backend port (C).
+- Ready: `http://127.0.0.1:<frontend port>/api/health` returns
+  `"status":"healthy"` and `/login/password` returns 200. The first compile
+  can take minutes.
 
 ### C. Start your own backend container (not proven yet)
 
@@ -85,7 +85,7 @@ Copy the settings of a running local backend, then mount your worktree:
 
 ```
 docker inspect noi-val-backend --format '{{range .Config.Env}}{{println .}}{{end}}' > <scratchpad>/<slug>.env
-docker run -d --name <slug>-backend --network fsgen-net --env-file <scratchpad>/<slug>.env -v <worktree>\backend:/app -p 127.0.0.1:<port>:8000 guides-backend-dev:local sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+docker run -d --name <slug>-backend --network fsgen-net --env-file <scratchpad>/<slug>.env -v <worktree>\backend:/app -p 127.0.0.1:<backend port>:8000 guides-backend-dev:local sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000"
 ```
 
 - Delete the env file at once. It holds secrets.
@@ -93,7 +93,7 @@ docker run -d --name <slug>-backend --network fsgen-net --env-file <scratchpad>/
   Do not change data that another session uses.
 - The backend refuses to start when the schema has a migration that your
   checkout does not have. Ask the owner before you migrate a shared schema.
-- Ready: `http://127.0.0.1:<port>/api/health` returns `"status":"healthy"`.
+- Ready: `http://127.0.0.1:<backend port>/api/health` returns `"status":"healthy"`.
   Then run `ensure-login` on it (below).
 
 ### The compose dev stack
@@ -154,7 +154,7 @@ The map in `features/` is the recipe for each feature. Read
 
 Do all three on every run:
 
-1. Open your route on `http://signedout.localhost:<port>`. Expect a redirect
+1. Open your route on `http://signedout.localhost:<frontend port>`. Expect a redirect
    to `/login?next=<route>`.
 2. Sign in with a wrong password. Expect the alert "Incorrect email/username
    or password." and no form values in the URL.
@@ -184,10 +184,10 @@ reach you only, not the disk, so the ARIA text is the file proof.
 ## Cleanup
 
 - Stop only what you started, by its id:
-  - your frontend: `Get-NetTCPConnection -LocalPort <port> -State Listen`
+  - your frontend: `Get-NetTCPConnection -LocalPort <frontend port> -State Listen`
     gives `OwningProcess`, then `Stop-Process -Id <that id>`.
   - your backend: `docker rm -f <slug>-backend`.
-- Delete your `frontend\.next-<slug>` folder and your env file.
+- Delete your env file.
 - Close the browser pane tabs you opened.
 - Keep the agent login and the evidence folder.
 

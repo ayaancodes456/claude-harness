@@ -40,6 +40,7 @@ node ~/Projects/claude-harness/gate/until-ready.mjs on "<the goal>"
 It prints the checks you must pass and the project's rules. Follow those
 rules for the whole task. If it says the project has no gate, do "No gate
 yet" first.
+If the gate has a `prepare` command, `on` starts it in the background.
 
 ## 3. Work
 

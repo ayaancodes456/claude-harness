@@ -13,6 +13,7 @@
 // ~/Projects/claude-harness/gate/security-audit.mjs" } (see security-audit.mjs).
 // Put it last: it can take 10 minutes of the hook's 30.
 // "serve" and "qa" are optional: QA runs against the served local build.
+// "prepare" is optional: a command that "until-ready.mjs on" starts in the background.
 // The run waits in a machine-wide queue (queue.mjs); steps see HARNESS_QUEUE_HELD=1.
 // "rules" are project rules for the task (files not to touch, what not to run).
 // After every step and QA pass, one more step, "pstack evidence", needs proof

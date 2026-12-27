@@ -90,6 +90,20 @@ describe('gate resolver', () => {
     assert.equal(git(repo, 'status', '--porcelain'), '');
   });
 
+  test('until-ready on starts the gate "prepare" command in the background', async () => {
+    const done = join(base, 'prepared');
+    own(linked, { prepare: `echo ready > "${done.replaceAll('\\', '/')}"`, steps: [] });
+    try {
+      const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 's3', HARNESS_QUEUE_DIR: join(base, 'queue'), HARNESS_QUEUE_HELD: '' };
+      const r = spawnSync(process.execPath, [join(harness, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: linked, env, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      for (let i = 0; i < 100 && !existsSync(done); i++) await new Promise((ok) => setTimeout(ok, 100));
+      assert.ok(existsSync(done));
+    } finally {
+      rmSync(join(linked, '.claude'), { recursive: true });
+    }
+  });
+
   test("worktree.sh reads the gate's local files", () => {
     writeFileSync(join(repo, '.env.local'), 'x');
     const r = spawnSync('sh', [join(harness, 'gate', 'worktree.sh').replaceAll('\\', '/'), 'setup'], { cwd: linked, encoding: 'utf8' });
