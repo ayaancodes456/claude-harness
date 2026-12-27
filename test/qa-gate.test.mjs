@@ -125,6 +125,17 @@ describe('gate loop convergence', () => {
     assert.match(stop(sid), GIVE_UP);
   });
 
+  test('fixing one of several pytest failures is not a repeat', () => {
+    const sid = session();
+    const pytest = (...names) => ['=== short test summary info ===', ...names.map((n) => `FAILED tests/test_a.py::test_${n} - assert 1 == 2`), `${names.length} failed, 9 passed in 1.20s`].join('\n');
+    output(pytest('a', 'b', 'c', 'd', 'e'));
+    stop(sid);
+    output(pytest('a', 'b', 'c', 'd'));
+    assert.doesNotMatch(stop(sid), GIVE_UP);
+    output(pytest('a', 'b', 'c', 'd'));
+    assert.match(stop(sid), GIVE_UP);
+  });
+
   test('cargo-style passing summaries are not the failure', () => {
     const sid = session();
     output('test result: ok. 5 passed; 0 failed\nerror[E0308]: mismatched types\n');
@@ -433,6 +444,33 @@ describe('a step that checked nothing', () => {
     const sid = session();
     writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: [{ name: 'tests', run: 'env -u NODE_TEST_CONTEXT node --test "none-*.test.mjs"' }] }));
     assert.match(stop(sid), /checked nothing/);
+  });
+});
+
+// PowerShell 5.1 has only Git's cmd folder on PATH: no sh and none of the tools that Git Bash adds.
+describe('with no sh on PATH', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const gitRoot = () => join(spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout.trim(), '..', '..', '..');
+  const powershellEnv = (sid) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+    return { ...env, CLAUDE_CODE_SESSION_ID: sid, PATH: [join(process.execPath, '..'), join(gitRoot(), 'cmd'), join(process.env.SystemRoot, 'System32')].join(';') };
+  };
+
+  test('a gate step runs in sh with the tools of Git Bash', () => {
+    const sid = session();
+    output('step output from sh\n');
+    const r = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), env: powershellEnv(sid), encoding: 'utf8' });
+    assert.match(JSON.parse(r.stdout).reason, /step output from sh/);
+  });
+
+  test('until-ready on runs the gate "prepare" command', async () => {
+    const sid = `prep${++n}`;
+    const done = join(repo, 'prepared.txt');
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ prepare: 'echo ready | cat > prepared.txt', steps: [{ name: 'tests', run: 'true' }] }));
+    const r = spawnSync(process.execPath, [join(ROOT, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: repo, env: powershellEnv(sid), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    for (let i = 0; i < 100 && !existsSync(done); i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(readFileSync(done, 'utf8').trim(), 'ready');
+    rmSync(done);
   });
 });
 

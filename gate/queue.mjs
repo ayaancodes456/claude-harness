@@ -3,7 +3,9 @@
 // files in <stateDir>/wait, served oldest first. Each job's file name is unique
 // and never reused, so removing a dead job's file can't hit another job.
 //
-// A live holder keeps its slot, however long it runs. Status and the waiting
+// A live holder keeps its slot, however long it runs. When no start time tells
+// it from a later process with its pid, it keeps the slot for HOLD_LIMIT_MS
+// only. Status and the waiting
 // line show its pid. If a `run` job is stuck, `kill <pid>` stops its command and
 // that command's children, and the slot is free when they have ended. After 1
 // second the job prints the pids still running: `kill -9` those, never <pid>.
@@ -42,14 +44,31 @@ function ps(...args) {
   return r.status === 0 ? r.stdout : "";
 }
 
-const startOf = (pid) => ps("-o", "lstart=", "-p", String(pid)).trim();
+// Longer than the gate's own limit, 1800 s.
+const HOLD_LIMIT_MS = 90 * 60_000;
 
-function alive(rec) {
+// Windows has no `ps -o lstart`. CIM reads the creation time of any process. One read
+// takes about half a second, so the start of a pid is read again after a minute only.
+const winStarts = new Map();
+function winStartOf(pid) {
+  const known = winStarts.get(pid);
+  if (known && Date.now() - known.at < 60_000) return known.start;
+  const read = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate.ToUniversalTime().ToString('o')`;
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", read], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+  const start = r.status === 0 ? r.stdout.trim() : "";
+  if (start) winStarts.set(pid, { start, at: Date.now() });
+  return start;
+}
+
+const startOf = (pid) => (process.platform === "win32" ? winStartOf(pid) : ps("-o", "lstart=", "-p", String(pid)).trim());
+
+/** True while the process of a job lives. With no start time to check, only for holdLimitMs after `at`. */
+function alive(rec, holdLimitMs = Infinity) {
   if (!rec || !rec.pid) return false;
   try { process.kill(rec.pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
-  if (!rec.start) return true;
-  const now = startOf(rec.pid);
-  return !now || now === rec.start;
+  const now = rec.start && startOf(rec.pid);
+  if (now) return now === rec.start;
+  return !(Date.now() - rec.at >= holdLimitMs);
 }
 
 function treeOf(isRoot) {
@@ -87,12 +106,13 @@ function paths(stateDir) {
 
 const olderVersionReusesName = (file) => file.startsWith("slot-");
 
-function sweep(dir) {
+// A waiter has no hold limit: it waits as long as its caller lets it.
+function sweep(dir, holdLimitMs = Infinity) {
   const live = [];
   for (const f of readdirSync(dir).sort()) {
     const rec = readJson(join(dir, f));
     if (!rec) continue;
-    if (alive(rec)) live.push({ file: f, ...rec });
+    if (alive(rec, holdLimitMs)) live.push({ file: f, ...rec });
     else if (!olderVersionReusesName(f)) rmSync(join(dir, f), { force: true });
   }
   return live;
@@ -133,11 +153,11 @@ export async function withSlot(fn, opts = {}) {
     for (;;) {
       const waiters = sweep(waitDir);
       const first = waiters[0]?.file === jobFile;
-      const holders = sweep(slotsDir);
+      const holders = sweep(slotsDir, HOLD_LIMIT_MS);
       if (first && holders.length < n) {
         writeFileSync(slotFile, JSON.stringify({ ...me, at: Date.now() }));
         // Two waiters can both see a free slot. Each writes its claim before it counts, so the last one sees too many.
-        if (sweep(slotsDir).length <= n) break;
+        if (sweep(slotsDir, HOLD_LIMIT_MS).length <= n) break;
         rmSync(slotFile, { force: true });
       }
       const waitedMs = Date.now() - began;
@@ -159,7 +179,7 @@ export async function withSlot(fn, opts = {}) {
 
 export function status(opts = {}) {
   const { slotsDir, waitDir } = paths(opts.stateDir);
-  return { slots: slotCount(opts.slots), holders: sweep(slotsDir), waiters: sweep(waitDir) };
+  return { slots: slotCount(opts.slots), holders: sweep(slotsDir, HOLD_LIMIT_MS), waiters: sweep(waitDir) };
 }
 
 let forward = null;

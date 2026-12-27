@@ -18,6 +18,7 @@ Run each command with the Bash tool. PowerShell does not expand `~` for `node` o
 1. Run `node ~/Projects/claude-harness/cos.mjs cleanup --apply` in the background.
    Wait for it to end. It takes more than 5 minutes.
    It removes merged, clean worktrees and moves old chief-of-staff files to the archive.
+   A worktree stays when a process uses it or when it holds an ignored file that is not build output.
    It moves old Docker aside folders to `%LOCALAPPDATA%\docker-stale-archive`.
    It deletes no branch and stops no process.
 2. Call `mcp__ccd_session_mgmt__list_sessions` with `limit: 100`.
@@ -26,7 +27,8 @@ Run each command with the Bash tool. PowerShell does not expand `~` for `node` o
    - What the run did: worktrees removed, space freed, files moved, total disk use.
    - Sessions to archive: title and age.
    - Processes to stop: pid, port, age and a short command.
-   - Worktrees with work: path, size and what is not merged or not committed.
+   - Worktrees with work: path, size and what is not merged, not committed or ignored.
+   - Worktrees not removed: path and why.
    End with the question of which items get a yes.
 
 Do not archive a session, stop a process, delete a file or remove anything else.

@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { treeFingerprint } from "./fingerprint.mjs";
 import { excludeLoopState, loadGate } from "./gate-config.mjs";
+import { posixShell } from "../run.mjs";
 
 const sid = process.env.CLAUDE_CODE_SESSION_ID;
 if (!sid) {
@@ -54,7 +55,8 @@ if (cmd === "on") {
     const log = join(loop, `${sid}.prepare.log`);
     const out = openSync(log, "w");
     const queue = join(dirname(fileURLToPath(import.meta.url)), "queue.mjs");
-    spawn(process.execPath, [queue, "run", "--", "sh", "-c", config.prepare], { cwd: dir, detached: true, windowsHide: true, stdio: ["ignore", out, out] }).unref();
+    const { sh, env } = posixShell();
+    spawn(process.execPath, [queue, "run", "--", sh, "-c", config.prepare], { cwd: dir, env, detached: true, windowsHide: true, stdio: ["ignore", out, out] }).unref();
     console.log(`Started in the background: ${config.prepare}\n  Log: ${log}`);
   }
 } else if (cmd === "ran") {

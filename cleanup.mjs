@@ -1,7 +1,9 @@
 // `cos.mjs cleanup`: disk use of every checkout and worktree, old chief-of-staff files, old Docker
 // aside folders and leftover agent processes. `--apply` removes merged, clean worktrees and moves old
 // files and aside folders into an archive.
-// It deletes no file of the owner's and stops no process.
+// A removed worktree loses only the build output that git ignores (node_modules, .next, __pycache__
+// and the like: REBUILT in worktrees.mjs). A worktree that holds another ignored file, or that a
+// process uses, stays, and the report says why. The command stops no process.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
@@ -105,7 +107,12 @@ function leftoverProcesses(all, roots, now) {
   return { list, other };
 }
 
-const describeWork = (w) => [w.dirty && `${w.dirty} uncommitted`, !w.merged && w.ahead && `${w.ahead} unmerged`].filter(Boolean).join(', ');
+const ignoredFiles = ({ ignored }) => {
+  if (!ignored) return 'git could not list its ignored files';
+  const shown = ignored.slice(0, 3).join(', ') + (ignored.length > 3 ? ', ...' : '');
+  return ignored.length > 0 && `${ignored.length} ignored files git would delete (${shown})`;
+};
+const describeWork = (w) => [w.dirty && `${w.dirty} uncommitted`, !w.merged && w.ahead && `${w.ahead} unmerged`, ignoredFiles(w)].filter(Boolean).join(', ');
 
 function collectCheckouts(projects, { now, cwd, commands }) {
   const stale = new Map(findStaleWorktrees(projects, { now }).stale.map((w) => [plain(canon(w.path)), w]));
@@ -121,7 +128,7 @@ function collectCheckouts(projects, { now, cwd, commands }) {
         const path = canon(wt.path);
         const info = inspectWorktree(checkout, wt, baseRef, now);
         const found = stale.get(plain(path));
-        const busy = inside(cwd, path) ? 'this command runs in it' : commands.some((c) => plain(c).includes(`${plain(path)}/`)) ? 'a process runs from it' : null;
+        const busy = inside(cwd, path) ? 'this command runs in it' : !commands ? 'the process list failed' : commands.some((c) => plain(c).includes(`${plain(path)}/`)) ? 'a process runs from it' : null;
         const work = describeWork(info);
         const state = found && !busy ? 'remove' : work ? 'work' : 'keep';
         const why = state === 'remove' ? found.reason : [work, busy, wt.locked && 'locked', !found && !work && !wt.locked && 'new or without a merge'].filter(Boolean).join(', ');
@@ -149,16 +156,25 @@ const readOr = (file, fallback) => {
   }
 };
 
-/** Files in drafts/ and status/ unchanged for `days` days that no living file names. */
+// A link names a file in URL form (my%20plan.md). A malformed sequence stays as it is.
+const decodeLinks = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (m) => {
+  try {
+    return decodeURIComponent(m);
+  } catch {
+    return m;
+  }
+});
+
+/** Files in drafts/ and status/ unchanged for `days` days that no living file names, in any capitals. */
 function oldHomeFiles(home, { now, days }) {
-  const living = LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n');
+  const living = decodeLinks(LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n')).toLowerCase();
   return AGED_DIRS.flatMap((dir) => {
     let entries = [];
     try {
       entries = readdirSync(join(home, dir), { withFileTypes: true });
     } catch {}
     return entries.flatMap((e) => {
-      if (!e.isFile() || living.includes(e.name)) return [];
+      if (!e.isFile() || living.includes(e.name.toLowerCase())) return [];
       const age = (now - statSync(join(home, dir, e.name)).mtimeMs) / DAY_MS;
       return age >= days ? [{ home, path: join(home, dir, e.name), ageDays: Math.floor(age) }] : [];
     });
@@ -208,7 +224,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
   const projects = loadRegistry(registryFile);
   const raw = JSON.parse(readOr(registryFile, '{"projects":[]}'));
   const homes = raw.projects.flatMap((p) => (typeof p.home === 'string' ? [resolve(p.home.replace(/^~(?=\/|$)/, homedir()))] : []));
-  const checkouts = collectCheckouts(projects, { now, cwd: canon(cwd), commands: (processes ?? []).map((p) => p.command ?? '') });
+  const checkouts = collectCheckouts(projects, { now, cwd: canon(cwd), commands: processes?.map((p) => p.command ?? '') });
   const roots = [...projects.flatMap((p) => p.checkouts), ...homes, SELF, join(homedir(), 'Projects')];
   const totalBytes = checkouts.reduce((sum, c) => sum + c.bytes + [...c.worktrees, ...c.untracked].reduce((a, w) => a + w.bytes, 0), 0);
   return {
@@ -233,7 +249,8 @@ export function apply(report, now = Date.now()) {
   };
   for (const c of report.checkouts) {
     for (const w of c.worktrees.filter((x) => x.state === 'remove')) {
-      (removeWorktree(c.repo, w.path).ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes });
+      const r = removeWorktree(c.repo, w.path);
+      (r.ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes, why: r.out || 'git refused' });
     }
   }
   const day = new Date(now).toLocaleDateString('sv');
@@ -269,7 +286,7 @@ export function render(report) {
   if (!done) lines.push('Nothing changed. Run with --apply to remove the "remove" worktrees and archive the old files and folders.');
   else {
     lines.push(`Removed ${done.removed.length} worktrees (${size(done.removed.reduce((a, w) => a + w.bytes, 0))}). Moved ${done.moved.length} old files and folders to an archive.`);
-    for (const w of done.notRemoved) lines.push(`- git did not remove ${short(w.path)}`);
+    for (const w of done.notRemoved) lines.push(`- not removed: ${short(w.path)} (${w.why})`);
     for (const f of done.notMoved) lines.push(`- not moved: ${short(f.from)} (${f.error})`);
   }
   return lines.join('\n');

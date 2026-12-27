@@ -58,7 +58,7 @@ test("a slot file of an older version counts while its owner lives, and is never
   const holder = spawn("sleep", ["60"], { stdio: "ignore" });
   t.after(() => holder.kill("SIGKILL"));
   mkdirSync(join(stateDir, "slots"), { recursive: true });
-  writeFileSync(join(stateDir, "slots", "slot-0.json"), JSON.stringify({ pid: holder.pid, name: "older", dir: "/", at: 1 }));
+  writeFileSync(join(stateDir, "slots", "slot-0.json"), JSON.stringify({ pid: holder.pid, name: "older", dir: "/", at: Date.now() }));
   await assert.rejects(withSlot(async () => {}, { ...quiet, stateDir, slots: 1, timeoutMs: 100 }), QueueTimeout);
   holder.kill("SIGKILL");
   await new Promise((r) => holder.on("close", r));
@@ -134,15 +134,44 @@ test("CLI passes through exit code and sets the held env", () => {
   assert.match(s.stdout, /idle/);
 });
 
+test("a live process that got the pid of an ended holder does not keep its slot", async (t) => {
+  const stateDir = tmp();
+  const other = spawn("sleep", ["60"], { stdio: "ignore" });
+  t.after(() => other.kill("SIGKILL"));
+  mkdirSync(join(stateDir, "slots"), { recursive: true });
+  writeFileSync(join(stateDir, "slots", "000000000000001-00000001-aaaaaa.json"), JSON.stringify({ pid: other.pid, start: "Thu Jan  1 00:00:00 1970", name: "ended", dir: "/", at: Date.now() }));
+  let ran = false;
+  await withSlot(async () => { ran = true; }, { ...quiet, stateDir, slots: 1, timeoutMs: 20_000 });
+  assert.ok(ran);
+});
+
+test("a live holder with no start time to check keeps its slot for 90 minutes, not longer", async (t) => {
+  const stateDir = tmp();
+  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+  t.after(() => holder.kill("SIGKILL"));
+  mkdirSync(join(stateDir, "slots"), { recursive: true });
+  const file = join(stateDir, "slots", "000000000000001-00000001-aaaaaa.json");
+  const heldFor = (min) => writeFileSync(file, JSON.stringify({ pid: holder.pid, name: "unknown start", dir: "/", at: Date.now() - min * 60_000 }));
+  heldFor(80);
+  await assert.rejects(withSlot(async () => {}, { ...quiet, stateDir, slots: 1, timeoutMs: 600 }), QueueTimeout);
+  heldFor(91);
+  let ran = false;
+  await withSlot(async () => { ran = true; }, { ...quiet, stateDir, slots: 1, timeoutMs: 5000 });
+  assert.ok(ran);
+});
+
 // The version that evicted idle holders took this option; it lets these tests fail there.
 const EVICT_AT_ONCE = { idleChecks: 1 };
 
 test("a live holder keeps its slot at any age, busy or idle", async (t) => {
   const stateDir = tmp();
-  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+  const holder = spawn(process.execPath, [CLI, "run", "--", "sleep", "60"], { stdio: "ignore", env: { ...process.env, HARNESS_QUEUE_DIR: stateDir, HARNESS_QUEUE_SLOTS: "1" } });
   t.after(() => holder.kill("SIGKILL"));
-  mkdirSync(join(stateDir, "slots"), { recursive: true });
-  writeFileSync(join(stateDir, "slots", "slot-0.json"), JSON.stringify({ pid: holder.pid, name: "old", dir: "/", at: Date.now() - 100 * 60_000 }));
+  await until(() => status({ stateDir, slots: 1 }).holders.length === 1);
+  const [file] = readdirSync(join(stateDir, "slots"));
+  const rec = JSON.parse(readFileSync(join(stateDir, "slots", file), "utf8"));
+  assert.ok(rec.start);
+  writeFileSync(join(stateDir, "slots", file), JSON.stringify({ ...rec, at: Date.now() - 100 * 60_000 }));
   await assert.rejects(withSlot(async () => {}, { ...quiet, stateDir, slots: 1, timeoutMs: 600, ...EVICT_AT_ONCE }), QueueTimeout);
   assert.equal(status({ stateDir, slots: 1 }).holders[0].pid, holder.pid);
 });

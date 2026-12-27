@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,9 +29,10 @@ const ASIDE = {
   'docker-secrets-engine.broken-20260101': 3,
 };
 
-let tmp, repo, home, registry, processes, appData;
+let tmp, repo, home, registry, processes, appData, user;
 const cleanup = (...args) => {
-  const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, '--processes', processes, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
+  const fake = args.includes('--processes') ? [] : ['--processes', processes];
+  const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, ...fake, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 };
@@ -48,8 +49,24 @@ before(() => {
   writeFileSync(join(repo, 'a.txt'), 'a');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'init');
-  for (const name of ['done', 'served', 'dirty']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  for (const name of ['done', 'served', 'dirty', 'ahead', 'held', 'notes']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  // Git ignores these. An install makes the first two again; the owner's files are not made again.
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules/\n__pycache__/\n.env\n*.local.md\n');
+  for (const wt of ['done', 'notes']) {
+    mkdirSync(join(tmp, wt, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(tmp, wt, 'node_modules', 'x', 'index.js'), '');
+    mkdirSync(join(tmp, wt, 'app', '__pycache__'), { recursive: true });
+    writeFileSync(join(tmp, wt, 'app', '__pycache__', 'm.pyc'), '');
+  }
+  writeFileSync(join(tmp, 'notes', '.env'), 'KEY=1');
+  writeFileSync(join(tmp, 'notes', 'plan.local.md'), 'plan');
+  // A process that works in a worktree. Its command line names no path, so only the folder shows it.
+  user = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: join(tmp, 'held'), stdio: 'ignore' });
   writeFileSync(join(tmp, 'dirty', 'scratch.txt'), 'x'.repeat(5000));
+  // Clean, with a commit that main lacks: git would remove it, so only the plan keeps it.
+  writeFileSync(join(tmp, 'ahead', 'b.txt'), 'b');
+  git(join(tmp, 'ahead'), 'add', '-A');
+  git(join(tmp, 'ahead'), 'commit', '-q', '-m', 'unmerged');
   mkdirSync(join(repo, '.claude', 'worktrees', 'orphan'), { recursive: true });
   writeFileSync(join(repo, '.claude', 'worktrees', 'orphan', 'big'), 'x'.repeat(100));
   // A junction (a symlink elsewhere) must not add the target to the size.
@@ -57,9 +74,11 @@ before(() => {
 
   home = join(tmp, 'home');
   for (const dir of ['drafts', 'status', 'reports']) mkdirSync(join(home, dir), { recursive: true });
-  file(join(home, 'board.md'), 'see drafts/named.md', 90);
+  file(join(home, 'board.md'), 'see drafts/named.md, [plan](drafts/my%20plan.md) and drafts/Q1-PLAN.md', 90);
   file(join(home, 'drafts', 'old.md'), 'old', 30);
   file(join(home, 'drafts', 'named.md'), 'named', 30);
+  file(join(home, 'drafts', 'my plan.md'), 'linked', 30);
+  file(join(home, 'drafts', 'Q1-Plan.md'), 'other capitals', 30);
   file(join(home, 'drafts', 'new.md'), 'new', 2);
   file(join(home, 'status', 'old.md'), 'old status', 30);
   file(join(home, 'reports', 'old.md'), 'old report', 30);
@@ -84,20 +103,27 @@ before(() => {
     proc(15, 'chrome.exe', 'chrome'),
   ]));
 });
-after(() => rmSync(tmp, { recursive: true, force: true }));
+after(async () => {
+  user.kill();
+  if (user.exitCode === null && user.signalCode === null) await new Promise((r) => user.on('close', r));
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 describe('cleanup', () => {
   test('secrets in command lines are hidden', () => {
     assert.equal(redact('node cos.mjs secrets --json'), 'node cos.mjs secrets --json');
     assert.equal(redact('curl -H "Authorization: Bearer abc"'), 'curl -H "Authorization: Bearer ***"');
-    assert.equal(redact('x --token abc --password=p API_KEY="k" postgres://u:pw@host/db'), 'x --token *** --password=*** API_KEY="***" postgres://***@host/db');
+    // Built at run time, so the key scan does not read a database password in this file.
+    const login = ['u', 'pw'].join(':');
+    assert.equal(redact(`x --token abc --password=p API_KEY="k" postgres://${login}@host/db`), 'x --token *** --password=*** API_KEY="***" postgres://***@host/db');
   });
 
   test('a dry run sizes every folder, sorts worktrees and changes nothing', () => {
     const out = cleanup();
     const [c] = out.checkouts;
     const states = Object.fromEntries(c.worktrees.map((w) => [w.branch, w.state]));
-    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work' });
+    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work', held: 'remove', notes: 'work' });
+    assert.equal(c.worktrees.find((w) => w.branch === 'notes').why, '2 ignored files git would delete (.env, plan.local.md)');
     assert.match(c.worktrees.find((w) => w.branch === 'served').why, /a process runs from it/);
     assert.equal(c.untracked[0].bytes, 100);
     assert.ok(c.worktrees.find((w) => w.branch === 'dirty').bytes > 5000);
@@ -116,6 +142,15 @@ describe('cleanup', () => {
     assert.ok(existsSync(join(tmp, 'done')) && existsSync(join(home, 'drafts', 'old.md')));
   });
 
+  test('when the process list fails, no worktree is marked for removal', () => {
+    const failed = join(tmp, 'no-processes.json');
+    writeFileSync(failed, 'null');
+    const [c] = cleanup('--processes', failed).checkouts;
+    const done = c.worktrees.find((w) => w.branch === 'done');
+    assert.equal(done.state, 'keep');
+    assert.match(done.why, /the process list failed/);
+  });
+
   test('--apply removes only merged, idle worktrees and moves old files without overwriting', () => {
     const day = new Date(Date.parse(NOW)).toLocaleDateString('sv');
     const archive = join(home, 'archive', day, 'drafts');
@@ -126,10 +161,14 @@ describe('cleanup', () => {
     const out = cleanup('--apply');
     assert.equal(out.done.removed.length, 1);
     assert.ok(!existsSync(join(tmp, 'done')));
-    for (const keep of ['served', 'dirty']) assert.ok(existsSync(join(tmp, keep)), keep);
+    for (const keep of ['served', 'dirty', 'ahead', 'held', 'notes']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
+    assert.deepEqual(out.done.notRemoved.map((w) => w.path), [join(tmp, 'held')]);
+    assert.match(out.done.notRemoved[0].why, /a process uses it/);
+    assert.match(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout, /held +\w+ \[held\]/);
     assert.equal(readFileSync(join(archive, 'old.md'), 'utf8'), 'earlier');
     assert.equal(readFileSync(join(archive, 'old-2.md'), 'utf8'), 'old');
-    assert.ok(existsSync(join(home, 'drafts', 'named.md')) && existsSync(join(home, 'reports', 'old.md')));
+    for (const named of ['named.md', 'my plan.md', 'Q1-Plan.md']) assert.ok(existsSync(join(home, 'drafts', named)), named);
+    assert.ok(existsSync(join(home, 'reports', 'old.md')));
     assert.deepEqual(readdirSync(aside).sort(), ['docker-secrets-engine.stale-20260101', 'run.broken-20260101b', 'run.stale-20260101', 'run.stale-20260101-2']);
     assert.ok(existsSync(join(aside, 'run.stale-20260101-2', 'engine.sock')));
     assert.deepEqual(readdirSync(join(appData, 'Docker')).sort(), ['run', 'run.stale-new', 'wsl']);

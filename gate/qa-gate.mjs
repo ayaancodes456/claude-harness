@@ -44,6 +44,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
 import { loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
+import { posixShell } from "../run.mjs";
 
 process.on("uncaughtException", (e) => {
   writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause, then end your turn again.\n${e?.stack || e}\n`);
@@ -135,6 +136,7 @@ const { config } = gate;
 // "{random}" in an env value becomes a fresh secret each run (throwaway logins).
 const env = { ...process.env, ...heldEnv };
 for (const [k, v] of Object.entries(config.env || {})) env[k] = String(v).replaceAll("{random}", () => randomBytes(12).toString("hex"));
+const shell = posixShell(env);
 const max = state.max || config.tries || 5;
 const tail = (text, n = 40) => text.trim().split("\n").slice(-n).join("\n");
 
@@ -145,7 +147,8 @@ const tail = (text, n = 40) => text.trim().split("\n").slice(-n).join("\n");
 const ERROR_LINE = /\b(not ok|fail(ed|ure|s)?|error|exception|assert\w*|cannot|unexpected|✗|✖)\b|^\s*(✗|✖|×)|^(GET|POST|PUT|PATCH|DELETE|HEAD) \S+.*\b[45]\d\d\b/i;
 const PASSING = /^(ok\b|✔|✓|test result: ok)|\b0 (failed|failures?|errors?)\b|^#?\s*(ℹ )?(fail|pass)\s+0\b/i;
 const NOISE = /^(npm (warn|notice)|warning\b|\(node:|console\.(error|warn|log|info)\b|deprecat)/i;
-const FAILURE_START = /^(not ok\b|✖|✗|×|FAIL\b)/;
+// pytest names each failed test in a "FAILED tests/x.py::t" or "ERROR tests/x.py" line.
+const FAILURE_START = /^(not ok\b|✖|✗|×|FAIL\b|(FAILED|ERROR) \S+\.py\b)/;
 // Only roots that change between runs or machines: temp dirs, home, the checkout.
 const roots = [[dir, "<checkout>"], [mainCheckout(dir), "<checkout>"], [homedir(), "<home>"], [realpathSync(tmpdir()), "<tmp>"], [tmpdir(), "<tmp>"]]
   .filter(([r]) => r && r.length > 1)
@@ -176,7 +179,7 @@ function signature(stepName, out) {
 const VACUOUS = /^(?:(?:ℹ|#) tests 0$|\(node:\d+\) Warning: node:test run\(\) is being called recursively|Ran 0 tests\b|=*\s*(?:collected 0 items$|no tests ran\b)|No (?:test files|tests) found(?:, exiting| related to|$)|0 passed, 0 failed\b|(?:warning: )?No Python files found\b| *Tests +no tests$|Tests:\s+0 total\b| *0 passing\b|(?:OK:? )?(?:checked|scanned) 0 (?:files|tests|pages|items)\b|(?:OK:? )?0 (?:files|tests|pages|items) (?:checked|scanned)\b).*$/im;
 
 function sh(cmd) {
-  const r = spawnSync("sh", ["-c", cmd], { cwd: dir, env, encoding: "utf8", maxBuffer: 64 << 20 });
+  const r = spawnSync(shell.sh, ["-c", cmd], { cwd: dir, env: shell.env, encoding: "utf8", maxBuffer: 64 << 20 });
   const out = `${r.stdout || ""}${r.stderr || ""}`;
   const none = r.status === 0 && out.replace(/\x1b\[[0-9;]*m/g, "").match(VACUOUS);
   if (none) return { ok: false, out: `${out}\nError: the step exited 0 but checked nothing ("${none[0].trim()}"). Point it at the tests or files it should run.` };
@@ -195,7 +198,7 @@ async function qa() {
   if (!config.serve) return sh(config.qa);
   const port = await freePort(3131);
   const url = `http://localhost:${port}`;
-  server = spawn("sh", ["-c", config.serve.replaceAll("{port}", port)], { cwd: dir, env, stdio: "ignore", detached: true });
+  server = spawn(shell.sh, ["-c", config.serve.replaceAll("{port}", port)], { cwd: dir, env: shell.env, stdio: "ignore", detached: true });
   try {
     let up = false;
     for (let i = 0; i < 90 && !up; i++) {

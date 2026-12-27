@@ -1,6 +1,33 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { failedIds, newIds, report } from '../gates/pytest-compare.mjs';
+import { fileURLToPath } from 'node:url';
+import { failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from '../gates/pytest-compare.mjs';
+import { posixShell } from '../run.mjs';
+
+const SCRIPT = fileURLToPath(new URL('../gates/aker-ai-platform-pytest.sh', import.meta.url));
+const GATE = fileURLToPath(new URL('../gates/aker-ai-platform.mjs', import.meta.url));
+const HARNESS = fileURLToPath(new URL('..', import.meta.url));
+
+const withoutPath = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !['PATH', 'NOI_GOLDEN_DIR'].includes(k.toUpperCase())));
+
+// A `python -m pytest` that fails each file in FAKE_FAIL, and each file in FAKE_FLAKY only on its first run.
+const FAKE_PYTHON = `#!/bin/sh
+status=0
+for a in "$@"; do
+  case "$a" in *.py) ;; *) continue ;; esac
+  echo "$a" >> "$FAKE_STATE/ran"
+  case " $FAKE_FAIL " in *" $a "*) ;; *) continue ;; esac
+  mark="$FAKE_STATE/$(echo "$a" | tr / _)"
+  case " $FAKE_FLAKY " in *" $a "*) [ -e "$mark" ] && continue; : > "$mark" ;; esac
+  echo "FAILED $a::test_it - AssertionError"
+  status=1
+done
+exit $status
+`;
 
 const summary = (...lines) => [
   '....F..E',
@@ -39,6 +66,122 @@ test('an inherited failure is not new, and a different one is', () => {
   const added = newIds(base, head);
   assert.deepEqual(added, ['tests/test_a.py::test_broke']);
   assert.equal(report(base, head, added), 'FAILED tests/test_a.py::test_broke\nFailing test ids: base 2, head 2, new 1, fixed 1.');
+});
+
+test('a rerun of a shard runs its files in the same order, and logs of two files with one name stay apart', (t) => {
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-shards-'))).replaceAll('\\', '/');
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const files = [...Array.from({ length: 12 }, (_, i) => `tests/test_${String(i).padStart(2, '0')}.py`), 'tests/a/test_same.py', 'tests/b/test_same.py'];
+  for (const f of files) {
+    mkdirSync(join(tmp, 'repo', 'backend', f, '..'), { recursive: true });
+    writeFileSync(join(tmp, 'repo', 'backend', f), '');
+  }
+  mkdirSync(join(tmp, 'bin'));
+  mkdirSync(join(tmp, 'state'));
+  writeFileSync(join(tmp, 'bin', 'python'), FAKE_PYTHON, { mode: 0o755 });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+  env.PATH = `${join(tmp, 'bin')}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`;
+  Object.assign(env, { REPO: `${tmp}/repo`, FAKE_STATE: `${tmp}/state`, FAKE_FAIL: 'tests/test_03.py tests/test_07.py tests/a/test_same.py tests/b/test_same.py', FAKE_FLAKY: 'tests/test_07.py' });
+  const run = (name, ...shards) => {
+    writeFileSync(join(tmp, 'state', 'ran'), '');
+    const r = spawnSync('sh', [SCRIPT, ...shards], { env: { ...env, WORK: `${tmp}/${name}`, LOGS: `${tmp}/${name}-logs` }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { out: r.stdout, ran: readFileSync(join(tmp, 'state', 'ran'), 'utf8').trim().split('\n') };
+  };
+  const first = run('first');
+  const head = failedIds(first.out);
+  assert.deepEqual([...head].sort(), ['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it', 'tests/test_03.py::test_it', 'tests/test_07.py::test_it']);
+  const shards = shardsOf(first.out);
+  assert.equal(shards.size, files.length);
+  const added = newIds(new Set(['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it']), head);
+  const again = rerunShards(added, shards);
+  assert.equal(again.length, 2);
+  const second = run('second', ...again);
+  const order = (ran, n) => ran.filter((f) => shards.get(f) === n);
+  for (const n of again) {
+    assert.ok(order(first.ran, n).length > 1);
+    assert.deepEqual(order(second.ran, n), order(first.ran, n));
+  }
+  assert.equal(second.ran.length, again.flatMap((n) => order(first.ran, n)).length);
+  assert.deepEqual(splitFlaky(added, shards, failedIds(second.out)), { added: ['tests/test_03.py::test_it'], flaky: ['tests/test_07.py::test_it'] });
+});
+
+test('a new failure in a file of no known shard stays new', () => {
+  const shards = new Map([['tests/test_a.py', 3]]);
+  const added = ['tests/test_a.py::test_x', 'tests/test_b.py::test_y'];
+  assert.deepEqual(rerunShards(added, shards), [3]);
+  assert.deepEqual(splitFlaky(added, shards, new Set()), { added: ['tests/test_b.py::test_y'], flaky: ['tests/test_a.py::test_x'] });
+});
+
+test('a flake prints its id and does not count as new', () => {
+  const lines = report(new Set(), new Set(['tests/a.py::t']), [], ['tests/a.py::t']).split('\n');
+  assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failing test ids: base 0, head 1, new 0, fixed 0.']);
+});
+
+test('golden tests get the NOI_GOLDEN_DIR folder read-only, or the gate says why they skip', (t) => {
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-golden-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const repo = join(tmp, 'repo');
+  mkdirSync(join(repo, 'backend'), { recursive: true });
+  mkdirSync(join(repo, 'docker'));
+  writeFileSync(join(repo, 'backend', 'requirements-dev.in'), 'pytest==8.3.4\n');
+  writeFileSync(join(repo, 'docker', 'python-services.Dockerfile'), 'FROM python:3.12 AS backend_runtime\n');
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo }).status, 0);
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  // A docker that builds nothing and runs no test. It logs the arguments of each run.
+  const runs = join(tmp, 'runs.jsonl');
+  mkdirSync(join(tmp, 'bin'));
+  writeFileSync(join(tmp, 'bin', 'docker'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'run') require('node:fs').appendFileSync(${JSON.stringify(runs)}, JSON.stringify(args) + '\\n');
+else console.log('sha256:image');
+`, { mode: 0o755 });
+  const gate = (golden) => {
+    rmSync(runs, { force: true });
+    const env = { ...withoutPath(), PATH: `${join(tmp, 'bin')}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`, HARNESS_GATE_CACHE: join(tmp, 'cache') };
+    if (golden) env.NOI_GOLDEN_DIR = golden;
+    const r = spawnSync(process.execPath, [GATE, 'pytest'], { cwd: repo, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { out: r.stdout, runs: readFileSync(runs, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+  };
+  const golden = join(tmp, 'golden');
+  mkdirSync(golden);
+  const on = gate(golden);
+  assert.doesNotMatch(on.out, /Golden tests skip/);
+  assert.equal(on.runs.length, 2);
+  for (const args of on.runs) {
+    assert.ok(args.includes(`type=bind,source=${golden},target=/golden,readonly`), args.join(' '));
+    assert.ok(args.includes('NOI_GOLDEN_DIR=/golden'));
+  }
+  const off = gate();
+  assert.match(off.out, /^Golden tests skip: NOI_GOLDEN_DIR is not set\.$/m);
+  assert.equal(off.runs.length, 2, 'the base result with golden tests is not the one without');
+  for (const args of off.runs) assert.ok(!args.some((a) => a.includes('target=/golden') || a.startsWith('NOI_GOLDEN_DIR=')), args.join(' '));
+  assert.match(gate(join(tmp, 'missing')).out, /^Golden tests skip: NOI_GOLDEN_DIR \(.+missing\) is not a folder\.$/m);
+});
+
+test('the leak scan step scans the shipped frontend build, and the security audit runs last', (t) => {
+  const steps = JSON.parse(readFileSync(new URL('../gates/aker-ai-platform.json', import.meta.url), 'utf8')).steps;
+  assert.deepEqual(steps.slice(-3).map((s) => s.name), ['frontend build', 'frontend leak scan', 'security audit']);
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-leak-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const scan = (distDir) => {
+    const { sh, env } = posixShell({ ...withoutPath(), PATH: process.env.PATH, ...(distDir && { NEXT_DIST_DIR: distDir }) });
+    const run = steps.find((s) => s.name === 'frontend leak scan').run.replaceAll('{harness}', HARNESS.replaceAll('\\', '/'));
+    return spawnSync(sh, ['-c', run], { cwd: tmp, env, encoding: 'utf8' });
+  };
+  const chunk = (dir, text) => {
+    mkdirSync(join(tmp, 'frontend', dir, 'static', 'chunks'), { recursive: true });
+    writeFileSync(join(tmp, 'frontend', dir, 'static', 'chunks', 'app.js'), text);
+  };
+  chunk('.next', 'console.log("clean")');
+  assert.equal(scan().status, 0, scan().stdout);
+  chunk('.next-gate', `const key = "${['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0'].join('_')}";`);
+  assert.equal(scan().status, 0);
+  assert.equal(scan('.next-gate').status, 1);
 });
 
 test('the report shows at most 30 new ids, and the counts last', () => {
