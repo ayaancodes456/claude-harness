@@ -64,7 +64,7 @@ exit $status
 `;
 
 function pytest() {
-  // No .env, no network and a read-only mount: a test cannot reach the dev stack,
+  // No network, no root .env and a read-only mount: a test cannot reach the dev stack,
   // production or the worktree. NOI_GOLDEN_DIR is not passed, so golden tests skip.
   run("docker", [
     "run", "--rm", "--network", "none",
