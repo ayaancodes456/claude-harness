@@ -179,12 +179,14 @@ export function resolveApproval(raw) {
   return a;
 }
 
-/** The extra trusted logins of a projects.json entry. Throws on a bad shape, naming the project. */
+/** The extra trusted logins and the PR steward switch of a projects.json entry. Throws on a bad shape, naming the project. */
 export function resolveProjectPr(p) {
   const bad = (what) => new Error(`projects.json: project "${p?.id}": ${what}`);
   const trusted = p?.trusted ?? [];
   if (!Array.isArray(trusted) || trusted.some((t) => typeof t !== 'string' || !/^\S+$/.test(t))) throw bad('trusted must be a list of GitHub logins');
-  return { trusted };
+  const steward = p?.steward ?? true;
+  if (typeof steward !== 'boolean') throw bad('steward must be true or false');
+  return { trusted, steward };
 }
 
 /**

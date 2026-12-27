@@ -13,6 +13,7 @@
       "trusted": [
         "you"
       ],
+      "steward": true,
       "requiredChecks": [
         "test",
         { "name": "visual-tests", "waived": "the visual CI job is off until the runner is fixed" }

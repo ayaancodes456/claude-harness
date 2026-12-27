@@ -157,6 +157,38 @@ describe('sweep', () => {
   });
 });
 
+describe('the steward switch', () => {
+  const registry = (projects) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'off-')), 'projects.json');
+    writeFileSync(file, JSON.stringify({ projects }));
+    return file;
+  };
+  const project = (id, over) => ({ id, name: id, checkouts: [`/${id}`], public: { branches: [] }, ...over });
+  const originOf = (dir) => ({ '/off': 'org/fork', '/on': 'acme/tool' })[dir] ?? null;
+
+  test('sweep never reads a repo of a project that is off, listed or from a checkout, even when another project lists it', () => {
+    const reg = registry([project('on', { repos: ['acme/tool', 'Org/App'] }), project('off', { repos: ['org/app'], steward: false })]);
+    const asked = [];
+    const rows = sweep({ registryFile: reg, originOf, fetch: (repo) => (asked.push(repo), [pr()]) });
+    assert.deepEqual(asked, ['acme/tool']);
+    assert.deepEqual(rows.map((r) => r.repo), ['acme/tool']);
+    assert.deepEqual(sweep({ registryFile: reg, project: 'off', originOf, fetch: () => assert.fail('read an off project') }), []);
+  });
+
+  test('pr-automerge merges nothing in a project that is off', () => {
+    const reg = registry([project('a', { repos: ['acme/app'], steward: false })]);
+    const outs = [];
+    const code = runAutoMerge(['acme/app#7'], { fetchPr: () => pr(), registryFile: reg, gh: () => assert.fail('called gh'), out: (s) => outs.push(s) });
+    assert.equal(code, 1);
+    assert.match(outs[0], /NOT merged.*the PR steward is off for this project/);
+  });
+
+  test('a switch that is not true or false fails the sweep, naming the project', () => {
+    const reg = registry([project('aker', { repos: ['acme/app'], steward: 'off' })]);
+    assert.throws(() => sweep({ registryFile: reg, originOf, fetch: () => assert.fail('read a PR') }), /project "aker": steward must be true or false/);
+  });
+});
+
 describe('pr-marker', () => {
   const file = (rec) => {
     const dir = mkdtempSync(join(tmpdir(), 'marker-'));
