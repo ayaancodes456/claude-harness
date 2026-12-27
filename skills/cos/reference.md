@@ -157,10 +157,10 @@ Rules (`review-record.mjs` `parseReview` checks them):
 The reviewer saves the JSON to a file, then runs
 `node <H>/cos.mjs review-record <file> --commit <head sha>`. It prints the
 block to paste into the PR body or a PR comment. It exits 1 and names the
-broken rule when the record is invalid. `pr-check` reads the record from the
-PR body. It reads a comment only when the PR author or a trusted login wrote
-it. It ignores a block in any other comment: that block gives neither a pass
-nor a fail.
+broken rule when the record is invalid. `pr-check` reads a record from the PR
+body or a comment only when a trusted login wrote it. Trusted logins are the
+repo owner and the project's `trusted` list in `projects.json`. It ignores
+every other block: that block gives neither a pass nor a fail.
 
 The `review-record` line has three results:
 
@@ -190,6 +190,8 @@ eligible PR. Review and try markers are the first line of PR comments by the
 repo owner's login (`cos.mjs pr-marker review --record <file>` for a review, `pr-marker steward --commit <sha> --try <n>` for a try; review markers signed with a per-install
 key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands away from; any session on this Mac can still run pr-marker); a
 review counts for its own commit, and with no key nothing auto-merges.
+`"steward": false` on a project turns the steward off. `pr-sweep` does not
+read its repos, and `pr-automerge` merges nothing there.
 `pr-marker review --record` takes the commit, base, verdict, scope and reviewer
 from a valid review record, then prints the marker line and the record block.
 A block longer than 30,000 characters is refused: shorten the finding texts.
@@ -209,6 +211,15 @@ is stopped by walls only until pr-check passes, so the steward prompt
 forbids it.
 Every other merge is the hub's, after the owner's yes.
 
+## PR body and pr-check
+
+Write the PR body from `H/templates/pr-body.md`. Keep every agent check
+inside its `<details>` block. The worker runs
+`node H/cos.mjs pr-check <N> -R <repo>` before it reports, and fixes each FAIL
+it can. The hub runs `pr-check` when the owner asks, and before it marks a PR
+ready. Never add a reviewer until the owner says yes in that session. Never
+mark an Aker PR ready without the owner.
+
 ## Senior review
 
 Risky work (the six rows in `RULES.md`) gets two checks, by
@@ -220,8 +231,8 @@ record of the head commit (reviewer `opus-thermos` or `opus-interrogate`).
 `pr-check` prints `risk` and `senior-review`. `senior-review` passes when both
 records of the head commit have the verdict `pass` and a scope pass. It fails
 when the head has a record with findings or a scope fail, or an invalid block.
-Only a new commit clears that. It reads records from the PR body, and from
-comments of the PR author or a trusted login. pr-check also fails the `risk`
+Only a new commit clears that. It reads records from the PR body and
+comments that a trusted login wrote. pr-check also fails the `risk`
 line when GitHub's list of changed files is missing or cut.
 
 A fail never ends in a hand-over: the builder fixes, and the newest commit
