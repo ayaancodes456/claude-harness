@@ -207,10 +207,6 @@ say. Hub actions:
   review" with the PR and preview link. When the owner says "ship it" (or
   "deploy", "merge it") for that item in this chat, do it, quote their words,
   then check the live result and report.
-- After a merge into the harness's own main, if `git config
-  harness.starterRepo` is set, run `node H/cos.mjs publish-starter`
-  (`--dry-run` shows what would go out). A leak-scan failure means fix the
-  leak, never skip it.
 
 ### Merges
 

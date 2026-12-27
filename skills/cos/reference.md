@@ -48,16 +48,16 @@ the permanent hub: it works from the handoff, finds workers with
 
 ## Worker brief extras
 
-- Harness work with `git config harness.starterRepo` set: add to the brief
-  "After the PR merges into main, run `node cos.mjs publish-starter` from the
-  harness. If the leak scan fails, fix the source it names. Never skip the
-  publish or the scan."
 - Fill in `<H>/wiki/projects/<id>.md` with the real path (`node H/wiki.mjs
   page <id>` prints it). Questions and reviews that change nothing skip the
   `/until-ready` line but keep the wiki line.
 - Several projects in one request: one session per project in the same
   message. Never two sessions writing in the same project at once unless
   each has its own worktree.
+- A Roblox task that touches prices, coins, the store, game passes or
+  developer products adds to the brief: "Price with the roblox-economist
+  skill. Before the PR, run the cfo-reviewer and pass-reviewer agents and
+  fix what they find until both pass; the PR body quotes both verdicts."
 - Connectors the owner doesn't use daily (Vercel, flovia, Claude Docs, iOS
   simulator) can be turned off to shrink every new chat's start. Don't change
   their settings.
