@@ -1,7 +1,7 @@
 // What counts as a routine PR, and the review/steward markers the PR steward leaves in PR comments.
 // Leaf module: cos-tools.mjs (pr-check), pr-sweep.mjs and walls.mjs all read it.
 //
-// Markers are the first line of a PR comment written by the owner's own gh login (comments by anyone else are ignored):
+// Markers are the first line of a PR comment written by a trusted login (comments by anyone else are ignored):
 //   <!-- harness-review commit=<sha> base=<branch> verdict=pass|findings scope=pass|fail reviewer=<model> sig=<hmac> -->
 //   <!-- harness-steward commit=<sha> try=<n> -->
 // A review counts only for the commit and base branch it names, so a new push is reviewed again and an unchanged commit never is.
@@ -177,6 +177,16 @@ export function resolveApproval(raw) {
     a.riskyPaths = [...raw.riskyPaths];
   }
   return a;
+}
+
+/** The extra trusted logins and the PR steward switch of a projects.json entry. Throws on a bad shape, naming the project. */
+export function resolveProjectPr(p) {
+  const bad = (what) => new Error(`projects.json: project "${p?.id}": ${what}`);
+  const trusted = p?.trusted ?? [];
+  if (!Array.isArray(trusted) || trusted.some((t) => typeof t !== 'string' || !/^\S+$/.test(t))) throw bad('trusted must be a list of GitHub logins');
+  const steward = p?.steward ?? true;
+  if (typeof steward !== 'boolean') throw bad('steward must be true or false');
+  return { trusted, steward };
 }
 
 /**

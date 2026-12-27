@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluatePr, ghFetchPr, policyFor, repoFromRemote, checkState, publicBaseOf } from './cos-tools.mjs';
 import { loadRecord, writeBlock } from './review-record.mjs';
-import { MAX_TRIES, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, strongReviewWhy } from './pr-policy.mjs';
+import { MAX_TRIES, resolveProjectPr, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, strongReviewWhy } from './pr-policy.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 const expandHome = (p) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p);
@@ -75,13 +75,14 @@ export function planPr(pr, opts) {
 }
 
 /**
- * Plans every open PR. `fetch` gives {repo, pr} pairs; the default asks gh for each project's open PRs.
+ * Plans every open PR, except in the repos of a project with `"steward": false`, which it never reads. `fetch` gives {repo, pr} pairs; the default asks gh for each project's open PRs.
  * @returns {{repo: string, number: number, title: string, url: string, base: string, action: string, why: string, model?: string}[]}
  */
 export function sweep({ registryFile, project = null, fetch = ghFetchAll, originOf = defaultOrigin } = {}) {
   const projects = JSON.parse(readFileSync(registryFile, 'utf8')).projects ?? [];
   const rows = [];
-  const seen = new Set();
+  const off = projects.filter((p) => !resolveProjectPr(p).steward).flatMap((p) => reposOfProject(p, originOf));
+  const seen = new Set(off.map(({ repo }) => repo.toLowerCase()));
   for (const p of projects) {
     if (project && p.id !== project) continue;
     for (const { repo, checkout } of reposOfProject(p, originOf)) {

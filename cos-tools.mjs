@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
-import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
+import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, resolveProjectPr, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
 import { MODEL_NAMES, reviewRecordLine, seniorReviewLine } from './review-record.mjs';
 
 export { RISKY_LINES, riskOf, strongReviewWhy };
@@ -167,10 +167,10 @@ const succeeded = (c) => String(c?.conclusion ?? c?.state ?? '').toUpperCase() =
 
 /**
  * @param {{body?: string, files?: ({path?: string} | string)[], statusCheckRollup?: object[]}} pr as `gh pr view --json body,files,statusCheckRollup` returns it
- * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose harness-review comments count; harnessRepo: the PR is in the harness's own repo
+ * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, steward?: boolean, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose reviews count; steward: false when the project switched the PR steward off; harnessRepo: the PR is in the harness's own repo
  * @returns {{ok: boolean, lines: {name: string, status: 'pass' | 'FAIL' | 'FLAG' | 'n/a', note: string}[]}}
  */
-export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, requiredChecks = [] } = {}) {
+export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, steward = true, requiredChecks = [] } = {}) {
   const body = typeof pr?.body === 'string' ? pr.body : '';
   const lines = [];
   const add = (name, status, note) => lines.push({ name, status, note });
@@ -274,6 +274,7 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   if (publicBase !== false) no.push(publicBase ? 'base branch is public' : 'base branch is not declared private in projects.json');
   if (!approval.autoMerge) no.push('auto-merge is off for this project');
   if (harnessRepo) no.push("the harness's own repo is always the owner's call");
+  if (!steward) no.push('the PR steward is off for this project');
   if (tier.tier !== 'routine') no.push(`tier is needs-you: ${tier.why}`);
   if (risk) no.push("risky: the hub merges after the owner's yes");
   if (!clean) no.push('latest commit has no clean review');
@@ -362,7 +363,7 @@ export function publicBaseOf(repo, base, registryFile = join(SELF_DIR, 'projects
   return p.public.branches.includes(base);
 }
 
-/** The approval policy, trusted comment authors and harness-repo flag for `repo`. A malformed policy throws, so pr-check fails closed. */
+/** The approval policy, trusted logins, steward switch and harness-repo flag for `repo`. A malformed policy throws, so pr-check fails closed. */
 export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), harnessOrigin = harnessRepo()) {
   const want = String(repo ?? '').toLowerCase();
   let projects = [];
@@ -371,11 +372,13 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
   } catch (e) {
     if (e.code !== 'ENOENT') throw new Error(`projects.json can't be read (${e.message}), so the policy for ${repo} is unknown`);
   }
-  const p = projects.find((x) => (x.repos ?? []).some((r) => String(r).toLowerCase() === want));
+  const owners = projects.filter((x) => (x.repos ?? []).some((r) => String(r).toLowerCase() === want));
+  const p = owners[0];
   return {
+    steward: owners.every((x) => resolveProjectPr(x).steward),
     approval: resolveApproval(p?.approval),
     requiredChecks: resolveRequiredChecks(p?.requiredChecks),
-    trusted: want.includes('/') ? [want.split('/')[0]] : [],
+    trusted: [...(want.includes('/') ? [want.split('/')[0]] : []), ...resolveProjectPr(p).trusted],
     harnessRepo: !!harnessOrigin && harnessOrigin.toLowerCase() === want,
   };
 }

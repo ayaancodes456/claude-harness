@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, strongReviewWhy, workerModel } from '../cos-tools.mjs';
+import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, policyFor, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, strongReviewWhy, workerModel } from '../cos-tools.mjs';
 import { RISKY_PATH, riskMark, riskRows, tierOf } from '../pr-policy.mjs';
 import { writeBlock } from '../review-record.mjs';
 
@@ -88,6 +88,29 @@ describe('pr-check', () => {
     const flagged = evaluatePr(good({ body: asked }), { publicBase: false });
     assert.equal(line(flagged, 'owner-questions').status, 'FLAG');
     assert.equal(flagged.ok, true);
+  });
+
+  test('policyFor trusts the repo owner and the project\'s "trusted" logins, so a PR by one of them is the owner\'s', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'));
+    const reg = join(dir, 'projects.json');
+    writeFileSync(reg, JSON.stringify({ projects: [{ id: 'a', repos: ['Org/App'], trusted: ['dev1'] }] }));
+    assert.deepEqual(policyFor('org/app', reg, null).trusted, ['org', 'dev1']);
+    assert.deepEqual(policyFor('me/harness', reg, 'me/harness').trusted, ['me']);
+    const why = (login) => line(evaluatePr(good({ author: { login } }), policyFor('org/app', reg, null)), 'auto-merge').note;
+    assert.doesNotMatch(why('Dev1'), /PR author is not the owner/);
+    assert.match(why('mallory'), /PR author is not the owner/);
+  });
+
+  test('a bad "trusted" list fails pr-check and the registry load, naming the project', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'));
+    const reg = join(dir, 'projects.json');
+    for (const trusted of ['dev1', [1], [''], ['two words']]) {
+      writeFileSync(reg, JSON.stringify({ projects: [{ id: 'aker', name: 'A', checkouts: [], repos: ['org/app'], trusted }] }));
+      assert.throws(() => policyFor('org/app', reg, null), /project "aker": trusted must be a list of GitHub logins/);
+      const r = run('status', '--no-gh', '--registry', reg);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /project "aker": trusted must be/);
+    }
   });
 
   test('publicBaseOf reads the base branch from projects.json', () => {
@@ -530,6 +553,34 @@ describe('always-loaded text stays short, each rule in one place', async () => {
   });
 });
 
+describe('PR body template', () => {
+  const template = readFileSync(fileURLToPath(new URL('../templates/pr-body.md', import.meta.url)), 'utf8');
+  const FILL = [
+    [/<pass \(reviewer, model\)>/, 'pass (scope reviewer subagent, opus)'],
+    [/<no, or yes[^>]*>/, 'no'],
+    [/<the owner's exact words, copied>/, 'Fix the login page.'],
+    [/<reviewer>, <model>, <what it found>/, 'reviewer subagent, Opus, found nothing'],
+    [/<each thing delivered>[^\n]*/, 'Login fix (answers: "Fix the login page")'],
+    [/<ideas[^>]*>|<questions[^>]*>/g, 'none'],
+    [/<phone screenshots[^>]*>/, 'Screenshots at 375 px and 390 px.'],
+    [/<paste each review record block here>\n\n/, ''],
+    [/- \[ \]/g, '- [x]'],
+    [/<[a-z][^<>\n]* [^<>\n]*>/g, 'done'],
+  ];
+  const filled = FILL.reduce((text, [from, to]) => text.replace(from, to), template);
+  const fails = (body) => evaluatePr(good({ body })).lines.filter((l) => l.status === 'FAIL').map((l) => l.name);
+
+  test('the unfilled template does not pass', () => {
+    for (const name of ['scope-check', 'risk', 'pstack-checklist']) assert.ok(fails(template).includes(name), name);
+  });
+
+  test('a filled template passes with the agent sections inside <details>, and outside it too', () => {
+    assert.match(filled, /<details>[\s\S]*Risk: no[\s\S]*## Asked vs delivered[\s\S]*Security audit:[\s\S]*## pstack checklist[\s\S]*<\/details>\s*$/);
+    assert.deepEqual(fails(filled), []);
+    assert.deepEqual(fails(filled.replace(/<\/?details>\n|<summary>.*<\/summary>\n/g, '')), []);
+  });
+});
+
 describe('risk test and senior review', () => {
   const line = (r, name) => r.lines.find((l) => l.name === name);
   const HEAD = 'c'.repeat(40);
@@ -599,7 +650,8 @@ describe('risk test and senior review', () => {
     assert.equal(line(passed, 'review-model').status, 'pass', 'the two records are the Opus review');
     assert.equal(passed.ok, true, JSON.stringify(passed.lines));
     assert.equal(passed.eligible, false, 'a risky PR never auto-merges');
-    assert.equal(line(evaluatePr(riskyPr({ body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review').status, 'pass', 'records in the PR body count');
+    assert.equal(line(evaluatePr(riskyPr({ author: { login: 'acme' }, body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review').status, 'pass', 'records in the body of a trusted author\'s PR count');
+    assert.ok(failing(evaluatePr(riskyPr({ author: { login: 'mallory' }, body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review'), 'the same records in a stranger\'s PR body do not count');
     assert.equal(line(evaluatePr(riskyPr({ comments: [review('opus-4.5-thermos'), review('Opus-Interrogate')] }), TRUSTED), 'senior-review').status, 'pass', 'a version and capitals are fine');
 
     const older = { commit: 'd'.repeat(40) };

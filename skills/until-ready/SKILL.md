@@ -88,8 +88,9 @@ it with `node ~/Projects/claude-harness/cos.mjs review-record <file> --commit
 of the head commit, `pr-check` shows a FLAG. A
 record with the verdict `findings` or a scope fail fails `pr-check` for that
 commit. To clear it, push a new
-commit and get a new review of it.
-
+commit and get a new review of it. A record counts only when a trusted login
+wrote the PR body or the comment: the repo owner, or a login in the project's
+`trusted` list in `projects.json`.
 
 The Stop hook runs the project's checks. It can take a few minutes.
 
@@ -100,12 +101,18 @@ The Stop hook runs the project's checks. It can take a few minutes.
   beside the code review, and fix what it finds until it passes. Commit. Then
   get a review record for that final commit (a record names one commit, so
   review after the last commit) and add its block to the PR body. Then
-  `git push -u origin task/<slug>` and `gh pr create --base <base>
-  --fill-first` with a body: the goal, the "Asked vs delivered" section in
-  that skill's shape, what changed, decisions you made, the QA lines the
-  hook gave you. Run `node ~/Projects/claude-harness/scope-check.mjs
-  --pr <origin owner/repo>#<n>` and fix the body until it passes. Then
-  report with the PR link and the open questions first.
+  `git push -u origin task/<slug>`. Write the body from
+  `~/Projects/claude-harness/templates/pr-body.md`. Other people read the top
+  part: why, what changed, decisions you made, the QA lines the hook gave you,
+  screenshots. Keep every agent check inside its collapsed `<details>` block.
+  Then run `gh pr create --base <base> --title "<title>" --body-file <file>`.
+- **Before you report**, run `node ~/Projects/claude-harness/cos.mjs pr-check
+  <n> -R <origin owner/repo>`. Fix every FAIL that you can, then run it again.
+  Report with the PR link, the open questions first, and each FAIL that is left.
+
+The hub runs `pr-check` when the owner asks, and before it marks a PR ready.
+Never add a reviewer to a PR until the owner says yes in this session. Never
+mark an Aker PR ready without the owner.
 
 If the repo has no remote, skip the push and PR and report the branch name.
 
