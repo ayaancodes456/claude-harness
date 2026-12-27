@@ -16,6 +16,7 @@ Read these after the hub's own start files. Create a file if it is missing.
 3. `<home>/inbox-asks.md`: Outlook and Teams asks.
 4. `<home>/meetings/last-sync.txt`: the time of the last sync.
 5. `<home>/briefs/<date>.md`, the newest one, if one exists.
+6. `<home>/steward-notes.md`: the PR steward's draft replies and green or stuck notes.
 
 The sync also writes `<home>/meetings/`: one file per meeting, `INDEX.md` and `ayaan-tasks.md`.
 
@@ -28,7 +29,10 @@ The sync also writes `<home>/meetings/`: one file per meeting, `INDEX.md` and `a
 - Send reads to Sonnet subagents. Only short summaries come back to the hub.
 - End each hub turn with one decision for Ayaan.
 - Add no reviewer to a PR (Moe included) until Ayaan says yes in this session.
-- The PR steward is off for Aker.
+- The PR steward runs on Ayaan's Aker PRs with limits. It never merges, marks ready,
+  adds a reviewer, force pushes or posts on GitHub.
+- Show Ayaan each new draft reply in `<home>/steward-notes.md`. Post it only after his yes.
+- After Ayaan's yes, run that one command with `HARNESS_OWNER_PR=1` (merge, ready, reviewer, post, force push).
 - Run `node H/cos.mjs pr-check <N> -R aker-holdings/Aker-AI-Platform` when Ayaan asks.
   Run it also before he marks a PR ready.
 - The Aker gate is `H/gates/aker-ai-platform.json`. Never put it in the Aker repo.

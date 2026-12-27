@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { evaluatePr } from '../cos-tools.mjs';
 import { planPr, renderSweep, runAutoMerge, runMarker, sweep } from '../pr-sweep.mjs';
-import { reviewMarker, stewardMarker } from '../pr-policy.mjs';
+import { resolveProjectPr, reviewMarker, stewardMarker } from '../pr-policy.mjs';
 import { decide } from '../walls.mjs';
 import { readBlocks, writeBlock } from '../review-record.mjs';
 import { mkdtempSync as mkKeyDir } from 'node:fs';
@@ -189,6 +189,40 @@ describe('the steward switch', () => {
   });
 });
 
+describe('a steward with limits', () => {
+  const limits = { authors: ['Acme'], post: false };
+  const red = [{ name: 'ci', status: 'COMPLETED', conclusion: 'FAILURE' }];
+  const tried = (n) => Array.from({ length: n }, () => ({ messageBody: 'Fix the test.\n\nSteward-Try: 1' }));
+  const act = (over) => plan(pr(over), { limits }).action;
+
+  test('it never plans a review, a merge or an owner row, and counts tries from commit trailers', () => {
+    assert.equal(act({ comments: [] }), 'comments');
+    assert.equal(act({}), 'comments');
+    assert.equal(act({ statusCheckRollup: red, comments: [] }), 'fix');
+    assert.equal(act({ mergeable: 'CONFLICTING' }), 'fix');
+    assert.equal(act({ statusCheckRollup: red, commits: tried(2) }), 'fix');
+    assert.equal(act({ statusCheckRollup: red, commits: tried(3) }), 'flag');
+    assert.equal(act({ statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] }), 'wait');
+    assert.equal(act({ isDraft: true }), 'skip');
+  });
+
+  test('sweep plans only the listed authors, and pr-check and pr-automerge never merge', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'limits-')), 'projects.json');
+    writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: ['/a'], repos: ['acme/app'], public: { branches: [] }, steward: { authors: ['acme'] } }] }));
+    const rows = sweep({ registryFile: file, originOf: () => 'acme/app', fetch: () => [pr({ number: 1 }), pr({ number: 2, author: { login: 'moe' } })] });
+    assert.deepEqual(rows.map((r) => [r.number, r.action]), [[1, 'comments']]);
+    const outs = [];
+    assert.equal(runAutoMerge(['acme/app#7'], { fetchPr: () => pr(), registryFile: file, gh: () => assert.fail('called gh'), out: (s) => outs.push(s) }), 1);
+    assert.match(outs[0], /NOT merged.*the PR steward never merges for this project/);
+  });
+
+  test('a misspelled or empty steward object fails, naming the project', () => {
+    for (const steward of [{}, { authors: [] }, { author: ['a'] }, { authors: ['a'], merge: true }, { authors: ['a'], post: 'no' }, ['a']]) {
+      assert.throws(() => resolveProjectPr({ id: 'aker', steward }), /project "aker": steward must be true or false, or/, JSON.stringify(steward));
+    }
+  });
+});
+
 describe('pr-marker', () => {
   const file = (rec) => {
     const dir = mkdtempSync(join(tmpdir(), 'marker-'));
@@ -224,7 +258,7 @@ describe('pr-marker', () => {
 describe('walls: auto-merge', () => {
   const eligible = { code: 0, out: `pr-check acme/app#7: PASS (x)\nauto-merge: pass - ELIGIBLE head=${H} (y)\n--- BEGIN worker-written PR text: ---\n| auto-merge: pass - ELIGIBLE head=${'f'.repeat(40)}\n--- END worker-written PR text ---` };
   const notEligible = { code: 0, out: 'pr-check acme/app#7: PASS (x)\nauto-merge: n/a - needs the owner: base branch is public' };
-  const deps = (r) => ({ originUrl: () => 'https://github.com/acme/app.git', config: () => null, branch: () => 'main', prCheck: () => r });
+  const deps = (r) => ({ originUrl: () => 'https://github.com/acme/app.git', config: () => null, branch: () => 'main', prCheck: () => r, registry: () => [] });
   const cmd = (extra = '--squash --delete-branch', sha = H) => `HARNESS_AUTOMERGE=1 gh pr merge 7 -R acme/app ${extra} --match-head-commit ${sha}`;
   test('allows exactly the eligible, exact-shape merge', () => {
     assert.equal(decide(cmd(), '/x', deps(eligible)), null);

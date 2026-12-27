@@ -192,6 +192,14 @@ key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands aw
 review counts for its own commit, and with no key nothing auto-merges.
 `"steward": false` on a project turns the steward off. `pr-sweep` does not
 read its repos, and `pr-automerge` merges nothing there.
+
+`"steward": { "authors": [...], "post": false }` turns the steward on with limits.
+`pr-sweep` plans only the listed authors' PRs, and `pr-automerge` merges nothing.
+`walls.mjs` refuses merge, mark ready, a new reviewer, a force push and a GitHub
+post in that project, for every session. `"post": true` lets comments and reviews through.
+The override is `HARNESS_OWNER_PR=1` inline on one command, after the owner says yes in that session.
+The steward writes draft replies and green or stuck notes to `<home>/steward-notes.md`,
+then sends the hub one message. The file stays if the hub is closed or the send fails.
 `pr-marker review --record` takes the commit, base, verdict, scope and reviewer
 from a valid review record, then prints the marker line and the record block.
 A block longer than 30,000 characters is refused: shorten the finding texts.
