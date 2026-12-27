@@ -55,7 +55,7 @@ export function scanAdded(text, where) {
   // A UTF-16 file read as bytes has a NUL between letters. A snake_case name that starts with re_ is not a Resend key.
   const clean = String(text).replace(/\0/g, '').replace(/\bre_[a-z]+(?:_[a-z]+)+\b/g, 're-name');
   const chars = (masked) => Number(/\((\d+) chars\)$/.exec(masked)?.[1] ?? 0);
-  // leak-scan.mjs calls a Google API key a note (a Firebase web key is public). In a commit it counts: a Gemini key has the same shape.
+  // leak-scan.mjs calls a Google API key a note (a Firebase web key is public). In a commit it counts: a paid Google API key has the same shape.
   const out = scanText(clean, where)
     .filter((f) => f.kind !== 'database url with password')
     .map((f) => ({ kind: f.kind.startsWith('google api key') ? 'google api key' : f.kind.startsWith('jwt with role') ? 'signed token with a role' : f.kind, where, chars: chars(f.masked) }));

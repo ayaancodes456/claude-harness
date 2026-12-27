@@ -61,9 +61,9 @@
     approval: public actions and open decisions still go to the owner.
   - Size reviews: a Sonnet reviewer for small diffs (under about 150
     lines); an Opus reviewer for large or risky ones.
-  - Risky work (the six rows in `RULES.md`) also gets a senior review by
-    the other model family: `skills/senior-review/SKILL.md`. The PR body
-    says "Built by:" and "Risk:".
+  - Risky work (the six rows in `RULES.md`) also gets a senior review: two
+    fresh Opus reviews, by `skills/senior-review/SKILL.md`. The PR body
+    says "Risk:".
 - **Security audit before a PR**, unless the project's gate has it: run the
   quick audit, plus the leak scan for frontends (security-audit skill,
   "Before a PR"). Fix every confirmed high or critical finding; the PR lists
@@ -95,9 +95,6 @@
 - **Merges.** Owner: "build it, keep asking me for merges unless they're
   private." A merge needs the owner's yes, except the PR steward's
   auto-merge (cos skill, Merges).
-- **Publishing the starter.** After a merge into the harness's own main,
-  publish the starter if the harness has a starter repo (cos skill,
-  Releases). A leak-scan failure means fix the leak, never skip it.
 - **GitHub: your own repo only.** `walls.mjs` allows pushes only to `origin`
   and `gh pr`/`gh repo` only with `-R <origin owner/repo>`. Never comment on
   someone else's `upstream`. Scripts that commit or push check
