@@ -18,8 +18,7 @@
 // that pstack:deslop and pstack:no-comments ran on the diff that ships: a Skill
 // tool call for each in the session transcript (or its subagents), and a marker
 // from `until-ready.mjs ran <skill> "<note>"` made after that call, on a tree
-// no file has changed since (see fingerprint.mjs). GATE_PSTACK=off skips this
-// step and is the Codex gate's switch only (Codex has no pstack skills).
+// no file has changed since (see fingerprint.mjs).
 //
 // The gate is per session: state lives in <main checkout>/.claude/loop/
 // <session id>.json, written by until-ready.mjs, and names the folder the work
@@ -247,9 +246,7 @@ function skillRuns(transcript) {
 
 let startTree = null;
 let startTreeError = null;
-if (process.env.GATE_PSTACK !== "off") {
-  try { startTree = treeFingerprint(dir); } catch (e) { startTreeError = e.message; }
-}
+try { startTree = treeFingerprint(dir); } catch (e) { startTreeError = e.message; }
 
 function evidence() {
   const problems = [];
@@ -270,7 +267,7 @@ function evidence() {
   }
   return problems.length ? { ok: false, out: `pstack evidence missing:\n- ${problems.join("\n- ")}` } : { ok: true, out: "pstack:deslop and pstack:no-comments ran on the current diff." };
 }
-if (process.env.GATE_PSTACK !== "off") steps.push(["pstack evidence", evidence]);
+steps.push(["pstack evidence", evidence]);
 
 let failed = null;
 let summary = "";

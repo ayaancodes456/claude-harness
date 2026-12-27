@@ -90,7 +90,6 @@ record with the verdict `findings` or a scope fail fails `pr-check` for that
 commit. To clear it, push a new
 commit and get a new review of it.
 
-Workers never set `GATE_PSTACK=off`; it is only the Codex gate's switch.
 
 The Stop hook runs the project's checks. It can take a few minutes.
 

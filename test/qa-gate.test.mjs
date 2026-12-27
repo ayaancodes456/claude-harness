@@ -409,9 +409,6 @@ describe('pstack evidence', () => {
 });
 
 describe('a step that checked nothing', () => {
-  // These test the step runner, not the pstack evidence step.
-  before(() => { process.env.GATE_PSTACK = 'off'; });
-  after(() => { delete process.env.GATE_PSTACK; });
   // A gate whose one step prints out.txt and exits 0.
   const run = (text) => {
     const sid = session();
@@ -426,9 +423,9 @@ describe('a step that checked nothing', () => {
     }
   });
 
-  test('passes when something ran', () => {
+  test('passes on to the pstack evidence step when something ran', () => {
     for (const text of ['ℹ tests 10\nℹ fail 0\n', 'Ran 3 tests in 0.1s\n', '  10 passing (2ms)\n  0 failing\n', 'checked 40 files, 0 findings\n', 'collected 0 items / 2 deselected / 2 selected\n', 'No test found for this patient\n', '10 passed, 0 failed\n', 'ok 1 - shows "No tests found" for an empty folder\n', '']) {
-      assert.match(run(text), /Gate passed/, JSON.stringify(text));
+      assert.match(run(text), /pstack evidence missing/, JSON.stringify(text));
     }
   });
 
@@ -441,7 +438,7 @@ describe('a step that checked nothing', () => {
 
 describe('a held lock, a signal or a crash never lets the stop pass', () => {
   const SKIP_QUEUE = { HARNESS_QUEUE_HELD: '1' };
-  const ENV = { ...process.env, ...SKIP_QUEUE, GATE_PSTACK: 'off', GATE_LOCK_WAIT_MS: '500' };
+  const ENV = { ...process.env, ...SKIP_QUEUE, GATE_LOCK_WAIT_MS: '500' };
   const stateOf = (sid) => join(repo, '.claude', 'loop', `${sid}.json`);
   const lockOf = (sid) => `${stateOf(sid)}.lock`;
   const hook = (sid, args = [], env = {}) => spawnSync(process.execPath, [...args, GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), encoding: 'utf8', env: { ...ENV, ...env }, timeout: 20_000 });
