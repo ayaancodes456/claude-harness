@@ -41,7 +41,9 @@ function sizeOf(dir, skip = new Set()) {
   return total;
 }
 
-const SECRET = /((?:token|secret|password|passwd|pwd|api[-_]?key|authorization)[\w-]*["']?(?:[=:]|\s+)["']?(?:bearer\s+)?)[^\s"']+/gi;
+// A value follows `name=`, `name:` or a `--name` flag. A bare word such as `cos.mjs secrets` is a command.
+const KEY = String.raw`(?:token|secret|password|passwd|pwd|api[-_]?key|authorization)[\w-]*`;
+const SECRET = new RegExp(String.raw`((?:--[\w-]*${KEY}\s+|${KEY}["']?[=:]\s*)["']?(?:bearer\s+)?)[^\s"']+`, 'gi');
 const URL_LOGIN = /(\w+:\/\/)[^/\s:@]+:[^/\s@]+@/g;
 export const redact = (text) => text.replace(SECRET, '$1***').replace(URL_LOGIN, '$1***@');
 

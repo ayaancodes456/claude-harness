@@ -68,6 +68,8 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe('cleanup', () => {
   test('secrets in command lines are hidden', () => {
+    assert.equal(redact('node cos.mjs secrets --json'), 'node cos.mjs secrets --json');
+    assert.equal(redact('curl -H "Authorization: Bearer abc"'), 'curl -H "Authorization: Bearer ***"');
     assert.equal(redact('x --token abc --password=p API_KEY="k" postgres://u:pw@host/db'), 'x --token *** --password=*** API_KEY="***" postgres://***@host/db');
   });
 
