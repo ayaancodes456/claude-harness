@@ -97,3 +97,16 @@ describe('gate resolver', () => {
     assert.ok(existsSync(join(linked, '.env.local')));
   });
 });
+
+test('cos status shows a gate for a project whose gate the harness holds', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'gatecos-')));
+  try {
+    const app = newRepo(join(dir, 'app'));
+    const registry = join(dir, 'projects.json');
+    writeFileSync(registry, JSON.stringify({ projects: [{ id: 'aker-ai-platform', name: 'A', checkouts: [app] }] }));
+    const r = spawnSync(process.execPath, [join(ROOT, 'cos.mjs'), 'status', '--no-gh', '--registry', registry], { encoding: 'utf8' });
+    assert.match(r.stdout, /gate yes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

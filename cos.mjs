@@ -9,6 +9,7 @@ import { USER_FILES } from './starter-update.mjs';
 import { uptimeWarningOn } from './uptime.mjs';
 import { scopeStatus } from './scope-check.mjs';
 import { runTool } from './cos-tools.mjs';
+import { findGate } from './gate/gate-config.mjs';
 import { runReviewRecord } from './review-record.mjs';
 import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
@@ -309,7 +310,7 @@ function canonical(p) {
   }
 }
 
-function collectCheckout(path, { useGh, fakePrs, fakeMerged }) {
+function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
   /** @type {Record<string, any>} */
   const s = {
     path,
@@ -355,7 +356,7 @@ function collectCheckout(path, { useGh, fakePrs, fakeMerged }) {
   s.worktrees = listWorktrees(path);
   const baseRef = baseRefOf(path);
   for (const w of s.worktrees) Object.assign(w, inspectWorktree(path, w, baseRef));
-  s.hasGate = existsSync(join(path, '.claude', 'gate.json'));
+  s.hasGate = findGate(path, { id }) !== null;
   try {
     s.activeGates = readdirSync(join(path, '.claude', 'loop')).filter((f) => f.endsWith('.json')).length;
   } catch {
@@ -421,7 +422,7 @@ function gatherStatus(projects, opts) {
     public: p.public,
     checkouts: p.checkouts.map((path) => {
       try {
-        const state = collectCheckout(path, opts);
+        const state = collectCheckout(path, { ...opts, id: p.id });
         for (const pr of state.prs) pr.classification = classifyPr(pr, p.public, state.defaultBranch);
         return { ...state, attention: attentionFor(state) };
       } catch (e) {
