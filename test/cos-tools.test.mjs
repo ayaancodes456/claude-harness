@@ -553,6 +553,34 @@ describe('always-loaded text stays short, each rule in one place', async () => {
   });
 });
 
+describe('PR body template', () => {
+  const template = readFileSync(fileURLToPath(new URL('../templates/pr-body.md', import.meta.url)), 'utf8');
+  const FILL = [
+    [/<pass \(reviewer, model\)>/, 'pass (scope reviewer subagent, opus)'],
+    [/<no, or yes[^>]*>/, 'no'],
+    [/<the owner's exact words, copied>/, 'Fix the login page.'],
+    [/<reviewer>, <model>, <what it found>/, 'reviewer subagent, Opus, found nothing'],
+    [/<each thing delivered>[^\n]*/, 'Login fix (answers: "Fix the login page")'],
+    [/<ideas[^>]*>|<questions[^>]*>/g, 'none'],
+    [/<phone screenshots[^>]*>/, 'Screenshots at 375 px and 390 px.'],
+    [/<paste each review record block here>\n\n/, ''],
+    [/- \[ \]/g, '- [x]'],
+    [/<[a-z][^<>\n]* [^<>\n]*>/g, 'done'],
+  ];
+  const filled = FILL.reduce((text, [from, to]) => text.replace(from, to), template);
+  const fails = (body) => evaluatePr(good({ body })).lines.filter((l) => l.status === 'FAIL').map((l) => l.name);
+
+  test('the unfilled template does not pass', () => {
+    for (const name of ['scope-check', 'risk', 'pstack-checklist']) assert.ok(fails(template).includes(name), name);
+  });
+
+  test('a filled template passes with the agent sections inside <details>, and outside it too', () => {
+    assert.match(filled, /<details>[\s\S]*Risk: no[\s\S]*## Asked vs delivered[\s\S]*Security audit:[\s\S]*## pstack checklist[\s\S]*<\/details>\s*$/);
+    assert.deepEqual(fails(filled), []);
+    assert.deepEqual(fails(filled.replace(/<\/?details>\n|<summary>.*<\/summary>\n/g, '')), []);
+  });
+});
+
 describe('risk test and senior review', () => {
   const line = (r, name) => r.lines.find((l) => l.name === name);
   const HEAD = 'c'.repeat(40);
