@@ -1068,23 +1068,19 @@ function limitedProject(dir, deps, repo) {
 
 // GH_REPO and GIT_DIR set earlier on the line point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
 // `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. HARNESS_OWNER_PR counts only inline, on the one command.
-const TARGET_VAR = /^(GH_REPO|GIT_DIR)$/i;
+const TARGET_VAR = /^(GH_REPO|GIT_DIR)$/;
 const SETS_VAR = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 function setsTarget(words, prefix) {
-  const name = words.length ? commandName(words[0]) : null;
-  const pair = (w) => [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)];
-  const pairs = !words.length
-    ? Object.entries(prefix)
-    : SETS_VAR.has(name)
-      ? words.slice(1).filter((w) => ENV_ASSIGN.test(w)).map(pair)
-      : name === ':'
-        ? [words.slice(1).join('').match(/^\$env:(\w+)=(.*)$/i)?.slice(1) ?? []]
-        : [];
-  return Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k ?? '')).map(([k, v]) => [k.toUpperCase(), v]));
+  let pairs = [];
+  if (!words.length) pairs = Object.entries(prefix);
+  else if (SETS_VAR.has(commandName(words[0]))) pairs = words.slice(1).filter((w) => ENV_ASSIGN.test(w)).map((w) => [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)]);
+  else if (commandName(words[0]) === ':') {
+    // PowerShell names ignore case; bash names do not.
+    const m = words.slice(1).join('').match(/^\$env:(\w+)=(.*)$/i);
+    if (m) pairs = [[m[1].toUpperCase(), m[2]]];
+  }
+  return Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
 }
-
-/** The first project with steward limits among the repos a command names, or the folder's when it names none. */
-const limitedTarget = (dir, deps, repos) => (repos.length ? repos.map((r) => limitedProject(dir, deps, repoOf(r))).find(Boolean) : limitedProject(dir, deps)) ?? null;
 
 /** What a `gh pr|issue|repo|workflow|run` subcommand does that steward limits refuse: {what, post} (post: a comment or review), or null. */
 function limitedGhAct(group, sub, rest) {
@@ -1196,7 +1192,7 @@ function checkGh(all, env, cwd, deps, command) {
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
   if (act) {
     const repos = [flagged ?? env.GH_REPO, ...args.filter((a) => GITHUB_URL.test(a))].filter((r) => r != null);
-    const project = limitedTarget(cwd, deps, repos);
+    const project = repos.length ? repos.map((r) => limitedProject(cwd, deps, repoOf(r))).find(Boolean) : limitedProject(cwd, deps);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;

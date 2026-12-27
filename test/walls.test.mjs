@@ -1980,6 +1980,8 @@ describe('steward limits', () => {
     ]) assert.match(why(cmd, '/tool') ?? `allowed: ${cmd}`, LIMIT, cmd);
     assert.match(decide(fromPowerShell("$env:GH_REPO = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell $env:GH_REPO');
     assert.equal(why('export GH_REPO=acme/tool; gh pr close 7', '/tool'), null, 'GH_REPO names a repo without limits');
+    assert.match(why('export gh_repo=acme/tool; gh pr close 7', '/aker') ?? 'allowed', LIMIT, 'bash names are case-exact: gh_repo is not GH_REPO');
+    assert.match(decide(fromPowerShell("$env:gh_repo = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell names ignore case');
   });
 
   test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
