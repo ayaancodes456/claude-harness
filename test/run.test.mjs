@@ -79,7 +79,8 @@ describe('shebang and script files', () => {
   });
 
   test('a command that is not found fails with ENOENT', () => {
-    const r = spawnSync(`no-such-command-${process.pid}`, [], { encoding: 'utf8' });
+    // Only folders this user can read: a PATH folder it may not enter (as on a CI runner) gives EACCES, not ENOENT.
+    const r = spawnSync(`no-such-command-${process.pid}`, [], { encoding: 'utf8', env: { ...process.env, PATH: dirname(process.execPath) } });
     assert.equal(r.error?.code, 'ENOENT');
     assert.throws(() => execFileSync(join(tmp, 'missing', 'tool'), []), { code: 'ENOENT' });
   });
