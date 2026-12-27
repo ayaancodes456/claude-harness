@@ -27,7 +27,7 @@ folder.
 
 Setup clones `node_modules` and the untracked files listed in `gate.json`
 `local` (env files, data) from the main checkout. A harness gate has the
-same keys. It never installs anything.
+same keys. Setup never installs anything.
 
 ## 2. Turn the gate on
 
