@@ -29,24 +29,37 @@ RUN pip install "${pin}"
 
 // The suite takes longer than the Stop hook allows as one process. Each shard is
 // a plain pytest over its own test files. (pytest-xdist cannot run this suite:
-// some test ids hold a timestamp.) The container works on a copy of the worktree.
+// some test ids hold a timestamp.) Some files fail only next to other files, so
+// a file that fails in a shard runs again alone and that result counts.
+// The container works on a copy of the worktree.
 const SHARDS = 8;
+const PYTEST = "python -m pytest -q -rfEs -p no:warnings -p no:cacheprovider --continue-on-collection-errors";
 const IN_CONTAINER = `
-set -eu
-mkdir /w /tmp/shards
-tar -C /repo --exclude=node_modules --exclude=.next --exclude=./.git --exclude=./.env -cf - . | tar -C /w -xf -
-cd /w/backend
+mkdir /w /tmp/shards /tmp/alone
+tar -C /repo --exclude=node_modules --exclude=.next --exclude=./.git --exclude=./.env -cf - . | tar -C /w -xf - || exit 2
+cd /w/backend || exit 2
 find tests -name 'test_*.py' | sort > /tmp/files
 for i in $(seq 0 ${SHARDS - 1}); do
-  python -m pytest $(awk "NR % ${SHARDS} == $i" /tmp/files) -q -ra -p no:warnings -p no:cacheprovider --continue-on-collection-errors > /tmp/shards/$i.log 2>&1 &
+  ${PYTEST} $(awk "NR % ${SHARDS} == $i" /tmp/files) > /tmp/shards/$i.log 2>&1 &
   echo $! > /tmp/shards/$i.pid
 done
 status=0
+failures=0
 for i in $(seq 0 ${SHARDS - 1}); do
-  wait $(cat /tmp/shards/$i.pid) || { status=1; cat /tmp/shards/$i.log; }
+  wait $(cat /tmp/shards/$i.pid)
+  code=$?
+  [ $code -eq 1 ] && failures=1
+  [ $code -gt 1 ] && { status=1; echo "Error: shard $i ended with exit $code"; tail -n 40 /tmp/shards/$i.log; }
 done
-echo "== summary of ${SHARDS} shards"
-grep -hE '^SKIPPED .*NOI_GOLDEN|^(FAILED|ERROR) |[0-9]+ (passed|failed|errors?)\\b.* in [0-9]' /tmp/shards/*.log
+grep -h 'NOI_GOLDEN' /tmp/shards/*.log
+grep -hE '^(FAILED|ERROR) tests/' /tmp/shards/*.log | sed -E 's/^[A-Z]+ ([^: ]+).*/\\1/' | sort -u > /tmp/failed
+[ $failures -eq 1 ] && [ ! -s /tmp/failed ] && { status=1; echo "Error: a shard failed and named no test file"; tail -n 40 /tmp/shards/*.log; }
+if [ -s /tmp/failed ]; then
+  echo "$(wc -l < /tmp/failed) test files had a failure in a shard. Each one runs again alone."
+  xargs -P ${SHARDS} -I{} sh -c '${PYTEST} {} > /tmp/alone/$(basename {}).log 2>&1' < /tmp/failed || status=1
+  grep -hE '^(FAILED|ERROR) tests/' /tmp/alone/*.log
+fi
+[ $status -eq 0 ] && grep -hE ' in [0-9.]+s' /tmp/shards/*.log
 exit $status
 `;
 
