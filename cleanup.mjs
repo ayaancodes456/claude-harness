@@ -1,7 +1,9 @@
 // `cos.mjs cleanup`: disk use of every checkout and worktree, old chief-of-staff files, old Docker
 // aside folders and leftover agent processes. `--apply` removes merged, clean worktrees and moves old
 // files and aside folders into an archive.
-// It deletes no file of the owner's and stops no process.
+// A removed worktree loses only the build output that git ignores (node_modules, .next, __pycache__
+// and the like: REBUILT in worktrees.mjs). A worktree that holds another ignored file, or that a
+// process uses, stays, and the report says why. The command stops no process.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
@@ -105,7 +107,12 @@ function leftoverProcesses(all, roots, now) {
   return { list, other };
 }
 
-const describeWork = (w) => [w.dirty && `${w.dirty} uncommitted`, !w.merged && w.ahead && `${w.ahead} unmerged`].filter(Boolean).join(', ');
+const ignoredFiles = ({ ignored }) => {
+  if (!ignored) return 'git could not list its ignored files';
+  const shown = ignored.slice(0, 3).join(', ') + (ignored.length > 3 ? ', ...' : '');
+  return ignored.length > 0 && `${ignored.length} ignored files git would delete (${shown})`;
+};
+const describeWork = (w) => [w.dirty && `${w.dirty} uncommitted`, !w.merged && w.ahead && `${w.ahead} unmerged`, ignoredFiles(w)].filter(Boolean).join(', ');
 
 function collectCheckouts(projects, { now, cwd, commands }) {
   const stale = new Map(findStaleWorktrees(projects, { now }).stale.map((w) => [plain(canon(w.path)), w]));

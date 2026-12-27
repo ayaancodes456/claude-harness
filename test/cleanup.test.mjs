@@ -49,7 +49,17 @@ before(() => {
   writeFileSync(join(repo, 'a.txt'), 'a');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'init');
-  for (const name of ['done', 'served', 'dirty', 'ahead', 'held']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  for (const name of ['done', 'served', 'dirty', 'ahead', 'held', 'notes']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  // Git ignores these. An install makes the first two again; the owner's files are not made again.
+  writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules/\n__pycache__/\n.env\n*.local.md\n');
+  for (const wt of ['done', 'notes']) {
+    mkdirSync(join(tmp, wt, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(tmp, wt, 'node_modules', 'x', 'index.js'), '');
+    mkdirSync(join(tmp, wt, 'app', '__pycache__'), { recursive: true });
+    writeFileSync(join(tmp, wt, 'app', '__pycache__', 'm.pyc'), '');
+  }
+  writeFileSync(join(tmp, 'notes', '.env'), 'KEY=1');
+  writeFileSync(join(tmp, 'notes', 'plan.local.md'), 'plan');
   // A process that works in a worktree. Its command line names no path, so only the folder shows it.
   user = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: join(tmp, 'held'), stdio: 'ignore' });
   writeFileSync(join(tmp, 'dirty', 'scratch.txt'), 'x'.repeat(5000));
@@ -110,7 +120,8 @@ describe('cleanup', () => {
     const out = cleanup();
     const [c] = out.checkouts;
     const states = Object.fromEntries(c.worktrees.map((w) => [w.branch, w.state]));
-    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work', held: 'remove' });
+    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work', held: 'remove', notes: 'work' });
+    assert.equal(c.worktrees.find((w) => w.branch === 'notes').why, '2 ignored files git would delete (.env, plan.local.md)');
     assert.match(c.worktrees.find((w) => w.branch === 'served').why, /a process runs from it/);
     assert.equal(c.untracked[0].bytes, 100);
     assert.ok(c.worktrees.find((w) => w.branch === 'dirty').bytes > 5000);
@@ -148,7 +159,7 @@ describe('cleanup', () => {
     const out = cleanup('--apply');
     assert.equal(out.done.removed.length, 1);
     assert.ok(!existsSync(join(tmp, 'done')));
-    for (const keep of ['served', 'dirty', 'ahead', 'held']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
+    for (const keep of ['served', 'dirty', 'ahead', 'held', 'notes']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
     assert.deepEqual(out.done.notRemoved.map((w) => w.path), [join(tmp, 'held')]);
     assert.match(out.done.notRemoved[0].why, /a process uses it/);
     assert.match(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout, /held +\w+ \[held\]/);
