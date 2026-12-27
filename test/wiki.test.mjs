@@ -582,6 +582,23 @@ describe('wiki record', () => {
   });
 });
 
+describe('default wiki location', () => {
+  test('a worktree run reads the wiki and projects.json of the main checkout', () => {
+    const main = join(tmp, 'harness-main');
+    const worktree = join(tmp, 'harness-worktree');
+    cpSync(ROOT, main, { recursive: true, filter: (p) => p === ROOT || /^[\\/](gate([\\/].*)?|[^\\/]+\.mjs)$/.test(p.slice(ROOT.length)) });
+    const git = (...args) => execFileSync('git', ['-C', main, ...args], { env: GIT_ENV, stdio: 'pipe' });
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-qm', 'copy');
+    git('worktree', 'add', '-q', worktree);
+    write(main, { 'projects.json': JSON.stringify({ projects: [{ id: 'alpha' }] }), 'wiki/projects/alpha.md': '# Alpha\n' });
+    const r = spawnSync('node', [join(worktree, 'wiki.mjs'), 'page', 'alpha'], { encoding: 'utf8', env: GIT_ENV });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), join(main, 'wiki', 'projects', 'alpha.md'));
+  });
+});
+
 const SHIPS = ['starter-wiki', 'skills/wiki/SKILL.md', 'wiki.mjs', 'test/wiki.test.mjs'];
 
 /** Names that only the owner's own setup knows: project ids, names, aliases and keywords, people pages, the GitHub owner. */
