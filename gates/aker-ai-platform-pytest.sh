@@ -28,6 +28,5 @@ for i in $shards; do
   [ $code -gt 1 ] && { status=2; echo "Error: shard $i ended with exit $code"; tail -n 30 "$logs/$i.log"; }
   [ $code -eq 1 ] && ! grep -qE '^(FAILED|ERROR) tests/' "$logs/$i.log" && { status=2; echo "Error: shard $i failed and named no test"; tail -n 30 "$logs/$i.log"; }
 done
-grep -h 'NOI_GOLDEN' "$logs"/*.log
 grep -hE '^(FAILED|ERROR) tests/' "$logs"/*.log
 exit $status

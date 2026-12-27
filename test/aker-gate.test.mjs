@@ -6,8 +6,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from '../gates/pytest-compare.mjs';
+import { posixShell } from '../run.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../gates/aker-ai-platform-pytest.sh', import.meta.url));
+const GATE = fileURLToPath(new URL('../gates/aker-ai-platform.mjs', import.meta.url));
+const HARNESS = fileURLToPath(new URL('..', import.meta.url));
+
+const withoutPath = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !['PATH', 'NOI_GOLDEN_DIR'].includes(k.toUpperCase())));
 
 // A `python -m pytest` that fails each file in FAKE_FAIL, and each file in FAKE_FLAKY only on its first run.
 const FAKE_PYTHON = `#!/bin/sh
@@ -111,6 +116,72 @@ test('a new failure in a file of no known shard stays new', () => {
 test('a flake prints its id and does not count as new', () => {
   const lines = report(new Set(), new Set(['tests/a.py::t']), [], ['tests/a.py::t']).split('\n');
   assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failing test ids: base 0, head 1, new 0, fixed 0.']);
+});
+
+test('golden tests get the NOI_GOLDEN_DIR folder read-only, or the gate says why they skip', (t) => {
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-golden-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const repo = join(tmp, 'repo');
+  mkdirSync(join(repo, 'backend'), { recursive: true });
+  mkdirSync(join(repo, 'docker'));
+  writeFileSync(join(repo, 'backend', 'requirements-dev.in'), 'pytest==8.3.4\n');
+  writeFileSync(join(repo, 'docker', 'python-services.Dockerfile'), 'FROM python:3.12 AS backend_runtime\n');
+  const git = (...args) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo }).status, 0);
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  // A docker that builds nothing and runs no test. It logs the arguments of each run.
+  const runs = join(tmp, 'runs.jsonl');
+  mkdirSync(join(tmp, 'bin'));
+  writeFileSync(join(tmp, 'bin', 'docker'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'run') require('node:fs').appendFileSync(${JSON.stringify(runs)}, JSON.stringify(args) + '\\n');
+else console.log('sha256:image');
+`, { mode: 0o755 });
+  const gate = (golden) => {
+    rmSync(runs, { force: true });
+    const env = { ...withoutPath(), PATH: `${join(tmp, 'bin')}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`, HARNESS_GATE_CACHE: join(tmp, 'cache') };
+    if (golden) env.NOI_GOLDEN_DIR = golden;
+    const r = spawnSync(process.execPath, [GATE, 'pytest'], { cwd: repo, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { out: r.stdout, runs: readFileSync(runs, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+  };
+  const golden = join(tmp, 'golden');
+  mkdirSync(golden);
+  const on = gate(golden);
+  assert.doesNotMatch(on.out, /Golden tests skip/);
+  assert.equal(on.runs.length, 2);
+  for (const args of on.runs) {
+    assert.ok(args.includes(`type=bind,source=${golden},target=/golden,readonly`), args.join(' '));
+    assert.ok(args.includes('NOI_GOLDEN_DIR=/golden'));
+  }
+  const off = gate();
+  assert.match(off.out, /^Golden tests skip: NOI_GOLDEN_DIR is not set\.$/m);
+  assert.equal(off.runs.length, 2, 'the base result with golden tests is not the one without');
+  for (const args of off.runs) assert.ok(!args.some((a) => a.includes('target=/golden') || a.startsWith('NOI_GOLDEN_DIR=')), args.join(' '));
+  assert.match(gate(join(tmp, 'missing')).out, /^Golden tests skip: NOI_GOLDEN_DIR \(.+missing\) is not a folder\.$/m);
+});
+
+test('the leak scan step scans the shipped frontend build, and the security audit runs last', (t) => {
+  const steps = JSON.parse(readFileSync(new URL('../gates/aker-ai-platform.json', import.meta.url), 'utf8')).steps;
+  assert.deepEqual(steps.slice(-3).map((s) => s.name), ['frontend build', 'frontend leak scan', 'security audit']);
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-leak-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const scan = (distDir) => {
+    const { sh, env } = posixShell({ ...withoutPath(), PATH: process.env.PATH, ...(distDir && { NEXT_DIST_DIR: distDir }) });
+    const run = steps.find((s) => s.name === 'frontend leak scan').run.replaceAll('{harness}', HARNESS.replaceAll('\\', '/'));
+    return spawnSync(sh, ['-c', run], { cwd: tmp, env, encoding: 'utf8' });
+  };
+  const chunk = (dir, text) => {
+    mkdirSync(join(tmp, 'frontend', dir, 'static', 'chunks'), { recursive: true });
+    writeFileSync(join(tmp, 'frontend', dir, 'static', 'chunks', 'app.js'), text);
+  };
+  chunk('.next', 'console.log("clean")');
+  assert.equal(scan().status, 0, scan().stdout);
+  chunk('.next-gate', `const key = "${['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0'].join('_')}";`);
+  assert.equal(scan().status, 0);
+  assert.equal(scan('.next-gate').status, 1);
 });
 
 test('the report shows at most 30 new ids, and the counts last', () => {

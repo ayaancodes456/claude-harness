@@ -12,6 +12,14 @@
     {
       "name": "frontend build",
       "run": "node \"{harness}/gates/aker-ai-platform.mjs\" build"
+    },
+    {
+      "name": "frontend leak scan",
+      "run": "node \"{harness}/gate/leak-scan.mjs\" --dir \"frontend/${NEXT_DIST_DIR:-.next}/static\""
+    },
+    {
+      "name": "security audit",
+      "run": "node \"{harness}/gate/security-audit.mjs\""
     }
   ],
   "rules": [

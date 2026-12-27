@@ -8,9 +8,9 @@
 // ~/.claude/harness-gate/aker-ai-platform (HARNESS_GATE_CACHE moves it).
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "../run.mjs";
 import { failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from "./pytest-compare.mjs";
 
@@ -38,13 +38,25 @@ RUN pip install "${pin}"
   return built.stdout.trim();
 }
 
+// The golden tests read the owner's NOI files from the folder that NOI_GOLDEN_DIR names on
+// this machine. With no such folder, they skip.
+function golden() {
+  const dir = process.env.NOI_GOLDEN_DIR;
+  if (dir && statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    return ["--mount", `type=bind,source=${resolve(dir)},target=/golden,readonly`, "--env", "NOI_GOLDEN_DIR=/golden"];
+  }
+  console.log(`Golden tests skip: ${dir ? `NOI_GOLDEN_DIR (${dir}) is not a folder` : "NOI_GOLDEN_DIR is not set"}.`);
+  return [];
+}
+
 // The failing test ids of a tree and the shard of each test file: of every shard, or of the given shards again.
-function failures(tree, image, shards = []) {
-  // No network, no root .env and a read-only mount: a test cannot reach the dev stack,
-  // production or the tree. NOI_GOLDEN_DIR is not passed, so golden tests skip.
+function failures(tree, image, goldenArgs, shards = []) {
+  // No network, no root .env and read-only mounts: a test cannot reach the dev stack,
+  // production, the tree or the golden files.
   const r = spawnSync("docker", [
     "run", "--rm", "--network", "none",
     "--mount", `type=bind,source=${tree},target=/repo,readonly`,
+    ...goldenArgs,
     "--env", "OMP_NUM_THREADS=1",
     "--entrypoint", "sh", image,
     "-c", IN_CONTAINER, "pytest", ...shards.map(String),
@@ -55,17 +67,15 @@ function failures(tree, image, shards = []) {
     console.error("Error: pytest did not finish, so there is no result to compare.");
     process.exit(1);
   }
-  const golden = r.stdout.split("\n").find((line) => line.includes("NOI_GOLDEN"));
-  if (golden) console.log(golden);
   return { failed: failedIds(r.stdout), shards: shardsOf(r.stdout) };
 }
 
-function baseFailures() {
+function baseFailures(goldenArgs = golden()) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const sha = git("merge-base", "HEAD", "origin/main");
   const dir = process.env.HARNESS_GATE_CACHE || join(homedir(), ".claude", "harness-gate", "aker-ai-platform");
   // A change to how the tests run makes an older result useless.
-  const file = join(dir, `${sha}-${createHash("sha1").update(IN_CONTAINER).digest("hex").slice(0, 8)}.json`);
+  const file = join(dir, `${sha}-${createHash("sha1").update(IN_CONTAINER).update(goldenArgs.join(" ")).digest("hex").slice(0, 8)}.json`);
   try {
     return new Set(JSON.parse(readFileSync(file, "utf8")));
   } catch (e) {
@@ -78,7 +88,7 @@ function baseFailures() {
     // Relative names: GNU tar reads "C:..." as a remote host.
     execFileSync("tar", ["-xf", "base.tar"], { cwd: tree });
     rmSync(join(tree, "base.tar"));
-    const { failed } = failures(tree, testImage(tree));
+    const { failed } = failures(tree, testImage(tree), goldenArgs);
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${file}.${process.pid}`, JSON.stringify([...failed].sort(), null, 2));
     renameSync(`${file}.${process.pid}`, file);
@@ -89,9 +99,10 @@ function baseFailures() {
 }
 
 function pytest() {
-  const base = baseFailures();
+  const goldenArgs = golden();
+  const base = baseFailures(goldenArgs);
   const image = testImage(root);
-  const { failed: head, shards } = failures(root, image);
+  const { failed: head, shards } = failures(root, image, goldenArgs);
   let added = newIds(base, head);
   let flaky = [];
   if (added.length) {
@@ -99,7 +110,7 @@ function pytest() {
     // the same files in the same order. A failure that passes on the rerun is a flake.
     const again = rerunShards(added, shards);
     console.log(`${added.length} new failing ids in ${again.length} shards. Those shards run again.`);
-    ({ added, flaky } = splitFlaky(added, shards, failures(root, image, again).failed));
+    ({ added, flaky } = splitFlaky(added, shards, failures(root, image, goldenArgs, again).failed));
   }
   console.log(report(base, head, added, flaky));
   if (added.length) process.exit(1);
