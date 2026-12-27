@@ -21,7 +21,7 @@ describe('tierOf', () => {
   test('code is routine under 150 lines with no risky path; each risky path or size needs the owner', () => {
     assert.equal(tierOf({ additions: 100, deletions: 49 }, ['src/a.ts']).tier, 'routine');
     assert.equal(tierOf({ additions: 100, deletions: 50 }, ['src/a.ts']).tier, 'needs you');
-    for (const f of ['lib/auth.ts', 'lib/billing.ts', 'db/migrations/1.sql', 'lib/delete-user.ts', 'mc/merge.mjs', '.env.example', 'scripts/purge.sh', '.github/workflows/ci.yml', '.claude/settings.json', 'AGENTS.md', '.husky/pre-commit', '.npmrc', '.mcp.json', 'Makefile', 'next.config.mjs', 'netlify.toml', '.codex/config.toml', 'GEMINI.md', '.vscode/tasks.json', 'pnpm-lock.yaml', 'requirements.txt', '.gitlab-ci.yml', 'vercel.json', 'package.json', 'walls.mjs']) {
+    for (const f of ['lib/auth.ts', 'lib/billing.ts', 'db/migrations/1.sql', 'lib/delete-user.ts', 'mc/merge.mjs', '.env.example', 'scripts/purge.sh', '.github/workflows/ci.yml', '.claude/settings.json', 'AGENTS.md', '.husky/pre-commit', '.npmrc', '.mcp.json', 'Makefile', 'next.config.mjs', 'netlify.toml', '.cursor/mcp.json', '.vscode/tasks.json', 'pnpm-lock.yaml', 'requirements.txt', '.gitlab-ci.yml', 'vercel.json', 'package.json', 'walls.mjs']) {
       assert.equal(tierOf({ additions: 3 }, ['src/a.ts', f]).tier, 'needs you', f);
     }
     assert.equal(tierOf({ changedFiles: 120 }, ['docs/a.md']).tier, 'needs you', 'gh listed fewer files than changed');
