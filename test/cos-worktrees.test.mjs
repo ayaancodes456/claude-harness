@@ -18,7 +18,7 @@ const cos = (args, registry) => spawnSync('node', [COS, ...args, '--registry', r
 
 let tmp, repo, registry;
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'wt-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'wt-')));
   repo = join(tmp, 'repo');
   git(tmp, 'init', '-b', 'main', repo);
   writeFileSync(join(repo, 'a.txt'), 'a');
