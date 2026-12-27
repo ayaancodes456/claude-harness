@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -17,9 +17,21 @@ const git = (cwd, ...a) => {
   assert.equal(r.status, 0, r.stderr);
 };
 
-let tmp, repo, home, registry, processes;
+// Folder under the fake LOCALAPPDATA, with its age in days.
+const ASIDE = {
+  'Docker/run': 30,
+  'Docker/wsl': 30,
+  'Docker/run.stale-20260101': 30,
+  'Docker/run.broken-20260101b': 20,
+  'Docker/run.stale-new': 2,
+  'docker-secrets-engine': 30,
+  'docker-secrets-engine.stale-20260101': 30,
+  'docker-secrets-engine.broken-20260101': 3,
+};
+
+let tmp, repo, home, registry, processes, appData;
 const cleanup = (...args) => {
-  const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, '--processes', processes, ...args], { cwd: tmp, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, '--processes', processes, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 };
@@ -52,6 +64,14 @@ before(() => {
   file(join(home, 'status', 'old.md'), 'old status', 30);
   file(join(home, 'reports', 'old.md'), 'old report', 30);
 
+  appData = join(tmp, 'appdata');
+  for (const [dir, ageDays] of Object.entries(ASIDE)) {
+    mkdirSync(join(appData, dir), { recursive: true });
+    file(join(appData, dir, 'engine.sock'), '', ageDays);
+    const when = new Date(Date.parse(NOW) - ageDays * DAY);
+    utimesSync(join(appData, dir), when, when);
+  }
+
   registry = join(tmp, 'projects.json');
   writeFileSync(registry, JSON.stringify({ projects: [{ id: 'p', name: 'P', what: 'x', checkouts: [repo], home }] }));
   processes = join(tmp, 'processes.json');
@@ -83,6 +103,13 @@ describe('cleanup', () => {
     assert.ok(c.worktrees.find((w) => w.branch === 'dirty').bytes > 5000);
     assert.equal(out.totalBytes, c.bytes + [...c.worktrees, ...c.untracked].reduce((a, w) => a + w.bytes, 0));
     assert.deepEqual(out.oldFiles.map((f) => f.path.slice(home.length + 1).replace(/\\/g, '/')), ['drafts/old.md', 'status/old.md']);
+    assert.deepEqual(out.aside.folders.map((f) => [f.path.slice(appData.length + 1).replace(/\\/g, '/'), f.ageDays]), [
+      ['Docker/run.broken-20260101b', 20],
+      ['Docker/run.stale-20260101', 30],
+      ['Docker/run.stale-new', 2],
+      ['docker-secrets-engine.broken-20260101', 3],
+      ['docker-secrets-engine.stale-20260101', 30],
+    ]);
     assert.deepEqual(out.processes.list.map((p) => [p.pid, p.ports, p.ageHours]), [[11, [3001], 5], [12, [], 5]]);
     assert.ok(out.processes.list[1].command.endsWith('--api-key=***'));
     assert.equal(out.processes.other, 1);
@@ -94,6 +121,8 @@ describe('cleanup', () => {
     const archive = join(home, 'archive', day, 'drafts');
     mkdirSync(archive, { recursive: true });
     writeFileSync(join(archive, 'old.md'), 'earlier');
+    const aside = join(appData, 'docker-stale-archive');
+    mkdirSync(join(aside, 'run.stale-20260101'), { recursive: true });
     const out = cleanup('--apply');
     assert.equal(out.done.removed.length, 1);
     assert.ok(!existsSync(join(tmp, 'done')));
@@ -101,6 +130,10 @@ describe('cleanup', () => {
     assert.equal(readFileSync(join(archive, 'old.md'), 'utf8'), 'earlier');
     assert.equal(readFileSync(join(archive, 'old-2.md'), 'utf8'), 'old');
     assert.ok(existsSync(join(home, 'drafts', 'named.md')) && existsSync(join(home, 'reports', 'old.md')));
+    assert.deepEqual(readdirSync(aside).sort(), ['docker-secrets-engine.stale-20260101', 'run.broken-20260101b', 'run.stale-20260101', 'run.stale-20260101-2']);
+    assert.ok(existsSync(join(aside, 'run.stale-20260101-2', 'engine.sock')));
+    assert.deepEqual(readdirSync(join(appData, 'Docker')).sort(), ['run', 'run.stale-new', 'wsl']);
+    assert.deepEqual(readdirSync(appData).sort(), ['Docker', 'docker-secrets-engine', 'docker-secrets-engine.broken-20260101', 'docker-stale-archive']);
     git(repo, 'show-ref', '--verify', '--quiet', 'refs/heads/done');
     assert.equal(cleanup('--apply').done.moved.length, 0);
   });

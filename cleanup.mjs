@@ -1,9 +1,10 @@
-// `cos.mjs cleanup`: disk use of every checkout and worktree, old chief-of-staff files and leftover
-// agent processes. `--apply` removes merged, clean worktrees and moves old files into an archive.
+// `cos.mjs cleanup`: disk use of every checkout and worktree, old chief-of-staff files, old Docker
+// aside folders and leftover agent processes. `--apply` removes merged, clean worktrees and moves old
+// files and aside folders into an archive.
 // It deletes no file of the owner's and stops no process.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findStaleWorktrees, loadRegistry } from './cos.mjs';
 import { spawnSync } from './run.mjs';
@@ -164,6 +165,34 @@ function oldHomeFiles(home, { now, days }) {
   });
 }
 
+// The folders that tools/docker-unstick.ps1, or a repair by hand, renamed aside.
+const ASIDE = [['Docker', /^run\.(stale|broken)-/], ['', /^docker-secrets-engine\.(stale|broken)-/]];
+
+/** Old Docker socket folders. The code reads the date of each folder and never opens it: Windows may not open a file inside. */
+function asideFolders(localAppData, now) {
+  if (!localAppData) return [];
+  return ASIDE.flatMap(([dir, name]) => {
+    let entries = [];
+    try {
+      entries = readdirSync(join(localAppData, dir), { withFileTypes: true });
+    } catch {}
+    return entries.filter((e) => e.isDirectory() && name.test(e.name)).map((e) => {
+      const path = join(localAppData, dir, e.name);
+      return { path, ageDays: Math.floor((now - statSync(path).mtimeMs) / DAY_MS) };
+    });
+  });
+}
+
+/** Renames one aside folder into `into`, on the same drive, under a new name when that one is taken. */
+function archiveFolder(path, into) {
+  const wanted = join(into, basename(path));
+  let target = wanted;
+  for (let n = 2; existsSync(target); n++) target = `${wanted}-${n}`;
+  mkdirSync(into, { recursive: true });
+  renameSync(path, target);
+  return target;
+}
+
 /** Moves one file to <home>/archive/<day>/, under a new name when that one is taken. */
 function archive({ home, path }, day) {
   const wanted = join(home, 'archive', day, relative(home, path));
@@ -175,7 +204,7 @@ function archive({ home, path }, day) {
   return target;
 }
 
-export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, cwd = process.cwd(), processes = systemProcesses() } = {}) {
+export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, cwd = process.cwd(), processes = systemProcesses(), localAppData = process.env.LOCALAPPDATA } = {}) {
   const projects = loadRegistry(registryFile);
   const raw = JSON.parse(readOr(registryFile, '{"projects":[]}'));
   const homes = raw.projects.flatMap((p) => (typeof p.home === 'string' ? [resolve(p.home.replace(/^~(?=\/|$)/, homedir()))] : []));
@@ -187,6 +216,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
     totalBytes,
     checkouts,
     oldFiles: homes.flatMap((home) => oldHomeFiles(home, { now, days })),
+    aside: { archive: localAppData ? join(localAppData, 'docker-stale-archive') : null, folders: asideFolders(localAppData, now) },
     reports: homes.map((home) => ({ path: join(home, 'reports'), bytes: sizeOf(join(home, 'reports')) })),
     processes: processes ? leftoverProcesses(processes, roots, now) : null,
   };
@@ -194,19 +224,21 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
 
 export function apply(report, now = Date.now()) {
   const done = { removed: [], notRemoved: [], moved: [], notMoved: [] };
+  const move = (from, to) => {
+    try {
+      done.moved.push({ from, to: to() });
+    } catch (e) {
+      done.notMoved.push({ from, error: e.message });
+    }
+  };
   for (const c of report.checkouts) {
     for (const w of c.worktrees.filter((x) => x.state === 'remove')) {
       (removeWorktree(c.repo, w.path).ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes });
     }
   }
   const day = new Date(now).toLocaleDateString('sv');
-  for (const f of report.oldFiles) {
-    try {
-      done.moved.push({ from: f.path, to: archive(f, day) });
-    } catch (e) {
-      done.notMoved.push({ from: f.path, error: e.message });
-    }
-  }
+  for (const f of report.oldFiles) move(f.path, () => archive(f, day));
+  for (const f of report.aside.folders.filter((x) => x.ageDays >= report.days)) move(f.path, () => archiveFolder(f.path, report.aside.archive));
   return done;
 }
 
@@ -224,6 +256,9 @@ export function render(report) {
   lines.push('', `## Old chief-of-staff files (${report.days} days or more): ${report.oldFiles.length}`);
   for (const f of report.oldFiles) lines.push(`- ${short(f.path)} (${f.ageDays} days)`);
   for (const r of report.reports) lines.push(`- reports are not moved: ${short(r.path)} holds ${size(r.bytes)}`);
+  lines.push('', `## Old Docker aside folders: ${report.aside.folders.length}`);
+  for (const f of report.aside.folders) lines.push(`- ${short(f.path)} (not changed for ${f.ageDays} days)`);
+  if (report.aside.folders.length) lines.push(`- --apply moves a folder of ${report.days} days or more to ${short(report.aside.archive)}. It deletes none.`);
   lines.push('', '## Processes (none is stopped)');
   if (!report.processes) lines.push('- The process list failed.');
   else {
@@ -231,9 +266,9 @@ export function render(report) {
     lines.push(`- Other node or uvicorn processes with no project path and no port: ${report.processes.other}`);
   }
   lines.push('');
-  if (!done) lines.push('Nothing changed. Run with --apply to remove the "remove" worktrees and archive the old files.');
+  if (!done) lines.push('Nothing changed. Run with --apply to remove the "remove" worktrees and archive the old files and folders.');
   else {
-    lines.push(`Removed ${done.removed.length} worktrees (${size(done.removed.reduce((a, w) => a + w.bytes, 0))}). Moved ${done.moved.length} files to the archive.`);
+    lines.push(`Removed ${done.removed.length} worktrees (${size(done.removed.reduce((a, w) => a + w.bytes, 0))}). Moved ${done.moved.length} old files and folders to an archive.`);
     for (const w of done.notRemoved) lines.push(`- git did not remove ${short(w.path)}`);
     for (const f of done.notMoved) lines.push(`- not moved: ${short(f.from)} (${f.error})`);
   }
