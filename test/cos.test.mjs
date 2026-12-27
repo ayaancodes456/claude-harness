@@ -257,6 +257,7 @@ describe('install.sh', () => {
     assert.equal(r.status, 0, r.stderr);
     assertInstalled(join(home, '.claude/skills/cos'), join(MAIN, 'skills/cos'));
     assertInstalled(join(home, '.claude/skills/until-ready'), join(MAIN, 'skills/until-ready'));
+    assertInstalled(join(home, '.claude/skills/aker-cos'), join(MAIN, 'skills/aker-cos'));
     const stop = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')).hooks.Stop.flatMap((g) => g.hooks);
     assert.deepEqual(stop, [{ type: 'command', command: `node "${HARNESS}/gate/qa-gate.mjs"`, timeout: 1800 }]);
     assertInstalled(join(home, '.claude/CLAUDE.md'), join(MAIN, 'global/CLAUDE.md'));
