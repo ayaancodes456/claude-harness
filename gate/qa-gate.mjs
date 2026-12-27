@@ -145,7 +145,8 @@ const tail = (text, n = 40) => text.trim().split("\n").slice(-n).join("\n");
 const ERROR_LINE = /\b(not ok|fail(ed|ure|s)?|error|exception|assert\w*|cannot|unexpected|✗|✖)\b|^\s*(✗|✖|×)|^(GET|POST|PUT|PATCH|DELETE|HEAD) \S+.*\b[45]\d\d\b/i;
 const PASSING = /^(ok\b|✔|✓|test result: ok)|\b0 (failed|failures?|errors?)\b|^#?\s*(ℹ )?(fail|pass)\s+0\b/i;
 const NOISE = /^(npm (warn|notice)|warning\b|\(node:|console\.(error|warn|log|info)\b|deprecat)/i;
-const FAILURE_START = /^(not ok\b|✖|✗|×|FAIL\b)/;
+// pytest names each failed test in a "FAILED tests/x.py::t" or "ERROR tests/x.py" line.
+const FAILURE_START = /^(not ok\b|✖|✗|×|FAIL\b|(FAILED|ERROR) \S+\.py\b)/;
 // Only roots that change between runs or machines: temp dirs, home, the checkout.
 const roots = [[dir, "<checkout>"], [mainCheckout(dir), "<checkout>"], [homedir(), "<home>"], [realpathSync(tmpdir()), "<tmp>"], [tmpdir(), "<tmp>"]]
   .filter(([r]) => r && r.length > 1)

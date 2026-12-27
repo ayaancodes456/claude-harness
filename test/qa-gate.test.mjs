@@ -125,6 +125,17 @@ describe('gate loop convergence', () => {
     assert.match(stop(sid), GIVE_UP);
   });
 
+  test('fixing one of several pytest failures is not a repeat', () => {
+    const sid = session();
+    const pytest = (...names) => ['=== short test summary info ===', ...names.map((n) => `FAILED tests/test_a.py::test_${n} - assert 1 == 2`), `${names.length} failed, 9 passed in 1.20s`].join('\n');
+    output(pytest('a', 'b', 'c', 'd', 'e'));
+    stop(sid);
+    output(pytest('a', 'b', 'c', 'd'));
+    assert.doesNotMatch(stop(sid), GIVE_UP);
+    output(pytest('a', 'b', 'c', 'd'));
+    assert.match(stop(sid), GIVE_UP);
+  });
+
   test('cargo-style passing summaries are not the failure', () => {
     const sid = session();
     output('test result: ok. 5 passed; 0 failed\nerror[E0308]: mismatched types\n');
