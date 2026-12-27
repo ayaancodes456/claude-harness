@@ -179,6 +179,14 @@ export function resolveApproval(raw) {
   return a;
 }
 
+/** The extra trusted logins of a projects.json entry. Throws on a bad shape, naming the project. */
+export function resolveProjectPr(p) {
+  const bad = (what) => new Error(`projects.json: project "${p?.id}": ${what}`);
+  const trusted = p?.trusted ?? [];
+  if (!Array.isArray(trusted) || trusted.some((t) => typeof t !== 'string' || !/^\S+$/.test(t))) throw bad('trusted must be a list of GitHub logins');
+  return { trusted };
+}
+
 /**
  * "routine" or "needs you". Routine is docs only (no secrets, CI/deploy files, gate files or agent instruction files), or under the line cap with no risky path.
  * @returns {{tier: 'routine' | 'needs you', why: string}}

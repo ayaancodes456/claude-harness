@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, strongReviewWhy, workerModel } from '../cos-tools.mjs';
+import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, policyFor, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, strongReviewWhy, workerModel } from '../cos-tools.mjs';
 import { RISKY_PATH, riskMark, riskRows, tierOf } from '../pr-policy.mjs';
 import { writeBlock } from '../review-record.mjs';
 
@@ -88,6 +88,29 @@ describe('pr-check', () => {
     const flagged = evaluatePr(good({ body: asked }), { publicBase: false });
     assert.equal(line(flagged, 'owner-questions').status, 'FLAG');
     assert.equal(flagged.ok, true);
+  });
+
+  test('policyFor trusts the repo owner and the project\'s "trusted" logins, so a PR by one of them is the owner\'s', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'));
+    const reg = join(dir, 'projects.json');
+    writeFileSync(reg, JSON.stringify({ projects: [{ id: 'a', repos: ['Org/App'], trusted: ['dev1'] }] }));
+    assert.deepEqual(policyFor('org/app', reg, null).trusted, ['org', 'dev1']);
+    assert.deepEqual(policyFor('me/harness', reg, 'me/harness').trusted, ['me']);
+    const why = (login) => line(evaluatePr(good({ author: { login } }), policyFor('org/app', reg, null)), 'auto-merge').note;
+    assert.doesNotMatch(why('Dev1'), /PR author is not the owner/);
+    assert.match(why('mallory'), /PR author is not the owner/);
+  });
+
+  test('a bad "trusted" list fails pr-check and the registry load, naming the project', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'));
+    const reg = join(dir, 'projects.json');
+    for (const trusted of ['dev1', [1], [''], ['two words']]) {
+      writeFileSync(reg, JSON.stringify({ projects: [{ id: 'aker', name: 'A', checkouts: [], repos: ['org/app'], trusted }] }));
+      assert.throws(() => policyFor('org/app', reg, null), /project "aker": trusted must be a list of GitHub logins/);
+      const r = run('status', '--no-gh', '--registry', reg);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /project "aker": trusted must be/);
+    }
   });
 
   test('publicBaseOf reads the base branch from projects.json', () => {

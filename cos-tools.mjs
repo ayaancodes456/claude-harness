@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
-import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
+import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, resolveProjectPr, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
 import { MODEL_NAMES, reviewRecordLine, seniorReviewLine } from './review-record.mjs';
 
 export { RISKY_LINES, riskOf, strongReviewWhy };
@@ -375,7 +375,7 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
   return {
     approval: resolveApproval(p?.approval),
     requiredChecks: resolveRequiredChecks(p?.requiredChecks),
-    trusted: want.includes('/') ? [want.split('/')[0]] : [],
+    trusted: [...(want.includes('/') ? [want.split('/')[0]] : []), ...resolveProjectPr(p).trusted],
     harnessRepo: !!harnessOrigin && harnessOrigin.toLowerCase() === want,
   };
 }

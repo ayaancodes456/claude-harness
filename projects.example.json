@@ -10,6 +10,9 @@
       "repos": [
         "you/recipe-box"
       ],
+      "trusted": [
+        "you"
+      ],
       "requiredChecks": [
         "test",
         { "name": "visual-tests", "waived": "the visual CI job is off until the runner is fixed" }

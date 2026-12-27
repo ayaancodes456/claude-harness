@@ -17,6 +17,7 @@ import { defaultStateDir, sizeWarning } from './size-guard.mjs';
 import { baseRefOf, hasOpenWork, inspectWorktree, linkedWorktrees, removeWorktree, staleReason } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
 import { parseProtectedPaths } from './permissions.mjs';
+import { resolveProjectPr } from './pr-policy.mjs';
 import { findProject, readyLines, readyOk, renderReady } from './ready.mjs';
 import { attachSecretsToStatus, parseSecrets, resolveSecrets, renderSecrets, secretsJson, writeSecretsPage } from './secrets.mjs';
 
@@ -78,6 +79,7 @@ function parseProject(p, where) {
   if (typeof p?.id !== 'string' || typeof p?.name !== 'string' || !Array.isArray(p?.checkouts)) {
     throw new Error(`${where} needs string id, string name, and a checkouts array`);
   }
+  resolveProjectPr(p);
   return {
     id: p.id,
     name: p.name,
