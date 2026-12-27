@@ -12,7 +12,7 @@ const GATE = join(ROOT, 'gate', 'qa-gate.mjs');
 let repo;
 let n = 0;
 before(() => {
-  repo = realpathSync(mkdtempSync(join(tmpdir(), 'qagate-')));
+  repo = realpathSync.native(mkdtempSync(join(tmpdir(), 'qagate-')));
   spawnSync('git', ['init', '-q'], { cwd: repo });
   mkdirSync(join(repo, '.claude', 'loop'), { recursive: true });
 });
