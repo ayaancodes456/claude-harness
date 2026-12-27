@@ -39,3 +39,25 @@ jobs:
       - name: Run the tests
         working-directory: /srv/harness
         run: sudo -u "$TEST_USER" -H env "PATH=$PATH" CI=true node --test test/*.test.mjs
+
+  # The walls read Windows shells (PowerShell, cmd.exe, Git Bash) and Windows names (git.exe). Those tests
+  # skip on Linux, so this job runs the suite where they belong.
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Make a test git identity
+        run: |
+          u="tu$RANDOM$RANDOM"
+          git config --global user.name "$u"
+          git config --global user.email "$u@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Run the tests
+        run: CI=true node --test test/*.test.mjs
