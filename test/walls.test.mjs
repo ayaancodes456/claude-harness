@@ -1463,9 +1463,12 @@ describe('PowerShell commands', () => {
     ];
     for (const [ps, words] of rows) assert.deepEqual(splitCommands(fromPowerShell(ps)), words, ps);
   });
-  test('the call operator, here-strings and comments', () => {
+  test('the call operator on a .exe path (Windows reads git.exe as git)', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
     assert.match(viaPs('& git.exe push upstream main') ?? '', /upstream/);
     assert.match(viaPs("& 'C:\\Program Files\\Git\\cmd\\git.exe' push upstream main") ?? '', /upstream/);
+  });
+  test('the call operator, here-strings and comments', () => {
+    assert.match(viaPs('& git push upstream main') ?? '', /upstream/);
     assert.equal(viaPs("git commit -m @'\nWhy: git push upstream main was wrong.\n'@"), null);
     assert.equal(viaPs('git commit -m @"\nnot git push upstream\n"@; git push origin HEAD'), null);
     assert.equal(viaPs('$env:FOO = \'x\'; node script.mjs'), null);
@@ -1484,7 +1487,13 @@ describe('PowerShell commands', () => {
 
 describe('Windows shells that take a command string', () => {
   test('cmd /c, powershell -Command and pwsh -c are read like sh -c', () => {
-    for (const cmd of ['cmd /c "git push upstream main"', 'cmd //c "git push upstream main"', 'cmd.exe /C git push upstream main', 'cmd /k "cd sub & git push upstream"', 'powershell -Command "git push upstream main"', 'powershell.exe -NoProfile -c "git push upstream main"', 'pwsh -NoLogo -command "& git push upstream main"', 'powershell -ExecutionPolicy Bypass git push upstream main', 'powershell /Command git push upstream main']) {
+    for (const cmd of ['cmd /c "git push upstream main"', 'cmd //c "git push upstream main"', 'cmd /C git push upstream main', 'cmd /k "cd sub & git push upstream"', 'powershell -Command "git push upstream main"', 'powershell -NoProfile -c "git push upstream main"', 'pwsh -NoLogo -command "& git push upstream main"', 'powershell -ExecutionPolicy Bypass git push upstream main', 'powershell /Command git push upstream main']) {
+      assert.match(viaBash(cmd) ?? '', /upstream/, `Bash: ${cmd}`);
+      assert.match(viaPs(cmd) ?? '', /upstream/, `PowerShell: ${cmd}`);
+    }
+  });
+  test('cmd.exe and powershell.exe are the same shells (Windows reads a .exe name as the program)', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+    for (const cmd of ['cmd.exe /C git push upstream main', 'powershell.exe -NoProfile -c "git push upstream main"', 'pwsh.exe -c "git push upstream main"']) {
       assert.match(viaBash(cmd) ?? '', /upstream/, `Bash: ${cmd}`);
       assert.match(viaPs(cmd) ?? '', /upstream/, `PowerShell: ${cmd}`);
     }
