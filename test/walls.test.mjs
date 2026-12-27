@@ -1881,3 +1881,102 @@ describe('the walls review fixes', () => {
     }
   });
 });
+
+describe('steward limits', () => {
+  const LIMIT = /limits its PR steward.*owner's yes in this session.*HARNESS_OWNER_PR=1/;
+  const project = (post) => ({ id: 'aker', name: 'Aker', checkouts: [], repos: ['org/app'], public: { branches: ['main'], remotes: [], notes: [] }, stewardLimits: { authors: ['me'], post } });
+  const deps = ({ post = false, registry = () => [project(post)], configured = [] } = {}) => ({
+    originUrl: (dir) => (/aker/.test(dir) ? 'https://github.com/org/app.git' : 'https://github.com/acme/tool.git'),
+    mainCheckout: () => null,
+    defaultBranch: () => 'main',
+    branch: () => 'task',
+    branchExists: () => false,
+    config: () => null,
+    configAll: (dir, key) => (key === 'remote.origin.push' ? configured : []),
+    prCheck: () => ({ code: 0, out: 'pr-check org/app#7: PASS (x)' }),
+    registry,
+  });
+  const why = (cmd, cwd = '/aker', d = deps()) => decide(cmd, cwd, d);
+
+  test('refuses every merge, ready, reviewer, post and force push in the limited repo', () => {
+    for (const cmd of [
+      'gh pr merge 7 -R org/app --squash',
+      'gh pr merge 7 -R org/app --auto --squash',
+      'gh pr ready 7 -R org/app',
+      'gh pr comment 7 -R org/app --body x',
+      'gh pr review 7 -R org/app --approve',
+      'gh issue comment 7 -R org/app --body x',
+      'gh issue create -R org/app --title x',
+      'gh pr close 7 -R org/app --comment done',
+      'gh pr edit 7 -R org/app --add-reviewer moe',
+      'gh pr create -R org/app --reviewer moe',
+      'gh pr create -R org/app -dr moe',
+      'gh pr update-branch 7 -R org/app --rebase',
+      'gh repo sync org/app --force',
+      'gh api repos/org/app/issues/7/comments -f body=x',
+      'gh api repos/{owner}/{repo}/pulls/7/reviews -f event=APPROVE',
+      'gh api -X POST repos/org/app/pulls/7/requested_reviewers -f reviewers[]=moe',
+      'gh api -X PATCH repos/org/app/code-scanning/alerts/3 -f state=dismissed',
+      'gh api repos/org/app/statuses/abc -f state=success',
+      'gh api repositories/123/issues/7/comments -f body=x',
+      'gh api repos/$REPO/issues/7/comments -f body=x',
+      'gh api graphql -f query="mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }"',
+      'git push --force origin task',
+      'git push -f origin task',
+      'git push -uf origin task',
+      'git push --force-with-lease origin task',
+      'git push --force-with-lease=task:abc origin task',
+      'HARNESS_OWNER_PUSH=1 git push --mirror origin',
+      'git push origin +task',
+      'git push origin +HEAD:task',
+      'sh -c "gh pr comment 7 -R org/app -b x"',
+      'export HARNESS_OWNER_PR=1; gh pr ready 7 -R org/app',
+    ]) assert.match(why(cmd) ?? `allowed: ${cmd}`, LIMIT, cmd);
+  });
+
+  test('a configured + refspec, an unknown folder and a named repo from another folder are refused too', () => {
+    assert.match(why('git push origin', '/aker', deps({ configured: ['+refs/heads/task:refs/heads/task'] })), LIMIT);
+    assert.match(why('cd $X && git push -f origin task'), LIMIT);
+    assert.match(why('gh pr comment 7 -R org/app -b x', '/tool'), LIMIT);
+    assert.match(why('gh api repos/org/app/issues/7/comments -f body=x', '/tool'), LIMIT);
+  });
+
+  test('allows fix pushes, reads, drafts and PR edits', () => {
+    for (const cmd of [
+      'git push origin HEAD:task',
+      'git push -u origin task',
+      'git push -o ci.skip origin task',
+      'gh pr view 7 -R org/app --json comments',
+      'gh pr checks 7 -R org/app',
+      'gh pr create -R org/app --draft --fill',
+      'gh pr edit 7 -R org/app --body x',
+      'gh api repos/org/app/pulls/7/comments --paginate',
+      'gh api graphql -f query="query { viewer { login } }"',
+      'gh pr comment --help',
+    ]) assert.equal(why(cmd), null, cmd);
+  });
+
+  test('HARNESS_OWNER_PR=1 on that command allows it', () => {
+    for (const cmd of ['gh pr merge 7 -R org/app --squash', 'gh pr ready 7 -R org/app', 'gh pr comment 7 -R org/app -b x', 'gh api repos/org/app/issues/7/comments -f body=x', 'git push -f origin task'])
+      assert.equal(why(`HARNESS_OWNER_PR=1 ${cmd}`), null, cmd);
+  });
+
+  test('post: true lets comments and reviews through, never merge, ready, reviewers or force push', () => {
+    const d = deps({ post: true });
+    for (const cmd of ['gh pr comment 7 -R org/app -b x', 'gh pr review 7 -R org/app --comment -b x', 'gh api repos/org/app/pulls/7/comments/1/replies -f body=x']) assert.equal(why(cmd, '/aker', d), null, cmd);
+    for (const cmd of ['gh pr ready 7 -R org/app', 'gh pr merge 7 -R org/app', 'git push -f origin task', 'gh api repos/org/app/pulls/7/requested_reviewers -f reviewers[]=moe']) assert.match(why(cmd, '/aker', d), LIMIT, cmd);
+  });
+
+  test('other projects are untouched', () => {
+    for (const cmd of ['gh pr ready 7 -R acme/tool', 'gh pr comment 7 -R acme/tool -b x', 'git push -f origin task', 'gh api repos/acme/tool/issues/7/comments -f body=x']) assert.equal(why(cmd, '/tool'), null, cmd);
+  });
+
+  test('a registry that cannot be read refuses these actions', () => {
+    const broken = deps({ registry: () => { throw new Error('bad json'); } });
+    assert.match(why('gh pr comment 7 -R acme/tool -b x', '/tool', broken), /projects\.json cannot be read/);
+  });
+
+  test('PowerShell goes through the same wall', () => {
+    assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/aker', deps()), LIMIT);
+  });
+});

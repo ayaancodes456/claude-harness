@@ -30,6 +30,10 @@
 //      writes. A reader piped into another command (`export $(cat .env | xargs)`) is refused: its output may reach
 //      the chat log.
 //   Rules 8 and 9 have no override: the owner runs such a command in their own terminal.
+//   10. In a project whose `steward` in projects.json is an object, `gh pr merge`, `gh pr ready`, adding a reviewer, a
+//      force push and every `gh` write that posts or changes something on GitHub (pr comment or review, issue comment,
+//      `gh api` writes to its repo) need HARNESS_OWNER_PR=1 on that one command, set by the hub after the owner says yes
+//      in chat. `"post": true` there lets comments and reviews through.
 // Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
 // (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
@@ -1030,6 +1034,96 @@ function checkPublicPush(args, env, cwd, deps, heads) {
   return null;
 }
 
+// ---- steward limits ----
+
+const LIMIT_RULE = "Only the owner's yes in this session allows it: ask the owner in chat. The hub then runs it with HARNESS_OWNER_PR=1 on that one command.";
+const limitReason = (what, name) => `\`${what}\` is not allowed in ${name}: projects.json limits its PR steward (no merge, no mark ready, no reviewer, no GitHub post, no force push). ${LIMIT_RULE}`;
+
+/**
+ * The project with steward limits that a command acts on, or null: by the repo it names (`repo` null when the wall can't
+ * read the name), else by the folder it runs in. An unknown folder or repo, and an unreadable registry, count as limited.
+ */
+function limitedProject(dir, deps, repo) {
+  let projects;
+  try {
+    projects = deps.registry();
+  } catch {
+    return { name: 'any project while projects.json cannot be read (fix it)', stewardLimits: { post: false } };
+  }
+  const limited = projects.filter((p) => p.stewardLimits);
+  if (!limited.length) return null;
+  if (repo === null || (repo === undefined && dir === null)) return limited[0];
+  const origin = dir === null ? null : repoOf(deps.originUrl(dir));
+  const target = repo ?? origin;
+  const byRepo = target && limited.find((p) => p.repos.some((r) => repoOf(r) === target));
+  if (byRepo || (repo !== undefined && repo !== origin)) return byRepo || null;
+  const main = deps.mainCheckout(dir);
+  return [projectForFolder(projects, dir), main && projectForFolder(projects, main)].find((p) => p?.stewardLimits) ?? null;
+}
+
+/** What a `gh pr|issue|repo` subcommand does that steward limits refuse: {what, post} (post: a comment or review), or null. */
+function limitedGhAct(group, sub, rest) {
+  const has = (re) => rest.some((a) => re.test(a));
+  const cmd = `gh ${group} ${sub}`;
+  if (group === 'pr') {
+    if (sub === 'merge' || sub === 'ready') return { what: cmd };
+    if (sub === 'comment' || sub === 'review') return { what: cmd, post: true };
+    if ((sub === 'create' || sub === 'new') && has(/^(--reviewer(=|$)|-[dfwe]*r)/)) return { what: `${cmd} --reviewer` };
+    if (sub === 'edit' && has(/^--add-reviewer(=|$)/)) return { what: `${cmd} --add-reviewer` };
+    if (sub === 'update-branch' && has(/^--rebase$/)) return { what: `${cmd} --rebase` };
+  }
+  if (group === 'repo') return sub === 'sync' && has(/^--force$/) ? { what: `${cmd} --force` } : null;
+  if (group === 'issue' && ['comment', 'create', 'new'].includes(sub)) return { what: cmd, post: true };
+  if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-c)/)) return { what: `${cmd} --comment`, post: true };
+  return null;
+}
+
+const COMMENT_PATH = /\/(comments|reviews|replies|reactions)(\/|$)/i;
+
+/** @returns {string | null} why steward limits refuse this `gh api` write, or null */
+function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
+  const { endpoint, verb } = api;
+  if (env.HARNESS_OWNER_PR === '1' || !endpoint) return null;
+  if (isGraphql(endpoint)) {
+    const texts = graphqlTexts(api, cwd, command);
+    // ghApiMerge refuses a query the wall can't read. A mutation names node ids, so only the folder and the text say whose.
+    if (typeof texts === 'string' || !texts.some((t) => /\bmutation\b/.test(t))) return null;
+    const flagged = repoFlag ?? env.GH_REPO;
+    const named = texts.flatMap((t) => graphqlStrings([t], 'repositoryNameWithOwner')).map((r) => repoOf(r));
+    const project = [flagged ? repoOf(flagged) : undefined, ...named].map((r) => limitedProject(cwd, deps, r)).find(Boolean);
+    return project ? limitReason('gh api graphql mutation', project.name) : null;
+  }
+  if (verb === 'GET' || verb === 'HEAD') return null;
+  const path = apiPath(endpoint, repoFlag, env, cwd, deps);
+  const m = path.match(/^repos\/([^/]+\/[^/]+)/i);
+  if (!m && !/^(repositories\/|[$`])/i.test(path)) return null;
+  const project = limitedProject(cwd, deps, m && !/[$`]/.test(m[1]) ? m[1].toLowerCase() : null);
+  if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
+  return limitReason(`gh api ${verb} ${endpoint}`, project.name);
+}
+
+/** True when this `git push` overwrites history: a force or mirror flag, or a `+` refspec, typed or configured. */
+function forcesPush(rest, dir, deps) {
+  const positionals = [];
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j];
+    if (/^--(forc|mirr)/.test(a) || /^-[^-o]*f/.test(a)) return true;
+    if (PUSH_VALUE.has(a) || a === '--repo') j++;
+    else if (!a.startsWith('-')) positionals.push(a);
+  }
+  if (positionals.some((a) => a.startsWith('+'))) return true;
+  return positionals.length < 2 && dir !== null && deps.configAll(dir, 'remote.origin.push').some((r) => r.startsWith('+'));
+}
+
+/** @returns {string | null} why steward limits refuse this force push, or null */
+function checkLimitedPush(args, env, cwd, deps) {
+  if (env.HARNESS_OWNER_PR === '1') return null;
+  const { sub, rest, dir } = parseGit(args, cwd);
+  if (sub !== 'push') return null;
+  const project = limitedProject(dir, deps);
+  return project && forcesPush(rest, dir, deps) ? limitReason('git push --force', project.name) : null;
+}
+
 // ---- gh pr / gh repo ----
 
 // `gh repo` subcommands that don't act on the folder's repo: making a new one, listing, copying someone else's.
@@ -1054,14 +1148,21 @@ function takeRepoFlag(args) {
 /** @returns {string | null} a reason to block, or null */
 function checkGh(all, env, cwd, deps, command) {
   const api = parseGhApi(takeRepoFlag(all).rest);
-  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, takeRepoFlag(all).repo, env, cwd, deps, command));
+  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, takeRepoFlag(all).repo, env, cwd, deps, command) ?? ghApiLimited(api, takeRepoFlag(all).repo, env, cwd, deps, command));
   if (refused) return refused;
   const { repo: flagged, rest: args } = takeRepoFlag(all);
   const group = args[0];
-  if (group !== 'pr' && group !== 'repo') return null;
+  if (group !== 'pr' && group !== 'repo' && group !== 'issue') return null;
   const sub = args[1];
   const help = (a) => a === '--help' || a === '-h';
   if (!sub || sub.startsWith('-') || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) return null;
+  const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
+  if (act) {
+    const target = flagged ?? env.GH_REPO ?? args.map((a) => a.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\//i)?.[1]).find(Boolean);
+    const project = limitedProject(cwd, deps, target === undefined ? undefined : repoOf(target));
+    if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project.name);
+  }
+  if (group === 'issue') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
   const rest = args.slice(2);
@@ -1411,6 +1512,19 @@ function bodyField({ fields, input }, name, cwd) {
   }
 }
 
+/** The REST path of an endpoint. gh fills {owner}, {repo} and {branch} from the current folder's repo (or GH_REPO); `$` marks a part the wall can't know. */
+function apiPath(endpoint, repoFlag, env, cwd, deps) {
+  const current = repoOf(repoFlag ?? env.GH_REPO ?? (cwd === null ? null : deps.originUrl(cwd)));
+  return endpoint
+    .replace(/^https?:\/\/[^/]+\//i, '')
+    .replace(/^\//, '')
+    .split(/[?#]/)[0]
+    .replace(/\/$/, '')
+    .replace(/\{owner\}/gi, current?.split('/')[0] ?? '$')
+    .replace(/\{repo\}/gi, current?.split('/')[1] ?? '$')
+    .replace(/\{branch\}/gi, () => (cwd === null ? null : deps.branch(cwd)) ?? '$');
+}
+
 /** @returns {string | null} why this `gh api` call may not write a public branch without the owner's go-ahead, or null */
 function ghApiBranchWrite(api, repoFlag, env, cwd, deps, command) {
   if (env.HARNESS_OWNER_PUSH === '1' || !api.endpoint) return null;
@@ -1450,16 +1564,7 @@ function ghApiBranchWrite(api, repoFlag, env, cwd, deps, command) {
   }
 
   if (verb === 'GET' || verb === 'HEAD') return null;
-  // gh fills {owner}, {repo} and {branch} from the current folder's repo (or GH_REPO); `$` marks a part the wall can't know.
-  const current = repoOf(repoFlag ?? env.GH_REPO ?? (cwd === null ? null : deps.originUrl(cwd)));
-  const path = endpoint
-    .replace(/^https?:\/\/[^/]+\//i, '')
-    .replace(/^\//, '')
-    .split(/[?#]/)[0]
-    .replace(/\/$/, '')
-    .replace(/\{owner\}/gi, current?.split('/')[0] ?? '$')
-    .replace(/\{repo\}/gi, current?.split('/')[1] ?? '$')
-    .replace(/\{branch\}/gi, () => (cwd === null ? null : deps.branch(cwd)) ?? '$');
+  const path = apiPath(endpoint, repoFlag, env, cwd, deps);
   const m = path.match(REST_BRANCH_WRITE);
   if (!m) return null;
   const repo = /^[^/$`]+\/[^/$`]+$/.test(m[1]) ? m[1].toLowerCase() : null;
@@ -2053,7 +2158,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
     lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, XARGS_INPUT] : rest, gitDir, deps);
-    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
+    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? checkLimitedPush(gitArgs, env, here, deps) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
   }
