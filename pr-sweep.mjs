@@ -12,6 +12,8 @@
 //
 // A project whose `steward` is an object has limits: only its authors' PRs are planned, and the actions are fix, comments
 // (nothing to fix: handle new review comments and note the hub), flag, wait and skip. Never review, merge or owner.
+// A fix or comments row of such a project carries `comments` (by its authors, its trusted logins and REVIEW_BOTS, in full)
+// and `notActedOn` (every other comment: id, author and link only, so its text never reaches the steward).
 import { spawnSync } from './run.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -22,6 +24,8 @@ import { loadRecord, writeBlock } from './review-record.mjs';
 import { MAX_TRIES, resolveProjectPr, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, strongReviewWhy } from './pr-policy.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
+// The review bots that comment on the limited project's PRs (Aker) today. GitHub logins of people cannot hold "[bot]".
+const REVIEW_BOTS = ['chatgpt-codex-connector[bot]', 'claude[bot]', 'github-code-quality[bot]'];
 const expandHome = (p) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p);
 
 /** Every GitHub repo a project owns (its `repos` plus each checkout's origin), with the checkout folder that has it, or null. */
@@ -94,9 +98,10 @@ function planLimited(pr) {
 
 /**
  * Plans every open PR, except in the repos of a project with `"steward": false`, which it never reads. `fetch` gives {repo, pr} pairs; the default asks gh for each project's open PRs.
- * @returns {{repo: string, number: number, title: string, url: string, base: string, action: string, why: string, model?: string}[]}
+ * `comments` gives a PR's comments, reviews and inline comments ({kind, id, author, url, body, ...}); the default asks gh.
+ * @returns {{repo: string, number: number, title: string, url: string, base: string, action: string, why: string, model?: string, comments?: object[], notActedOn?: object[], commentsError?: string}[]}
  */
-export function sweep({ registryFile, project = null, fetch = ghFetchAll, originOf = defaultOrigin } = {}) {
+export function sweep({ registryFile, project = null, fetch = ghFetchAll, originOf = defaultOrigin, comments = ghFetchComments } = {}) {
   const projects = JSON.parse(readFileSync(registryFile, 'utf8')).projects ?? [];
   const rows = [];
   const off = projects.filter((p) => !resolveProjectPr(p).steward).flatMap((p) => reposOfProject(p, originOf));
@@ -115,8 +120,9 @@ export function sweep({ registryFile, project = null, fetch = ghFetchAll, origin
       }
       for (const pr of prs) {
         let plan;
+        let policy = null;
         try {
-          const policy = policyFor(repo, registryFile);
+          policy = policyFor(repo, registryFile);
           const author = String(pr?.author?.login ?? '').toLowerCase();
           if (policy.limits && !policy.limits.authors.some((a) => a.toLowerCase() === author)) continue;
           plan = planPr(pr, { publicBase: publicBaseOf(repo, pr.baseRefName, registryFile), ...policy });
@@ -125,7 +131,9 @@ export function sweep({ registryFile, project = null, fetch = ghFetchAll, origin
         }
         // The steward runs gh from a checkout of the repo (walls checks -R against that folder's origin).
         if (!checkout && ['review', 'fix', 'comments'].includes(plan.action)) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
-        rows.push({ repo, number: pr.number, title: pr.title ?? '', url: pr.url ?? '', base: pr.baseRefName ?? '', checkout, ...plan });
+        const row = { repo, number: pr.number, title: pr.title ?? '', url: pr.url ?? '', base: pr.baseRefName ?? '', checkout, ...plan };
+        if (policy?.limits && ['fix', 'comments'].includes(plan.action)) Object.assign(row, splitComments(comments, repo, pr.number, [...policy.limits.authors, ...policy.trusted, ...REVIEW_BOTS]));
+        rows.push(row);
       }
     }
   }
@@ -137,6 +145,29 @@ function ghFetchAll(repo) {
   const r = spawnSync(process.env.GH_BIN || 'gh', ['pr', 'list', '-R', repo, '--state', 'open', '--json', 'number', '--limit', '50'], { encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) throw new Error((r.stderr || r.error?.message || 'gh pr list failed').split('\n')[0]);
   return JSON.parse(r.stdout).map(({ number }) => ghFetchPr({ repo, number }));
+}
+
+/** A limited steward's comments: those by `allowed` logins in full, every other one as {id, author, url} for the hub. */
+function splitComments(read, repo, number, allowed) {
+  let all;
+  try {
+    all = read(repo, number);
+  } catch (e) {
+    return { comments: [], notActedOn: [], commentsError: e.message };
+  }
+  const ok = new Set(allowed.map((a) => a.toLowerCase()));
+  const trusted = (c) => ok.has(String(c.author ?? '').toLowerCase());
+  return { comments: all.filter(trusted), notActedOn: all.filter((c) => !trusted(c)).map(({ id, author, url }) => ({ id, author, url })) };
+}
+
+/** A PR's comments, reviews and inline review comments, from the REST API, whose logins keep the "[bot]" of a bot. */
+function ghFetchComments(repo, number) {
+  const read = (path, kind) => {
+    const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/${path}`, '--paginate', '--jq', '.[] | {id, author: .user.login, url: .html_url, body, path, line}'], { encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0) throw new Error((r.stderr || r.error?.message || 'gh api failed').split('\n')[0]);
+    return r.stdout.split('\n').filter(Boolean).map((l) => ({ kind, ...JSON.parse(l) }));
+  };
+  return [...read(`issues/${number}/comments`, 'comment'), ...read(`pulls/${number}/reviews`, 'review'), ...read(`pulls/${number}/comments`, 'inline')];
 }
 
 const ORDER = ['merge', 'review', 'fix', 'comments', 'flag', 'owner', 'wait', 'skip'];
