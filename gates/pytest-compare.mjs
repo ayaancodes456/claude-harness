@@ -10,10 +10,20 @@ const VOLATILE = [
 
 const stable = (id) => id.replace(/\[.*\]$/, (params) => VOLATILE.reduce((p, [find, name]) => p.replace(find, name), params));
 
-/** The FAILED and ERROR node ids in the "short test summary info" lines of `pytest -q -rfE`. */
+/**
+ * The FAILED and ERROR node ids in the "short test summary info" lines of `pytest -q -rfE`.
+ * Two cases of one test can differ only in a time. The second one gets " (case 2)", and so on,
+ * so one more failing case of a test is a new id.
+ */
 export function failedIds(log) {
   const found = log.matchAll(/^(?:FAILED|ERROR) (tests\/[^ [\r\n]+(?:\[.*?\])?)(?= - |\r?$)/gm);
-  return new Set([...found].map((m) => stable(m[1])));
+  const seen = new Map();
+  return new Set([...found].map((m) => {
+    const id = stable(m[1]);
+    const n = (seen.get(id) ?? 0) + 1;
+    seen.set(id, n);
+    return n === 1 ? id : `${id} (case ${n})`;
+  }));
 }
 
 export const fileOf = (id) => id.split("::")[0];
