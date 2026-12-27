@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "name": "backend tests",
+      "run": "node \"{harness}/gates/aker-ai-platform.mjs\" pytest"
+    },
+    {
+      "name": "frontend lint",
+      "run": "node \"{harness}/gates/aker-ai-platform.mjs\" lint"
+    },
+    {
+      "name": "frontend build",
+      "run": "node \"{harness}/gates/aker-ai-platform.mjs\" build"
+    }
+  ],
+  "rules": [
+    "Don't edit tests to get through the gate.",
+    "Don't commit gate files or .claude/loop/ to the Aker repo."
+  ],
+  "tries": 5
+}
