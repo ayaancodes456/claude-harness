@@ -132,7 +132,16 @@ export function sweep({ registryFile, project = null, fetch = ghFetchAll, origin
         // The steward runs gh from a checkout of the repo (walls checks -R against that folder's origin).
         if (!checkout && ['review', 'fix', 'comments'].includes(plan.action)) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
         const row = { repo, number: pr.number, title: pr.title ?? '', url: pr.url ?? '', base: pr.baseRefName ?? '', checkout, ...plan };
-        if (policy?.limits && ['fix', 'comments'].includes(plan.action)) Object.assign(row, splitComments(comments, repo, pr.number, [...policy.limits.authors, ...policy.trusted, ...REVIEW_BOTS]));
+        if (policy?.limits && ['fix', 'comments'].includes(plan.action)) {
+          const allowed = new Set([...policy.limits.authors, ...policy.trusted, ...REVIEW_BOTS].map((a) => a.toLowerCase()));
+          const listed = (c) => allowed.has(String(c.author ?? '').toLowerCase());
+          try {
+            const all = comments(repo, pr.number);
+            Object.assign(row, { comments: all.filter(listed), notActedOn: all.filter((c) => !listed(c)).map(({ id, author, url }) => ({ id, author, url })) });
+          } catch (e) {
+            Object.assign(row, { comments: [], notActedOn: [], commentsError: e.message });
+          }
+        }
         rows.push(row);
       }
     }
@@ -145,19 +154,6 @@ function ghFetchAll(repo) {
   const r = spawnSync(process.env.GH_BIN || 'gh', ['pr', 'list', '-R', repo, '--state', 'open', '--json', 'number', '--limit', '50'], { encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) throw new Error((r.stderr || r.error?.message || 'gh pr list failed').split('\n')[0]);
   return JSON.parse(r.stdout).map(({ number }) => ghFetchPr({ repo, number }));
-}
-
-/** A limited steward's comments: those by `allowed` logins in full, every other one as {id, author, url} for the hub. */
-function splitComments(read, repo, number, allowed) {
-  let all;
-  try {
-    all = read(repo, number);
-  } catch (e) {
-    return { comments: [], notActedOn: [], commentsError: e.message };
-  }
-  const ok = new Set(allowed.map((a) => a.toLowerCase()));
-  const trusted = (c) => ok.has(String(c.author ?? '').toLowerCase());
-  return { comments: all.filter(trusted), notActedOn: all.filter((c) => !trusted(c)).map(({ id, author, url }) => ({ id, author, url })) };
 }
 
 /** A PR's comments, reviews and inline review comments, from the REST API, whose logins keep the "[bot]" of a bot. */
