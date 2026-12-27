@@ -10,6 +10,9 @@ import { QueueTimeout, status, withSlot } from "../gate/queue.mjs";
 // The gate runs this suite inside a queue slot, which sets the flag; these tests need it unset.
 delete process.env.HARNESS_QUEUE_HELD;
 
+// Windows has no POSIX signals, and Git's `ps` does not take `-o`. These tests need both.
+const posix = { skip: process.platform === "win32" && "needs POSIX signals and ps" };
+
 const tmp = () => mkdtempSync(join(tmpdir(), "queue-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const quiet = { pollMs: 5, onWait() {} };
@@ -168,7 +171,7 @@ for (const [title, wrap, readerGone] of [
   ["when nothing reads the job's output and the command itself still runs", [], true],
   ["when nothing reads the job's output and a child of the command still runs", viaShell, true],
 ]) {
-  test(`after \`kill <pid>\`, the slot stays held ${title}`, async (t) => {
+  test(`after \`kill <pid>\`, the slot stays held ${title}`, posix, async (t) => {
     const stateDir = tmp();
     const env = { ...process.env, HARNESS_QUEUE_DIR: stateDir, HARNESS_QUEUE_SLOTS: "1" };
     const pidFile = join(stateDir, "pid");
@@ -265,7 +268,7 @@ for (const [title, { idle, earlier, cleaner }] of Object.entries({
   "`status`, slow to clean up a dead holder": { cleaner: "status" },
   "a waiter, slow to judge an old idle holder that then ends": { cleaner: "waiter", idle: true },
 })) {
-  test(`the next holder keeps its slot from ${title}`, async (t) => {
+  test(`the next holder keeps its slot from ${title}`, posix, async (t) => {
     const stateDir = tmp();
     const log = join(stateDir, "log");
     writeFileSync(log, "");
@@ -343,7 +346,7 @@ async function spawnSignalLogger(t, dir, name, wrap = (cmd) => cmd, opts = {}) {
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const ENDED = "Thu Jan  1 00:00:00 2026";
 
-test("a stop leaves alone a new process that got the pid of an ended child, and does not wait for it", async (t) => {
+test("a stop leaves alone a new process that got the pid of an ended child, and does not wait for it", posix, async (t) => {
   const stateDir = tmp();
   const other = await spawnSignalLogger(t, stateDir, "other");
   const psEnv = fakePs(stateDir, `*-A*) [ -e endedChild ] && cat endedChild;;\n*"-p ${other.pid}") mkdir looked 2>/dev/null && exit 1;;`);
@@ -363,7 +366,7 @@ test("a stop leaves alone a new process that got the pid of an ended child, and 
   assert.deepEqual({ later: other.signals().slice(1), freed }, { later: [], freed: true });
 });
 
-test("a stop that comes after every process of the job ended signals nothing", async (t) => {
+test("a stop that comes after every process of the job ended signals nothing", posix, async (t) => {
   const stateDir = tmp();
   const other = await spawnSignalLogger(t, stateDir, "other");
   const psEnv = fakePs(stateDir, `*-A*) [ -e endedChild ] && cat endedChild;;\n*-p*) if [ -e arm ] && mkdir paused 2>/dev/null; then while [ ! -e go ]; do sleep 0.02; done; fi;;`);
@@ -392,7 +395,7 @@ test("a stop that comes after every process of the job ended signals nothing", a
   assert.deepEqual(other.signals(), []);
 });
 
-test("a stop still reaches the job's children, and keeps the slot, when `ps` fails at first", async (t) => {
+test("a stop still reaches the job's children, and keeps the slot, when `ps` fails at first", posix, async (t) => {
   const stateDir = tmp();
   const psEnv = fakePs(stateDir, "*-A*) mkdir failed 2>/dev/null && exit 1;;");
   const env = { ...process.env, ...psEnv, HARNESS_QUEUE_DIR: stateDir, HARNESS_QUEUE_SLOTS: "1" };
@@ -402,7 +405,7 @@ test("a stop still reaches the job's children, and keeps the slot, when `ps` fai
   assert.deepEqual({ signals: job.signals(), holders: status({ stateDir, slots: 1 }).holders.map((h) => h.pid) }, { signals: ["SIGTERM"], holders: [job.started.pid] });
 });
 
-test("a stop still reaches the command itself, and names it, when `ps` always fails", async (t) => {
+test("a stop still reaches the command itself, and names it, when `ps` always fails", posix, async (t) => {
   const stateDir = tmp();
   const env = { ...process.env, ...fakePs(stateDir, "*) exit 1;;"), HARNESS_QUEUE_DIR: stateDir, HARNESS_QUEUE_SLOTS: "1" };
   const job = await spawnSignalLogger(t, stateDir, "job", (cmd) => [process.execPath, CLI, "run", "--", ...cmd], { env, stdio: ["ignore", "ignore", "pipe"] });

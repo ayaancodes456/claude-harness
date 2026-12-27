@@ -61,6 +61,8 @@ function treeOf(isRoot) {
 }
 
 const signalCode = (sig) => 128 + constants.signals[sig];
+// Git's sh on Windows reports a signal as `signal << 8`. A shell reads only the low byte, so that would be exit 0.
+const exitCode = (code) => (code && !(code & 0xff) ? 128 + ((code >> 8) & 0x7f) : code);
 
 export function queueDir(stateDir) {
   return stateDir || process.env.HARNESS_QUEUE_DIR || join(homedir(), ".claude", "harness-queue");
@@ -185,7 +187,7 @@ function runCli(cmd) {
       child.on("error", (e) => { process.stderr.write(`queue: ${e.message}\n`); done(127); });
       child.on("close", async (code, sig) => {
         while ((stopped = stopped?.filter(alive))?.length) await sleep(200);
-        done(code ?? signalCode(sig));
+        done(code === null ? signalCode(sig) : exitCode(code));
       });
     }),
     { name: cmd.join(" ").slice(0, 80) },
