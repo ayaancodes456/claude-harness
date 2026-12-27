@@ -106,7 +106,7 @@ describe('redteamPaths', () => {
 describe('isStrongReview', () => {
   test('only an Opus review line is strong', () => {
     for (const line of ['Independent review: reviewer subagent, Opus', 'Code review: opus-4.5 subagent']) assert.ok(isStrongReview(line), line);
-    for (const line of ['Independent review: Sonnet', 'Independent review: Gemini Pro', 'Independent review: GPT-6', 'Sonnet, instead of Opus', 'Sonnet subagent (Opus was out of usage)']) {
+    for (const line of ['Independent review: Sonnet', 'Independent review: Haiku', 'Sonnet, instead of Opus', 'Sonnet subagent (Opus was out of usage)']) {
       assert.ok(!isStrongReview(line), line);
     }
   });

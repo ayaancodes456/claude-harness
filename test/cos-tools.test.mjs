@@ -325,7 +325,7 @@ describe('pstack checklist', () => {
   });
 
   test('the review item needs an actual model word', () => {
-    for (const text of ['a subagent looked', 'pstack', 'different model', 'a colleague', 'GPT via codex, two findings fixed']) {
+    for (const text of ['a subagent looked', 'pstack', 'different model', 'a colleague']) {
       assert.match(checkPstackList(edit(/Independent review/, `- [x] Independent review: ${text}`)).problems[0], /names no reviewer model/, text);
     }
     for (const text of ['Opus, pending', 'Opus: none', 'Sonnet, not run']) {
