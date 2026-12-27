@@ -2017,6 +2017,12 @@ describe('steward limits', () => {
       assert.equal(why(`HARNESS_OWNER_PR=1 ${cmd}`), null, cmd);
   });
 
+  test('only the value 1 is the override: HARNESS_OWNER_PR=0, yes or empty is refused', () => {
+    for (const value of ['0', 'yes', 'true', ''])
+      for (const cmd of ['gh pr merge 7 -R org/app --squash', 'gh pr ready 7 -R org/app', 'gh pr comment 7 -R org/app -b x', 'gh api repos/org/app/issues/7/comments -f body=x', 'git push -f origin task'])
+        assert.match(why(`HARNESS_OWNER_PR=${value} ${cmd}`) ?? `allowed: ${cmd}`, LIMIT, `HARNESS_OWNER_PR=${value} ${cmd}`);
+  });
+
   test('post: true lets comments and reviews through, never merge, ready, reviewers or force push', () => {
     const d = deps({ post: true });
     for (const cmd of ['gh pr comment 7 -R org/app -b x', 'gh pr review 7 -R org/app --comment -b x', 'gh api repos/org/app/pulls/7/comments/1/replies -f body=x']) assert.equal(why(cmd, '/aker', d), null, cmd);
