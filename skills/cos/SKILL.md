@@ -65,7 +65,7 @@ with how long each has waited.
 
 ## On every /cos (and the first message of a hub session)
 
-The session-start hook runs `node H/cos.mjs coord`: live claims, open loops, worktrees and open PRs. Antigravity and Codex share these files. Before you start any item, check that list. If the hook did not run, run the command by hand and tell the owner. Read H/AGENTS.md when present for shared rules. Run `node H/claim.mjs cos repo:item claude/branch` before starting and renew before 12 hours. Antigravity uses agy and its task/ branch through gate/worktree.sh. A live claim blocks both the item and branch. Follow the owner-only merge rule wherever the owner requires it.
+The session-start hook runs `node H/cos.mjs coord`: live claims, open loops, worktrees and open PRs. Before you start any item, check that list. If the hook did not run, run the command by hand and tell the owner. Before a worker starts an item, run `node H/claim.mjs repo:item claude/branch`. Renew the claim before 12 hours. Add `released` when the item ends. A live claim blocks both the item and the branch.
 
 1. Run `node H/cos.mjs status`. Its lines are explained in reference.md,
    "Status details", which also covers a misfiled session (title about one

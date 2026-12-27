@@ -1,15 +1,18 @@
-import { existsSync, appendFileSync, readFileSync, rmdirSync, statSync } from 'node:fs';
+// One work item, one branch: a session claims an item before it starts.
+//   node claim.mjs repo:item branch [working|released]
+// The claim is one line in wiki/topics/owner-requests.md of the main checkout. It lasts 12 hours.
 import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
-import { canonicalItem, legacyConflict, liveClaims, repoAliases, sharedQueue } from './coord.mjs';
+import { canonicalItem, liveClaims, repoAliases, sharedQueue } from './coord.mjs';
 
-const prefixes = { cos: ['claude/'], agy: ['agy/', 'task/'], codex: ['codex/'] };
+const PREFIXES = ['claude/', 'task/'];
 
-function claim(owner, raw, branch, state = 'working') {
-  if (!Object.hasOwn(prefixes, owner) || !/^[\w.-]+:[\w.#/-]+$/.test(raw ?? '') ||
-      !/^[\x21-\x7e]+$/.test(branch) || !prefixes[owner].some(prefix => branch?.startsWith(prefix)) || !['working', 'released'].includes(state)) {
-    throw Error('Usage: node claim.mjs cos|agy|codex repo:item branch [working|released] with an owned branch');
+function claim(raw, branch, state = 'working') {
+  if (!/^[\w.-]+:[\w.#/-]+$/.test(raw ?? '') || !/^[\x21-\x7e]+$/.test(branch) ||
+      !PREFIXES.some(prefix => branch?.startsWith(prefix)) || !['working', 'released'].includes(state)) {
+    throw Error('Usage: node claim.mjs repo:item claude/branch|task/branch [working|released]');
   }
   execFileSync('git', ['check-ref-format', 'refs/heads/' + branch]);
   const file = sharedQueue(import.meta.dirname);
@@ -23,9 +26,8 @@ function claim(owner, raw, branch, state = 'working') {
   }
   const item = canonicalItem(raw, aliases);
   const sameBranch = c => c.branch.toLowerCase() === branch.toLowerCase();
-  // SQLite releases the exclusive lock even on SIGKILL.
+  // SQLite releases the exclusive lock even when the process is killed.
   const database = join(root, '.git', 'claims.sqlite');
-  const lock = file + '.lock';
   let db;
   try {
     db = new DatabaseSync(database, { timeout: 1500 });
@@ -35,24 +37,19 @@ function claim(owner, raw, branch, state = 'working') {
     throw Error((error.errcode === 5 ? 'Queue busy. Retry shortly. ' : 'Cannot lock database: ') + database);
   }
   try {
-    const old = statSync(lock, { throwIfNoEntry: false });
-    if (old) {
-      if (!old.isDirectory() || Date.now() - old.mtimeMs < 300000) throw Error('Legacy queue lock present. Retry shortly. ' + lock);
-      rmdirSync(lock);
-    }
-    const text = readFileSync(file, 'utf8');
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
     const now = new Date();
     const claims = liveClaims(text, now, aliases);
-    const same = claims.find(c => c.item === item && sameBranch(c) && c.owner === owner);
+    const same = claims.find(c => c.item === item && sameBranch(c));
     if (state === 'released' && !same) throw Error('No matching live claim to release');
     if (state === 'working') {
       const conflict = claims.find(c => c !== same && (c.item === item ||
         (sameBranch(c) && c.item.split(':')[0] === item.split(':')[0])));
-      if (conflict) throw Error('Already claimed by ' + conflict.owner + ' on ' + conflict.branch);
-      if (legacyConflict(text, item, branch, now, aliases, owner)) throw Error('Recent legacy queue entry matches. Check ownership before starting.');
+      if (conflict) throw Error('Already claimed: ' + conflict.item + ' on ' + conflict.branch);
     }
-    const line = '- ' + now.toISOString() + ' ' + [owner, item, branch, state].join(' | ');
-    appendFileSync(file, (text.endsWith('\n') ? '' : '\n') + line + '\n');
+    const line = '- ' + now.toISOString() + ' cos | ' + [item, branch, state].join(' | ');
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, (!text || text.endsWith('\n') ? '' : '\n') + line + '\n');
     console.log(line);
   } finally {
     db.close();
