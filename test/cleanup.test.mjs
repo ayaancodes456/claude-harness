@@ -31,7 +31,8 @@ const ASIDE = {
 
 let tmp, repo, home, registry, processes, appData;
 const cleanup = (...args) => {
-  const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, '--processes', processes, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
+  const fake = args.includes('--processes') ? [] : ['--processes', processes];
+  const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, ...fake, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
 };
@@ -120,6 +121,15 @@ describe('cleanup', () => {
     assert.ok(out.processes.list[1].command.endsWith('--api-key=***'));
     assert.equal(out.processes.other, 1);
     assert.ok(existsSync(join(tmp, 'done')) && existsSync(join(home, 'drafts', 'old.md')));
+  });
+
+  test('when the process list fails, no worktree is marked for removal', () => {
+    const failed = join(tmp, 'no-processes.json');
+    writeFileSync(failed, 'null');
+    const [c] = cleanup('--processes', failed).checkouts;
+    const done = c.worktrees.find((w) => w.branch === 'done');
+    assert.equal(done.state, 'keep');
+    assert.match(done.why, /the process list failed/);
   });
 
   test('--apply removes only merged, idle worktrees and moves old files without overwriting', () => {

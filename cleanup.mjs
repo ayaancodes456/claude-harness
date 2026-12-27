@@ -121,7 +121,7 @@ function collectCheckouts(projects, { now, cwd, commands }) {
         const path = canon(wt.path);
         const info = inspectWorktree(checkout, wt, baseRef, now);
         const found = stale.get(plain(path));
-        const busy = inside(cwd, path) ? 'this command runs in it' : commands.some((c) => plain(c).includes(`${plain(path)}/`)) ? 'a process runs from it' : null;
+        const busy = inside(cwd, path) ? 'this command runs in it' : !commands ? 'the process list failed' : commands.some((c) => plain(c).includes(`${plain(path)}/`)) ? 'a process runs from it' : null;
         const work = describeWork(info);
         const state = found && !busy ? 'remove' : work ? 'work' : 'keep';
         const why = state === 'remove' ? found.reason : [work, busy, wt.locked && 'locked', !found && !work && !wt.locked && 'new or without a merge'].filter(Boolean).join(', ');
@@ -208,7 +208,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
   const projects = loadRegistry(registryFile);
   const raw = JSON.parse(readOr(registryFile, '{"projects":[]}'));
   const homes = raw.projects.flatMap((p) => (typeof p.home === 'string' ? [resolve(p.home.replace(/^~(?=\/|$)/, homedir()))] : []));
-  const checkouts = collectCheckouts(projects, { now, cwd: canon(cwd), commands: (processes ?? []).map((p) => p.command ?? '') });
+  const checkouts = collectCheckouts(projects, { now, cwd: canon(cwd), commands: processes?.map((p) => p.command ?? '') });
   const roots = [...projects.flatMap((p) => p.checkouts), ...homes, SELF, join(homedir(), 'Projects')];
   const totalBytes = checkouts.reduce((sum, c) => sum + c.bytes + [...c.worktrees, ...c.untracked].reduce((a, w) => a + w.bytes, 0), 0);
   return {
