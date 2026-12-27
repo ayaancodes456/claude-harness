@@ -563,7 +563,7 @@ const secretsCacheFor = (registryFile) => join(dirname(resolve(registryFile)), '
 const NO_PROJECTS = 'No projects yet. Register a folder with `node cos.mjs add <folder>`, or start one with `node cos.mjs new <slug> --what "..."`.';
 
 /** Installed scheduled task -> its prompt in this repo's scheduled/ folder. */
-const SCHEDULED_PROMPTS = { 'resume-paused-sessions': 'resume-paused.md', 'cos-morning-brief': 'morning-brief.md', 'daily-harness-review': 'daily-review.md', 'pr-steward': 'pr-steward.md' };
+const SCHEDULED_PROMPTS = { 'resume-paused-sessions': 'resume-paused.md', 'cos-morning-brief': 'morning-brief.md', 'daily-harness-review': 'daily-review.md', 'pr-steward': 'pr-steward.md', 'cos-cleanup': 'cleanup.md' };
 
 const normalizePrompt = (text) => text.replaceAll(homedir(), '~').trim();
 
@@ -1234,6 +1234,11 @@ function main() {
 
   if (command === 'startup') {
     import('./startup-size.mjs').then((m) => m.main(rest));
+    return;
+  }
+
+  if (command === 'cleanup') {
+    import('./cleanup.mjs').then((m) => m.main(rest)).catch((e) => refuse(`cleanup: ${e.message}`, 1));
     return;
   }
 
