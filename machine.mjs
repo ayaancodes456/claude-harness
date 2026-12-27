@@ -1,5 +1,5 @@
-// Health of this computer for `cos.mjs status`: Docker.
-import { readdirSync } from 'node:fs';
+// Health of this computer for `cos.mjs status`: Docker, and installed copies of harness files that differ.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from './run.mjs';
 
@@ -23,4 +23,25 @@ export function dockerHealth(env = process.env) {
   const state = r.error?.code === 'ETIMEDOUT' ? 'not answering' : 'not running';
   const stale = env.LOCALAPPDATA && hasSocketFile(env.LOCALAPPDATA);
   return { up: false, line: `Docker: ${state}${stale ? '. Old .sock files exist: run `powershell -File tools/docker-unstick.ps1` (it shows its plan; `-Apply` does it)' : ''}` };
+}
+
+const textOf = (file) => readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+
+/** The files install.sh copies when it cannot link them, as [harness path, installed path]. */
+function copiedFiles(harness) {
+  let agents = [];
+  try {
+    agents = readdirSync(join(harness, 'agents')).filter((f) => f.endsWith('.md'));
+  } catch {}
+  return [...agents.map((f) => [`agents/${f}`, `agents/${f}`]), ['global/CLAUDE.md', 'CLAUDE.md'], ['global/pstack-models.md', 'pstack-models.md']];
+}
+
+/** A file that is not installed is not drift. */
+export function copyDrift(claudeDir, harness) {
+  return copiedFiles(harness).flatMap(([source, installed]) => {
+    const from = join(harness, source);
+    const to = join(claudeDir, installed);
+    if (!existsSync(from) || !existsSync(to) || textOf(from) === textOf(to)) return [];
+    return [{ source, installed: to, message: `${to} differs from the harness file ${source}; copy the wanted text to ${source}, then run install.sh.` }];
+  });
 }

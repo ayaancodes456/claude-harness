@@ -65,3 +65,15 @@ describe('status: Docker line', () => {
     assert.ok(Date.now() - started < 30_000);
   });
 });
+
+describe('status: installed copies', () => {
+  test('names a copy that differs and ignores line endings and missing files', () => {
+    const source = spawnSync('git', ['show', 'HEAD:agents/reader.md'], { cwd: ROOT, encoding: 'utf8' }).stdout;
+    writeFileSync(join(claudeDir, 'agents', 'reader.md'), source.replace(/\n/g, '\r\n'));
+    assert.deepEqual(JSON.parse(status(['--json'])).copyDrift, []);
+    writeFileSync(join(claudeDir, 'CLAUDE.md'), 'old rules\n');
+    const out = status([]);
+    assert.match(out, /CLAUDE\.md differs from the harness file global\/CLAUDE\.md/);
+    assert.ok(!out.includes('agents/reader.md'));
+  });
+});
