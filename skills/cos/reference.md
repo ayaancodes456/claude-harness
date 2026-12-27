@@ -4,9 +4,11 @@ Rarely needed detail, loaded on demand from `SKILL.md` (`H` is the harness folde
 
 ## Hub handoff
 
-When the size hook warns, and at the end of each day's work, put anything
+When the size hook warns, at the end of each hub chat and at the end of each
+day's work, put anything
 the brief can't see (a decision, a promise to the owner) on the project's
-wiki page and write `H/reports/cos-handoff-<date>.md` with **In flight**
+wiki page and write `H/reports/cos-handoff-<date>.md` (in the main checkout;
+create `reports/` if it is missing) with **In flight**
 (session id, state), **Waiting on the owner**, **To check**, and **What the
 last hub learned**. Carry that last section forward from the previous
 handoff, add what's new, and drop lines that a tool now does for you.
@@ -48,16 +50,16 @@ the permanent hub: it works from the handoff, finds workers with
 
 ## Worker brief extras
 
-- Harness work with `git config harness.starterRepo` set: add to the brief
-  "After the PR merges into main, run `node cos.mjs publish-starter` from the
-  harness. If the leak scan fails, fix the source it names. Never skip the
-  publish or the scan."
 - Fill in `<H>/wiki/projects/<id>.md` with the real path (`node H/wiki.mjs
   page <id>` prints it). Questions and reviews that change nothing skip the
   `/until-ready` line but keep the wiki line.
 - Several projects in one request: one session per project in the same
   message. Never two sessions writing in the same project at once unless
   each has its own worktree.
+- A Roblox task that touches prices, coins, the store, game passes or
+  developer products adds to the brief: "Price with the roblox-economist
+  skill. Before the PR, run the cfo-reviewer and pass-reviewer agents and
+  fix what they find until both pass; the PR body quotes both verdicts."
 - Connectors the owner doesn't use daily (Vercel, flovia, Claude Docs, iOS
   simulator) can be turned off to shrink every new chat's start. Don't change
   their settings.
@@ -100,8 +102,9 @@ Something new:
 
 ## Daily brief
 
-The scheduled task "Chief of Staff morning brief" runs on weekdays and
-writes `H/reports/cos-<date>.md`. It lists every request in
+A project profile can name its own brief job; Aker's is `aker-evening-brief`.
+The scheduled task "Chief of Staff morning brief", if installed, runs on weekdays
+and writes `H/reports/cos-<date>.md`. It lists every request in
 `wiki/topics/owner-requests.md` not marked done, oldest first, with how long
 each has waited, and every worker in flight with its session id, project, PR
 and next step, and the open decisions. If `H/wiki` exists, it also runs `node
@@ -247,9 +250,8 @@ Every gate you draft or review ends with `{"name": "security audit", "run":
 
 ## Sessions talk to each other
 
-The global rule lets any session message any other. Get the other session's
-`local_…` id from `mcp__ccd_session_mgmt__list_sessions` with
-`{"linked": true}`, then call `SendMessage` with `to` set to that id.
+Get another session's `local_…` id from `mcp__ccd_session_mgmt__list_sessions`
+with `{"linked": true}`, then call `SendMessage` with `to` set to that id.
 
 ## Shared queue ownership
 

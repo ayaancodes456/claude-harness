@@ -4,11 +4,16 @@ import { spawnSync } from './run.mjs';
 
 const BRANCH_PREFIXES = ['claude', 'task'];
 
-export function sharedQueue(dir) {
+/** The checkout that holds the owner's gitignored files, also when `dir` is one of its worktrees. */
+export function mainCheckout(dir) {
   const common = run('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], 5000)?.trim();
-  if (!common && !existsSync(join(dir, '.git'))) return join(dir, 'wiki/topics/owner-requests.md');
+  if (!common && !existsSync(join(dir, '.git'))) return dir;
   if (!common || basename(common) !== '.git') throw Error('Cannot locate the main harness checkout');
-  return join(dirname(common), 'wiki/topics/owner-requests.md');
+  return resolve(dirname(common));
+}
+
+export function sharedQueue(dir) {
+  return join(mainCheckout(dir), 'wiki/topics/owner-requests.md');
 }
 
 export function repoAliases(projects) {
