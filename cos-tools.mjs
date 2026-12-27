@@ -167,10 +167,10 @@ const succeeded = (c) => String(c?.conclusion ?? c?.state ?? '').toUpperCase() =
 
 /**
  * @param {{body?: string, files?: ({path?: string} | string)[], statusCheckRollup?: object[]}} pr as `gh pr view --json body,files,statusCheckRollup` returns it
- * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, steward?: boolean, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose reviews count; steward: false when the project switched the PR steward off; harnessRepo: the PR is in the harness's own repo
+ * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, steward?: boolean, limits?: {authors: string[], post: boolean} | null, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose reviews count; steward: false when the project switched the PR steward off; limits: set when the steward runs with limits, so it never merges; harnessRepo: the PR is in the harness's own repo
  * @returns {{ok: boolean, lines: {name: string, status: 'pass' | 'FAIL' | 'FLAG' | 'n/a', note: string}[]}}
  */
-export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, steward = true, requiredChecks = [] } = {}) {
+export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, steward = true, limits = null, requiredChecks = [] } = {}) {
   const body = typeof pr?.body === 'string' ? pr.body : '';
   const lines = [];
   const add = (name, status, note) => lines.push({ name, status, note });
@@ -275,6 +275,7 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   if (!approval.autoMerge) no.push('auto-merge is off for this project');
   if (harnessRepo) no.push("the harness's own repo is always the owner's call");
   if (!steward) no.push('the PR steward is off for this project');
+  if (limits) no.push('the PR steward never merges for this project');
   if (tier.tier !== 'routine') no.push(`tier is needs-you: ${tier.why}`);
   if (risk) no.push("risky: the hub merges after the owner's yes");
   if (!clean) no.push('latest commit has no clean review');
@@ -328,7 +329,7 @@ export function parsePrRef(ref, repoFlag) {
 
 /** The default fetcher: `gh pr view`, with -R always passed. Tests pass their own. */
 export function ghFetchPr({ repo, number }, gh = process.env.GH_BIN || 'gh') {
-  const fields = 'body,files,statusCheckRollup,state,baseRefName,additions,deletions,headRefOid,comments,mergeable,isDraft,title,url,number,changedFiles,author';
+  const fields = 'body,files,statusCheckRollup,state,baseRefName,additions,deletions,headRefOid,comments,mergeable,isDraft,title,url,number,changedFiles,author,commits';
   const r = spawnSync(gh, ['pr', 'view', String(number), '-R', repo, '--json', fields], { encoding: 'utf8', timeout: 20_000 });
   if (r.status !== 0) throw new Error(`gh pr view failed: ${(r.stderr || r.error?.message || '').split('\n')[0]}`);
   const pr = JSON.parse(r.stdout);
@@ -363,7 +364,7 @@ export function publicBaseOf(repo, base, registryFile = join(SELF_DIR, 'projects
   return p.public.branches.includes(base);
 }
 
-/** The approval policy, trusted logins, steward switch and harness-repo flag for `repo`. A malformed policy throws, so pr-check fails closed. */
+/** The approval policy, trusted logins, steward switch and limits, and harness-repo flag for `repo`. A malformed policy throws, so pr-check fails closed. */
 export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), harnessOrigin = harnessRepo()) {
   const want = String(repo ?? '').toLowerCase();
   let projects = [];
@@ -376,6 +377,7 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
   const p = owners[0];
   return {
     steward: owners.every((x) => resolveProjectPr(x).steward),
+    limits: owners.map((x) => resolveProjectPr(x).limits).find(Boolean) ?? null,
     approval: resolveApproval(p?.approval),
     requiredChecks: resolveRequiredChecks(p?.requiredChecks),
     trusted: [...(want.includes('/') ? [want.split('/')[0]] : []), ...resolveProjectPr(p).trusted],

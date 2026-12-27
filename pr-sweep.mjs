@@ -9,6 +9,9 @@
 // Actions: review (latest commit has no review), fix (failing checks, conflicts or review findings; max 3 tries),
 // merge (auto-merge eligible), owner (listed for the hub's next merge question), flag (out of tries: tell the hub),
 // wait (checks still running), skip (draft or closed).
+//
+// A project whose `steward` is an object has limits: only its authors' PRs are planned, and the actions are fix, comments
+// (nothing to fix: handle new review comments and note the hub), flag, wait and skip. Never review, merge or owner.
 import { spawnSync } from './run.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -41,11 +44,12 @@ function defaultOrigin(dir) {
 
 /**
  * What the steward does with one PR.
- * @returns {{action: 'review' | 'fix' | 'merge' | 'owner' | 'flag' | 'wait' | 'skip', why: string, model?: string}}
+ * @returns {{action: 'review' | 'fix' | 'comments' | 'merge' | 'owner' | 'flag' | 'wait' | 'skip', why: string, model?: string}}
  */
 export function planPr(pr, opts) {
   if (String(pr?.state ?? 'OPEN').toUpperCase() !== 'OPEN') return { action: 'skip', why: 'not open' };
   if (pr?.isDraft) return { action: 'skip', why: 'draft' };
+  if (opts.limits) return planLimited(pr);
   if (!(opts.trusted ?? []).some((t) => String(t).toLowerCase() === String(pr?.author?.login ?? '').toLowerCase())) return { action: 'owner', why: 'PR author is not the owner' };
   const ev = evaluatePr(pr, opts);
   const files = (pr.files ?? []).map((f) => (typeof f === 'string' ? f : f?.path ?? '')).filter(Boolean);
@@ -74,6 +78,20 @@ export function planPr(pr, opts) {
   return { action: 'owner', why: fails.length ? `pr-check fails: ${fails.join('; ')}` : auto.replace(/^needs the owner: /, '') };
 }
 
+/** A limited steward posts nothing, so it counts its tries from the `Steward-Try:` trailer of its own fix commits. */
+function planLimited(pr) {
+  const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
+  const failing = rollup.filter((c) => checkState(c) === 'fail').map((c) => c.name || c.context || 'check');
+  const fix = pr.mergeable === 'CONFLICTING' ? 'merge conflicts with the base branch' : failing.length ? `failing checks: ${failing.join(', ')}` : null;
+  if (fix) {
+    const tries = (pr.commits ?? []).filter((c) => /^Steward-Try: \d+/m.test(c.messageBody ?? '')).length;
+    if (tries >= MAX_TRIES) return { action: 'flag', why: `${fix}; ${tries} steward tries used (max ${MAX_TRIES}), tell the hub` };
+    return { action: 'fix', why: `${fix} (try ${tries + 1} of ${MAX_TRIES})` };
+  }
+  if (rollup.some((c) => checkState(c) === 'pending')) return { action: 'wait', why: 'checks still running' };
+  return { action: 'comments', why: `${rollup.length ? 'checks green' : 'no checks reported'}; handle new review comments and note the hub` };
+}
+
 /**
  * Plans every open PR, except in the repos of a project with `"steward": false`, which it never reads. `fetch` gives {repo, pr} pairs; the default asks gh for each project's open PRs.
  * @returns {{repo: string, number: number, title: string, url: string, base: string, action: string, why: string, model?: string}[]}
@@ -98,12 +116,15 @@ export function sweep({ registryFile, project = null, fetch = ghFetchAll, origin
       for (const pr of prs) {
         let plan;
         try {
-          plan = planPr(pr, { publicBase: publicBaseOf(repo, pr.baseRefName, registryFile), ...policyFor(repo, registryFile) });
+          const policy = policyFor(repo, registryFile);
+          const author = String(pr?.author?.login ?? '').toLowerCase();
+          if (policy.limits && !policy.limits.authors.some((a) => a.toLowerCase() === author)) continue;
+          plan = planPr(pr, { publicBase: publicBaseOf(repo, pr.baseRefName, registryFile), ...policy });
         } catch (e) {
           plan = { action: 'owner', why: `could not plan (${e.message}); the owner decides` };
         }
         // The steward runs gh from a checkout of the repo (walls checks -R against that folder's origin).
-        if (!checkout && ['review', 'fix'].includes(plan.action)) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
+        if (!checkout && ['review', 'fix', 'comments'].includes(plan.action)) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
         rows.push({ repo, number: pr.number, title: pr.title ?? '', url: pr.url ?? '', base: pr.baseRefName ?? '', checkout, ...plan });
       }
     }
@@ -118,7 +139,7 @@ function ghFetchAll(repo) {
   return JSON.parse(r.stdout).map(({ number }) => ghFetchPr({ repo, number }));
 }
 
-const ORDER = ['merge', 'review', 'fix', 'flag', 'owner', 'wait', 'skip'];
+const ORDER = ['merge', 'review', 'fix', 'comments', 'flag', 'owner', 'wait', 'skip'];
 
 /**
  * `cos.mjs pr-automerge <owner/repo#N>`: the steward's only merge. Re-runs pr-check logic and merges (squash, delete branch,
