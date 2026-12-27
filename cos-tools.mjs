@@ -12,7 +12,6 @@ import { spawnSync } from './run.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { reservations } from './coord.mjs';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
 import { builtBy, DEFAULT_APPROVAL, owedLineFor, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, reviewClean, reviewOfHead, riskMark, riskOf, seniorVerdict, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
@@ -333,9 +332,8 @@ export function parsePrRef(ref, repoFlag) {
 }
 
 /** The default fetcher: `gh pr view`, with -R always passed. Tests pass their own. */
-export function ghFetchPr({ repo, number, fallback = false }, gh = process.env.GH_BIN || 'gh') {
-  let fields = 'body,files,statusCheckRollup,state,baseRefName,additions,deletions,headRefOid,comments,mergeable,isDraft,title,url,number,changedFiles,author';
-  if (fallback) fields += ',baseRefOid,headRefName,mergeStateStatus,reviewDecision,isCrossRepository,autoMergeRequest';
+export function ghFetchPr({ repo, number }, gh = process.env.GH_BIN || 'gh') {
+  const fields = 'body,files,statusCheckRollup,state,baseRefName,additions,deletions,headRefOid,comments,mergeable,isDraft,title,url,number,changedFiles,author';
   const r = spawnSync(gh, ['pr', 'view', String(number), '-R', repo, '--json', fields], { encoding: 'utf8', timeout: 20_000 });
   if (r.status !== 0) throw new Error(`gh pr view failed: ${(r.stderr || r.error?.message || '').split('\n')[0]}`);
   const pr = JSON.parse(r.stdout);
@@ -414,12 +412,6 @@ export function runPrCheck(args, { fetchPr = ghFetchPr, out = console.log, err =
     const requestsFile = flags.requests ?? process.env.COS_REQUESTS_FILE ?? join(SELF_DIR, 'wiki', 'topics', 'owner-requests.md');
     const owedLogged = ownerReview && ref.repo ? existsSync(requestsFile) && owedLineFor(readFileSync(requestsFile, 'utf8'), ref.repo, ref.number) : null;
     const result = evaluatePr(pr, { allowNoChecks: !!flags['allow-no-checks'], ownerReview, owedLogged, publicBase, ...policyFor(ref.repo, flags.registry) });
-    if (result.eligible && ref.repo && reservations(flags.registry)(ref.repo, ref.number).reserved) {
-      result.eligible = false;
-      const auto = result.lines.find(l => l.name === 'auto-merge');
-      auto.status = 'n/a';
-      auto.note = 'fallback PR requires owner approval';
-    }
     out(renderPrCheck(`${ref.repo ?? 'fixture'}#${ref.number}`, result, pr?.body));
     return result.ok ? 0 : 1;
   } catch (e) {

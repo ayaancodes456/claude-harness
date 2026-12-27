@@ -39,11 +39,6 @@ When you start (or after a compaction), read, in order:
 (`ls H/reports/cos-handoff-* | tail -1`), the latest brief
 `H/reports/cos-<date>.md`, then the wiki pages those name.
 
-When Claude usage runs low, record unfinished work and release the claim
-before handing it to Codex. See “Codex fallback” in reference.md.
-On return, check for a live fallback claim before resuming a paused task.
-Leave that task with Codex until release.
-
 Sidebar upkeep: reference.md, "Keeping the sidebar clean".
 
 ## Reading files and chat history
