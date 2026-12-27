@@ -4,7 +4,8 @@
 // report what still fails.
 //
 // Runs as a global Stop hook from ~/Projects/claude-harness/gate. Each project
-// keeps its checks in .claude/gate.json:
+// keeps its checks in .claude/gate.json, or the harness keeps them in
+// gates/<project-id>.json (see gate-config.mjs):
 //   { "env": {...}, "steps": [{ "name", "run" }], "serve": "cmd -p {port}",
 //     "qa": "cmd {url}", "local": [untracked files], "rules": [lines],
 //     "tries": 5 }
@@ -41,6 +42,7 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
+import { loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
 
 process.on("uncaughtException", (e) => {
@@ -124,12 +126,12 @@ if (state.done) {
 }
 
 const dir = state.dir;
-const configFile = join(dir, ".claude", "gate.json");
-if (!existsSync(configFile)) {
+const gate = loadGate(dir);
+if (!gate) {
   rmSync(stateFile, { force: true });
   process.exit(0);
 }
-const config = JSON.parse(readFileSync(configFile, "utf8"));
+const { config } = gate;
 // "{random}" in an env value becomes a fresh secret each run (throwaway logins).
 const env = { ...process.env, ...heldEnv };
 for (const [k, v] of Object.entries(config.env || {})) env[k] = String(v).replaceAll("{random}", () => randomBytes(12).toString("hex"));

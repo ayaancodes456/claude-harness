@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -66,6 +66,13 @@ describe('gate resolver', () => {
     }
   });
 
+  test('the Stop hook runs a harness gate in a worktree', () => {
+    mkdirSync(join(repo, '.claude', 'loop'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'loop', 's1.json'), JSON.stringify({ goal: 'g', dir: linked, attempts: 0 }));
+    const r = spawnSync(process.execPath, [join(harness, 'gate', 'qa-gate.mjs')], { input: JSON.stringify({ session_id: 's1', cwd: linked }), encoding: 'utf8' });
+    assert.match(JSON.parse(r.stdout).reason, /"held" failed/);
+  });
+
   test('loop start hides the loop state from git status, once', () => {
     const file = excludeLoopState(linked);
     assert.equal(excludeLoopState(repo), null);
@@ -73,5 +80,20 @@ describe('gate resolver', () => {
     mkdirSync(join(repo, '.claude', 'loop'), { recursive: true });
     writeFileSync(join(repo, '.claude', 'loop', 's.json'), '{}');
     assert.equal(git(repo, 'status', '--porcelain'), '');
+  });
+
+  test('until-ready on starts from a harness gate in a worktree', () => {
+    const r = spawnSync(process.execPath, [join(harness, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: linked, env: { ...process.env, CLAUDE_CODE_SESSION_ID: 's2' }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Gate from the harness/);
+    assert.ok(existsSync(join(repo, '.claude', 'loop', 's2.json')));
+    assert.equal(git(repo, 'status', '--porcelain'), '');
+  });
+
+  test("worktree.sh reads the gate's local files", () => {
+    writeFileSync(join(repo, '.env.local'), 'x');
+    const r = spawnSync('sh', [join(harness, 'gate', 'worktree.sh').replaceAll('\\', '/'), 'setup'], { cwd: linked, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(join(linked, '.env.local')));
   });
 });
