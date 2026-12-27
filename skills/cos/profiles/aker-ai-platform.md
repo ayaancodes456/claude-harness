@@ -31,7 +31,8 @@ The sync also writes `<home>/meetings/`: one file per meeting, `INDEX.md` and `a
 - Add no reviewer to a PR (Moe included) until Ayaan says yes in this session.
 - The PR steward runs on Ayaan's Aker PRs with limits. It never merges, marks ready,
   adds a reviewer, force pushes, deletes a branch, closes a PR, changes a workflow or run,
-  or posts on GitHub.
+  or posts on GitHub. It also never creates a PR or edits a PR body. Walls can't tell the
+  steward from a worker, so workers can still run `gh pr create --draft` and `gh pr edit --body`.
 - Show Ayaan each new draft reply in `<home>/steward-notes.md`. Post it only after his yes.
 - After Ayaan's yes, run that one command with `HARNESS_OWNER_PR=1` (merge, ready, reviewer, post, force push, branch delete, PR close, workflow or run change).
 - Run `node H/cos.mjs pr-check <N> -R aker-holdings/Aker-AI-Platform` when Ayaan asks.

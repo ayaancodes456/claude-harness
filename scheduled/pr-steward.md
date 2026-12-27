@@ -31,6 +31,7 @@ Hard limits: never merge into a public or undeclared branch; push only to `origi
 Example: `"steward": { "authors": ["ayaancodes456"], "post": false }`. `pr-sweep` plans only PRs that a listed author opened. Its rows are `fix`, `comments`, `flag`, `wait` and `skip`.
 
 - Never merge, turn on auto-merge, mark a PR ready or add a reviewer.
+- Never create a PR and never edit a PR's title or body. Walls allow these for workers, so only this rule stops you.
 - Never bypass, dismiss or turn off CodeQL or a required check.
 - Never force push. Push only to the PR's own branch.
 - With `post` false, write nothing on GitHub: no comment, reply, review or marker.
