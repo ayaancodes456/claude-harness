@@ -29,10 +29,12 @@ describe('tierOf', () => {
     assert.equal(tierOf({}, []).tier, 'needs you', 'no file list fails closed');
     assert.equal(tierOf({ additions: 5 }, Array.from({ length: 100 }, (_, i) => `docs/p${i}.md`)).tier, 'needs you', 'a list at the gh cap may be cut');
   });
-  test('size no longer makes a path risky, and tests, plain docs and pictures never do', () => {
+  test('size no longer makes a path risky; a risky-named doc or picture beside code needs the owner, as on main', () => {
     assert.equal(tierOf({ additions: 278 }, ['tests/a.spec.ts']).why, '278 changed lines (routine is under 150)');
     assert.equal(tierOf({ additions: 40 }, ['tests/auth.spec.ts']).tier, 'needs you', 'a test of an auth path is still an auth path');
-    assert.equal(tierOf({ additions: 40 }, ['src/a.ts', 'public/login-hero.png']).tier, 'routine', 'a picture named login is not an access change');
+    for (const f of ['public/login-hero.png', 'docs/auth-flow.md', 'assets/secret-logo.png'])
+      assert.equal(tierOf({ additions: 40 }, ['src/a.ts', f]).tier, 'needs you', `${f} beside code`);
+    assert.equal(tierOf({ additions: 40 }, ['docs/auth-flow.md']).tier, 'routine', 'docs alone stay docs only');
     assert.equal(tierOf({ additions: 5 }, ['test/walls.test.mjs']).why, 'agent instruction or gate file: test/walls.test.mjs');
   });
   test('a project may be stricter, never looser', () => {

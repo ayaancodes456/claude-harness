@@ -1934,6 +1934,64 @@ describe('steward limits', () => {
     ]) assert.match(why(cmd) ?? `allowed: ${cmd}`, LIMIT, cmd);
   });
 
+  test('refuses workflow and run changes, every PR close, a branch delete, a mirror push and an escaped mutation', () => {
+    const input = join(tmp, 'mutation.json');
+    writeFileSync(input, '{"query":"\\u006dutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }"}');
+    for (const cmd of [
+      'gh workflow disable codeql.yml -R org/app',
+      'gh workflow enable codeql.yml -R org/app',
+      'gh workflow run ci.yml -R org/app',
+      'gh run cancel 5 -R org/app',
+      'gh run rerun 5 -R org/app --failed',
+      'gh run delete 5 -R org/app',
+      'gh pr close 7 -R org/app',
+      'gh pr close 7 -R org/app -d',
+      'gh pr close 7 -R org/app -dc done',
+      'gh issue close 7 -R org/app -c done',
+      'git push origin --delete task',
+      'git push --del origin task',
+      'git push origin -d task',
+      'git push -ud origin task',
+      'git push origin :task',
+      'git push origin :refs/heads/task',
+      'HARNESS_OWNER_PUSH=1 git push --m origin',
+      'HARNESS_OWNER_PUSH=1 git push --mir origin',
+      'git push --prune origin',
+      "gh api graphql -f query=$'\\x6dutation { addPullRequestReview(input: {pullRequestId: 1, event: APPROVE}) { clientMutationId } }'",
+      "gh api graphql -f query=$'\\155utation { x }'",
+      `gh api graphql --input ${input}`,
+    ]) assert.match(why(cmd) ?? `allowed: ${cmd}`, LIMIT, cmd);
+    assert.match(why('git push origin', '/aker', deps({ configured: [':refs/heads/task'] })), LIMIT, 'a configured delete refspec');
+    assert.equal(why('HARNESS_OWNER_PUSH=1 git push origin', '/aker', deps({ configured: [':'] })), null, 'a configured ":" pushes matching branches');
+  });
+
+  test('finds the limited repo from another folder: a URL, www, an exported GH_REPO, env -C, GIT_DIR and git -C', () => {
+    for (const cmd of [
+      'gh issue comment https://github.com/org/app/issues/7 -R acme/tool -b hi',
+      'gh pr ready https://www.github.com/org/app/pull/7 -R acme/tool',
+      'gh pr ready https://www.github.com/org/app/pull/7',
+      'export GH_REPO=org/app; gh issue comment 7 -b x',
+      'export GH_REPO=org/app && gh workflow disable codeql.yml',
+      'env -C /aker gh issue comment 7 -b x',
+      'GIT_DIR=/aker/.git git push -f origin task',
+      'export GIT_DIR=/aker/.git; git push -f origin task',
+      'git -C /aker push --delete origin task',
+      'GIT_DIR=/aker/.git gh pr comment 7 -b x',
+    ]) assert.match(why(cmd, '/tool') ?? `allowed: ${cmd}`, LIMIT, cmd);
+    assert.match(decide(fromPowerShell("$env:GH_REPO = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell $env:GH_REPO');
+    assert.equal(why('export GH_REPO=acme/tool; gh pr close 7', '/tool'), null, 'GH_REPO names a repo without limits');
+    assert.match(why('export gh_repo=acme/tool; gh pr close 7', '/aker') ?? 'allowed', LIMIT, 'bash names are case-exact: gh_repo is not GH_REPO');
+    assert.match(decide(fromPowerShell("$env:gh_repo = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell names ignore case');
+  });
+
+  test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
+    for (const cmd of ['cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat', 'cd `pwd` && gh pr close 7 -R acme/tool'])
+      assert.equal(why(cmd, '/tool'), null, cmd);
+    const unknown = why('cd $X && git push -f origin task', '/tool');
+    assert.match(unknown, /can't read the folder or repo, and it may be Aker/);
+    assert.doesNotMatch(unknown, /not allowed in Aker/);
+  });
+
   test('a configured + refspec, an unknown folder and a named repo from another folder are refused too', () => {
     assert.match(why('git push origin', '/aker', deps({ configured: ['+refs/heads/task:refs/heads/task'] })), LIMIT);
     assert.match(why('cd $X && git push -f origin task'), LIMIT);
@@ -1959,6 +2017,12 @@ describe('steward limits', () => {
   test('HARNESS_OWNER_PR=1 on that command allows it', () => {
     for (const cmd of ['gh pr merge 7 -R org/app --squash', 'gh pr ready 7 -R org/app', 'gh pr comment 7 -R org/app -b x', 'gh api repos/org/app/issues/7/comments -f body=x', 'git push -f origin task'])
       assert.equal(why(`HARNESS_OWNER_PR=1 ${cmd}`), null, cmd);
+  });
+
+  test('only the value 1 is the override: HARNESS_OWNER_PR=0, yes or empty is refused', () => {
+    for (const value of ['0', 'yes', 'true', ''])
+      for (const cmd of ['gh pr merge 7 -R org/app --squash', 'gh pr ready 7 -R org/app', 'gh pr comment 7 -R org/app -b x', 'gh api repos/org/app/issues/7/comments -f body=x', 'git push -f origin task'])
+        assert.match(why(`HARNESS_OWNER_PR=${value} ${cmd}`) ?? `allowed: ${cmd}`, LIMIT, `HARNESS_OWNER_PR=${value} ${cmd}`);
   });
 
   test('post: true lets comments and reviews through, never merge, ready, reviewers or force push', () => {

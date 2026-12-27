@@ -209,11 +209,29 @@ describe('a steward with limits', () => {
   test('sweep plans only the listed authors, and pr-check and pr-automerge never merge', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'limits-')), 'projects.json');
     writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: ['/a'], repos: ['acme/app'], public: { branches: [] }, steward: { authors: ['acme'] } }] }));
-    const rows = sweep({ registryFile: file, originOf: () => 'acme/app', fetch: () => [pr({ number: 1 }), pr({ number: 2, author: { login: 'moe' } })] });
+    const rows = sweep({ registryFile: file, originOf: () => 'acme/app', fetch: () => [pr({ number: 1 }), pr({ number: 2, author: { login: 'moe' } })], comments: () => [] });
     assert.deepEqual(rows.map((r) => [r.number, r.action]), [[1, 'comments']]);
     const outs = [];
     assert.equal(runAutoMerge(['acme/app#7'], { fetchPr: () => pr(), registryFile: file, gh: () => assert.fail('called gh'), out: (s) => outs.push(s) }), 1);
     assert.match(outs[0], /NOT merged.*the PR steward never merges for this project/);
+  });
+
+  test('sweep hands the steward only comments by the authors, trusted logins and named review bots; the rest are listed as not acted on', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'limits-')), 'projects.json');
+    writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: ['/a'], repos: ['acme/app'], public: { branches: [] }, trusted: ['lead'], steward: { authors: ['dev'] } }] }));
+    const said = (author, id) => ({ kind: 'inline', id, author, url: `https://github.com/acme/app/pull/1#c${id}`, body: `asks from ${author}` });
+    const others = [said('stranger', 7), said('claude', 8), said('evil[bot]', 9)];
+    const asked = [];
+    const comments = (repo, number) => (asked.push(`${repo}#${number}`), [said('Dev', 1), said('acme', 2), said('lead', 3), said('claude[bot]', 4), said('chatgpt-codex-connector[bot]', 5), said('github-code-quality[bot]', 6), ...others]);
+    const fetch = () => [pr({ number: 1, author: { login: 'dev' } }), pr({ number: 2, author: { login: 'dev' }, statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] })];
+    const rows = sweep({ registryFile: file, originOf: () => 'acme/app', fetch, comments });
+    assert.deepEqual(rows.map((r) => [r.number, r.action]), [[1, 'comments'], [2, 'wait']]);
+    assert.deepEqual(asked, ['acme/app#1'], 'only fix and comments rows read comments');
+    assert.deepEqual(rows[0].comments.map((c) => c.id), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(rows[0].notActedOn, others.map(({ id, author, url }) => ({ id, author, url })));
+    assert.ok(!JSON.stringify(rows[0].notActedOn).includes('asks from'), 'no text of another comment reaches the steward');
+    const broken = sweep({ registryFile: file, originOf: () => 'acme/app', fetch, comments: () => { throw new Error('gh failed'); } });
+    assert.deepEqual([broken[0].comments, broken[0].notActedOn, broken[0].commentsError], [[], [], 'gh failed']);
   });
 
   test('a misspelled or empty steward object fails, naming the project', () => {

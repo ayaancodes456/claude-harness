@@ -4,30 +4,25 @@
 //   node gate-config.mjs local <dir>   print the gate's "local" files (worktree.sh)
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { canon, projectForFolder } from "../ready.mjs";
 
 const HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const git = (dir, ...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 const gitDirOf = (dir) => resolve(dir, git(dir, "rev-parse", "--path-format=absolute", "--git-common-dir"));
 
-function canonical(path) {
-  let p = resolve(path);
-  try { p = realpathSync.native(p); } catch {}
-  return process.platform === "win32" ? p.toLowerCase() : p;
-}
-
-// The registry id of the project that dir, or its main checkout, belongs to.
+// The registry id of the project that dir, or its main checkout, belongs to. walls.mjs matches a folder the same way.
 function projectId(dir, registry) {
   if (!existsSync(registry)) return null;
-  const dirs = [canonical(dir)];
-  try { dirs.push(canonical(dirname(gitDirOf(dir)))); } catch {}
+  const dirs = [dir];
+  try { dirs.push(dirname(gitDirOf(dir))); } catch {}
   const { projects = [] } = JSON.parse(readFileSync(registry, "utf8"));
-  const project = projects.find((p) => (p.checkouts ?? []).some((c) => dirs.includes(canonical(String(c).replace(/^~(?=\/|$)/, homedir())))));
-  return project?.id ?? null;
+  const listed = projects.map((p) => ({ ...p, checkouts: (p.checkouts ?? []).map((c) => String(c).replace(/^~(?=\/|$)/, homedir())) }));
+  return dirs.map((d) => projectForFolder(listed, d)).find(Boolean)?.id ?? null;
 }
 
 /** @returns {{file: string, fromHarness: boolean} | null} */
@@ -61,6 +56,6 @@ export function excludeLoopState(dir) {
   return file;
 }
 
-if (process.argv[1] && canonical(process.argv[1]) === canonical(fileURLToPath(import.meta.url)) && process.argv[2] === "local") {
+if (process.argv[1] && canon(process.argv[1]) === canon(fileURLToPath(import.meta.url)) && process.argv[2] === "local") {
   console.log((loadGate(process.argv[3])?.config.local ?? []).join("\n"));
 }

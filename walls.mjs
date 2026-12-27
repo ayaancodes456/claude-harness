@@ -1037,11 +1037,16 @@ function checkPublicPush(args, env, cwd, deps, heads) {
 // ---- steward limits ----
 
 const LIMIT_RULE = "Only the owner's yes in this session allows it: ask the owner in chat. The hub then runs it with HARNESS_OWNER_PR=1 on that one command.";
-const limitReason = (what, name) => `\`${what}\` is not allowed in ${name}: projects.json limits its PR steward (no merge, no mark ready, no reviewer, no GitHub post, no force push). ${LIMIT_RULE}`;
+const limitReason = (what, project) => {
+  const where = project.unknown ? `here: the wall can't read the folder or repo, and it may be ${project.name}, where` : `in ${project.name}:`;
+  const fix = project.unknown ? 'Write the folder or the repo out. ' : '';
+  return `\`${what}\` is not allowed ${where} projects.json limits its PR steward (no merge, no mark ready, no reviewer, no GitHub post, no force push, no branch delete, no PR close, no workflow or run change). ${fix}${LIMIT_RULE}`;
+};
 
 /**
  * The project with steward limits that a command acts on, or null: by the repo it names (`repo` null when the wall can't
- * read the name), else by the folder it runs in. An unknown folder or repo, and an unreadable registry, count as limited.
+ * read the name), else by the folder it runs in. An unknown folder or repo counts as limited (`unknown: true`), and so does
+ * an unreadable registry.
  */
 function limitedProject(dir, deps, repo) {
   let projects;
@@ -1052,7 +1057,7 @@ function limitedProject(dir, deps, repo) {
   }
   const limited = projects.filter((p) => p.stewardLimits);
   if (!limited.length) return null;
-  if (repo === null || (repo === undefined && dir === null)) return limited[0];
+  if (repo === null || (repo === undefined && dir === null)) return { name: limited.map((p) => p.name).join(' or '), stewardLimits: { post: limited.every((p) => p.stewardLimits.post) }, unknown: true };
   const origin = dir === null ? null : repoOf(deps.originUrl(dir));
   const target = repo ?? origin;
   const byRepo = target && limited.find((p) => p.repos.some((r) => repoOf(r) === target));
@@ -1061,12 +1066,30 @@ function limitedProject(dir, deps, repo) {
   return [projectForFolder(projects, dir), main && projectForFolder(projects, main)].find((p) => p?.stewardLimits) ?? null;
 }
 
-/** What a `gh pr|issue|repo` subcommand does that steward limits refuse: {what, post} (post: a comment or review), or null. */
+// GH_REPO and GIT_DIR set earlier on the line point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
+// `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. HARNESS_OWNER_PR counts only inline, on the one command.
+const TARGET_VAR = /^(GH_REPO|GIT_DIR)$/;
+const SETS_VAR = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
+function setsTarget(words, prefix) {
+  let pairs = [];
+  if (!words.length) pairs = Object.entries(prefix);
+  else if (SETS_VAR.has(commandName(words[0]))) pairs = words.slice(1).filter((w) => ENV_ASSIGN.test(w)).map((w) => [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)]);
+  else if (commandName(words[0]) === ':') {
+    // PowerShell names ignore case; bash names do not.
+    const m = words.slice(1).join('').match(/^\$env:(\w+)=(.*)$/i);
+    if (m) pairs = [[m[1].toUpperCase(), m[2]]];
+  }
+  return Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
+}
+
+/** What a `gh pr|issue|repo|workflow|run` subcommand does that steward limits refuse: {what, post} (post: a comment or review), or null. */
 function limitedGhAct(group, sub, rest) {
   const has = (re) => rest.some((a) => re.test(a));
   const cmd = `gh ${group} ${sub}`;
+  if (group === 'workflow') return ['disable', 'enable', 'run'].includes(sub) ? { what: cmd } : null;
+  if (group === 'run') return ['cancel', 'rerun', 'delete'].includes(sub) ? { what: cmd } : null;
   if (group === 'pr') {
-    if (sub === 'merge' || sub === 'ready') return { what: cmd };
+    if (sub === 'merge' || sub === 'ready' || sub === 'close') return { what: cmd };
     if (sub === 'comment' || sub === 'review') return { what: cmd, post: true };
     if ((sub === 'create' || sub === 'new') && has(/^(--reviewer(=|$)|-[dfwe]*r)/)) return { what: `${cmd} --reviewer` };
     if (sub === 'edit' && has(/^--add-reviewer(=|$)/)) return { what: `${cmd} --add-reviewer` };
@@ -1074,7 +1097,7 @@ function limitedGhAct(group, sub, rest) {
   }
   if (group === 'repo') return sub === 'sync' && has(/^--force$/) ? { what: `${cmd} --force` } : null;
   if (group === 'issue' && ['comment', 'create', 'new'].includes(sub)) return { what: cmd, post: true };
-  if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-c)/)) return { what: `${cmd} --comment`, post: true };
+  if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-[a-zA-Z]*c)/)) return { what: `${cmd} --comment`, post: true };
   return null;
 }
 
@@ -1091,7 +1114,7 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
     const flagged = repoFlag ?? env.GH_REPO;
     const named = texts.flatMap((t) => graphqlStrings([t], 'repositoryNameWithOwner')).map((r) => repoOf(r));
     const project = [flagged ? repoOf(flagged) : undefined, ...named].map((r) => limitedProject(cwd, deps, r)).find(Boolean);
-    return project ? limitReason('gh api graphql mutation', project.name) : null;
+    return project ? limitReason('gh api graphql mutation', project) : null;
   }
   if (verb === 'GET' || verb === 'HEAD') return null;
   const path = apiPath(endpoint, repoFlag, env, cwd, deps);
@@ -1099,29 +1122,38 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   if (!m && !/^(repositories\/|[$`])/i.test(path)) return null;
   const project = limitedProject(cwd, deps, m && !/[$`]/.test(m[1]) ? m[1].toLowerCase() : null);
   if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
-  return limitReason(`gh api ${verb} ${endpoint}`, project.name);
+  return limitReason(`gh api ${verb} ${endpoint}`, project);
 }
 
-/** True when this `git push` overwrites history: a force or mirror flag, or a `+` refspec, typed or configured. */
+// git takes any unique start of a long option (`--m` is `--mirror`), so each of these counts from its first letters.
+const PUSH_REWRITE = ['force', 'force-with-lease', 'force-if-includes', 'mirror', 'delete', 'prune'];
+// A refspec that forces (`+task`) or deletes (`:task`). A lone `:` pushes the matching branches.
+const REWRITE_REFSPEC = /^(\+|:.)/;
+
+/** True when this `git push` overwrites or deletes a remote branch: a force, mirror, delete or prune option, or a `+` or `:` refspec, typed or configured. */
 function forcesPush(rest, dir, deps) {
   const positionals = [];
   for (let j = 0; j < rest.length; j++) {
     const a = rest[j];
-    if (/^--(forc|mirr)/.test(a) || /^-[^-o]*f/.test(a)) return true;
+    const long = a.match(/^--([^=]+)/)?.[1];
+    if ((long && PUSH_REWRITE.some((o) => o.startsWith(long))) || /^-[^-o]*[fd]/.test(a)) return true;
     if (PUSH_VALUE.has(a) || a === '--repo') j++;
     else if (!a.startsWith('-')) positionals.push(a);
   }
-  if (positionals.some((a) => a.startsWith('+'))) return true;
-  return positionals.length < 2 && dir !== null && deps.configAll(dir, 'remote.origin.push').some((r) => r.startsWith('+'));
+  if (positionals.some((a) => REWRITE_REFSPEC.test(a))) return true;
+  return positionals.length < 2 && dir !== null && deps.configAll(dir, 'remote.origin.push').some((r) => REWRITE_REFSPEC.test(r));
 }
 
-/** @returns {string | null} why steward limits refuse this force push, or null */
+/** The folder of the repo git and gh act on: GIT_DIR when it is set (a `$` in it makes it unknown), else `cwd`. */
+const gitDirOf = (env, cwd) => (env.GIT_DIR === undefined ? cwd : parseGit(['-C', env.GIT_DIR], cwd).dir);
+
+/** @returns {string | null} why steward limits refuse this force push or branch delete, or null */
 function checkLimitedPush(args, env, cwd, deps) {
   if (env.HARNESS_OWNER_PR === '1') return null;
-  const { sub, rest, dir } = parseGit(args, cwd);
+  const { sub, rest, dir } = parseGit(args, gitDirOf(env, cwd));
   if (sub !== 'push') return null;
   const project = limitedProject(dir, deps);
-  return project && forcesPush(rest, dir, deps) ? limitReason('git push --force', project.name) : null;
+  return project && forcesPush(rest, dir, deps) ? limitReason('git push --force or --delete', project) : null;
 }
 
 // ---- gh pr / gh repo ----
@@ -1129,7 +1161,9 @@ function checkLimitedPush(args, env, cwd, deps) {
 // `gh repo` subcommands that don't act on the folder's repo: making a new one, listing, copying someone else's.
 const REPO_FREE = new Set(['create', 'new', 'list', 'ls', 'clone', 'fork', 'gitignore', 'license', 'help']);
 const MERGE_VALUE = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo']);
-const PR_URL = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
+const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
+// gh reads the repo of a PR or issue URL argument on any github.com host form, and it wins over -R.
+const GITHUB_URL = /^(?:https?:\/\/)?(?:www\.)?github\.com\//i;
 
 /** Takes -R/--repo out of the arguments wherever it sits (gh accepts it before the subcommand too). */
 function takeRepoFlag(args) {
@@ -1151,18 +1185,17 @@ function checkGh(all, env, cwd, deps, command) {
   const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, takeRepoFlag(all).repo, env, cwd, deps, command) ?? ghApiLimited(api, takeRepoFlag(all).repo, env, cwd, deps, command));
   if (refused) return refused;
   const { repo: flagged, rest: args } = takeRepoFlag(all);
-  const group = args[0];
-  if (group !== 'pr' && group !== 'repo' && group !== 'issue') return null;
-  const sub = args[1];
+  const [group, sub] = args;
+  if (!['pr', 'repo', 'issue', 'workflow', 'run'].includes(group)) return null;
   const help = (a) => a === '--help' || a === '-h';
   if (!sub || sub.startsWith('-') || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) return null;
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
   if (act) {
-    const target = flagged ?? env.GH_REPO ?? args.map((a) => a.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\//i)?.[1]).find(Boolean);
-    const project = limitedProject(cwd, deps, target === undefined ? undefined : repoOf(target));
-    if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project.name);
+    const repos = [flagged ?? env.GH_REPO, ...args.filter((a) => GITHUB_URL.test(a))].filter((r) => r != null);
+    const project = repos.length ? repos.map((r) => limitedProject(cwd, deps, repoOf(r))).find(Boolean) : limitedProject(cwd, deps);
+    if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
-  if (group === 'issue') return null;
+  if (group !== 'pr' && group !== 'repo') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
   const rest = args.slice(2);
@@ -1458,9 +1491,17 @@ const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePul
 const USE_PR_MERGE = 'merges without the pr-check requirement. Use `gh pr merge <number> -R <owner/repo>` instead.';
 const isGraphql = (endpoint) => /(^|\/)graphql\/?$/i.test(endpoint.split(/[?#]/)[0]);
 
+// Shell (`$'\x6d'`, `$'\155'`) and JSON (`\u006d`) escapes: a word written with them is the word gh sends.
+const unescaped = (t) =>
+  t.replace(/\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3}))/g, (m, x, u, U, o) => {
+    const code = o === undefined ? parseInt(x ?? u ?? U, 16) : parseInt(o, 8);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : m;
+  });
+
 /**
  * Everything a `gh api graphql` call may send: its arguments, the whole line (the query can come from a variable or a
- * heredoc) and the files it reads. A string when part of it can't be read: stdin, a missing file, a `$(...)` query.
+ * heredoc) and the files it reads, each also with its escapes decoded. A string when part of it can't be read: stdin, a
+ * missing file, a `$(...)` query.
  */
 function graphqlTexts({ args, files, fields }, cwd, command) {
   const texts = [...args, command];
@@ -1470,7 +1511,7 @@ function graphqlTexts({ args, files, fields }, cwd, command) {
     texts.push(text);
   }
   const sub = fields.find((f) => f.name === 'query' && f.file === undefined && /\$\(|`/.test(f.value));
-  return sub ? 'a command substitution' : texts;
+  return sub ? 'a command substitution' : texts.flatMap((t) => [t, unescaped(t)]);
 }
 
 /** @returns {string | null} a reason to block this `gh api` call as a merge that skips pr-check, or null */
@@ -1978,6 +2019,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   let unlinked = false;
   const saved = [];
   const heads = new Map();
+  const targets = {};
   const inputs = [];
   const commands = splitCommands(command, inputs);
   for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
@@ -1992,8 +2034,9 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (raw[0] === 'command' && /^-[vV]$/.test(raw[1] ?? '')) continue;
     const unwrapped = unwrap(raw);
-    const env = { ...inherited, ...unwrapped.env };
+    const env = { ...inherited, ...targets, ...unwrapped.env };
     const words = unwrapped.words;
+    Object.assign(targets, setsTarget(words, unwrapped.env));
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
     const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
     if (unwrapped.inner && depth < 3) {
@@ -2024,7 +2067,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         dir = null;
         continue;
       }
-      const t = hostPath(target ?? '~');
+      const t = /^(\$\(pwd\)|`pwd`|\$\{?PWD\}?)$/.test(target ?? '') ? '.' : hostPath(target ?? '~');
       // A folder named by a variable or command can't be known here; checks that need it are skipped.
       dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
       continue;
@@ -2142,7 +2185,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (name === 'gh') {
       if (unwrapped.xargs && takeRepoFlag(args).rest[0] === 'api') return '`xargs gh api` adds arguments the wall can\'t see, so it may merge or write a public branch. Run `gh api` with its arguments written out.';
-      const reason = checkGh(args, env, dir, deps, command);
+      const reason = checkGh(args, env, gitDirOf(env, here), deps, command);
       if (reason) return reason;
     }
     if (name !== 'git') continue;

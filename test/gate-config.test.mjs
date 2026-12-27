@@ -36,6 +36,7 @@ before(() => {
   mkdirSync(join(harness, 'gates'), { recursive: true });
   cpSync(join(ROOT, 'gate'), join(harness, 'gate'), { recursive: true });
   copyFileSync(join(ROOT, 'run.mjs'), join(harness, 'run.mjs'));
+  copyFileSync(join(ROOT, 'ready.mjs'), join(harness, 'ready.mjs'));
   writeFileSync(join(harness, 'projects.json'), JSON.stringify({ projects: [{ id: 'app', checkouts: [repo] }] }));
   writeFileSync(join(harness, 'gates', 'app.json'), JSON.stringify({ steps: [{ name: 'held', run: 'echo "{harness}"; exit 1' }], local: ['.env.local'] }));
 });
@@ -50,6 +51,15 @@ describe('gate resolver', () => {
 
   test('a linked worktree maps to its main checkout', () => {
     assert.equal(findGate(linked, { harness }).file, join(harness, 'gates', 'app.json'));
+  });
+
+  test('a folder inside a checkout maps to its project, as walls maps it (projectForFolder)', () => {
+    const plain = join(base, 'plain');
+    mkdirSync(join(plain, 'sub'), { recursive: true });
+    const registry = join(base, 'plain.json');
+    const listed = process.platform === 'win32' ? plain.toUpperCase() : plain;
+    writeFileSync(registry, JSON.stringify({ projects: [{ id: 'app', checkouts: [listed] }] }));
+    assert.equal(findGate(join(plain, 'sub'), { harness, registry })?.file, join(harness, 'gates', 'app.json'));
   });
 
   test('an unknown project has no gate', () => {

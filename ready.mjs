@@ -23,15 +23,15 @@ const isDate = (v) => {
   return iso === v && v <= new Date().toISOString().slice(0, 10);
 };
 
-/** realpath, or the resolved path when it does not exist; lower-cased on macOS, whose disks ignore case. */
+/** The OS realpath (long names, true case), or the resolved path when it does not exist; lower-cased on Windows and macOS, whose disks ignore case. */
 export const canon = (p) => {
   let r;
   try {
-    r = realpathSync(p);
+    r = realpathSync.native(p);
   } catch {
     r = resolve(p);
   }
-  return process.platform === 'darwin' ? r.toLowerCase() : r;
+  return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;
 };
 const insideDir = (dir, root) => dir === root || dir.startsWith(root.endsWith(sep) ? root : root + sep);
 const expand = (p) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p);
