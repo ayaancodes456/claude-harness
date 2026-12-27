@@ -622,7 +622,8 @@ describe('risk test and senior review', () => {
     assert.equal(line(passed, 'review-model').status, 'pass', 'the two records are the Opus review');
     assert.equal(passed.ok, true, JSON.stringify(passed.lines));
     assert.equal(passed.eligible, false, 'a risky PR never auto-merges');
-    assert.equal(line(evaluatePr(riskyPr({ body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review').status, 'pass', 'records in the PR body count');
+    assert.equal(line(evaluatePr(riskyPr({ author: { login: 'acme' }, body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review').status, 'pass', 'records in the body of a trusted author\'s PR count');
+    assert.ok(failing(evaluatePr(riskyPr({ author: { login: 'mallory' }, body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review'), 'the same records in a stranger\'s PR body do not count');
     assert.equal(line(evaluatePr(riskyPr({ comments: [review('opus-4.5-thermos'), review('Opus-Interrogate')] }), TRUSTED), 'senior-review').status, 'pass', 'a version and capitals are fine');
 
     const older = { commit: 'd'.repeat(40) };

@@ -96,19 +96,19 @@ export function readBlocks(text) {
   return found;
 }
 
-const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the PR body or a comment of the PR author or a trusted login';
+const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the body of a PR by a trusted login, or into a comment by a trusted login';
 
-/** The blocks of the PR body and of the comments by the PR author or a trusted login. */
+/** A record is unsigned text, so only the body and the comments that a trusted login wrote count. */
 function allowedBlocks(pr, trusted) {
-  const allowed = new Set([pr?.author?.login, ...trusted].filter(Boolean).map((l) => String(l).toLowerCase()));
-  const comments = (Array.isArray(pr?.comments) ? pr.comments : []).filter((c) => allowed.has(String(c?.author?.login ?? '').toLowerCase()));
-  return [pr?.body, ...comments.map((c) => c?.body)].flatMap(readBlocks);
+  const allowed = new Set(trusted.map((l) => String(l).toLowerCase()));
+  const comments = Array.isArray(pr?.comments) ? pr.comments : [];
+  return [pr, ...comments].filter((x) => allowed.has(String(x?.author?.login ?? '').toLowerCase())).flatMap((x) => readBlocks(x.body));
 }
 
 /**
- * The pr-check `review-record` line, from the records of the PR body and of the comments by the PR author or a trusted login.
+ * The pr-check `review-record` line, from the records that a trusted login wrote in the PR body or a comment.
  * A missing record, or one of an older commit, is a FLAG; a record or broken block that names the head can FAIL.
- * @param {string[]} [trusted] logins whose comments count (compared without case), besides the PR author
+ * @param {string[]} [trusted] logins whose PR body and comments count (compared without case)
  * @returns {{status: 'pass' | 'FLAG' | 'FAIL', note: string}}
  */
 export function reviewRecordLine(pr, head, trusted = []) {
