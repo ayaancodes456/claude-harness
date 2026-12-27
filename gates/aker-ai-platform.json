@@ -1,4 +1,5 @@
 {
+  "prepare": "node \"{harness}/gates/aker-ai-platform.mjs\" baseline",
   "steps": [
     {
       "name": "backend tests",

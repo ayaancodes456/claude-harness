@@ -5,9 +5,10 @@
 //   node ~/Projects/claude-harness/gate/until-ready.mjs off
 //   node ~/Projects/claude-harness/gate/until-ready.mjs status
 
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { treeFingerprint } from "./fingerprint.mjs";
 import { excludeLoopState, loadGate } from "./gate-config.mjs";
 
@@ -47,6 +48,14 @@ if (cmd === "on") {
   if (config.rules?.length) {
     console.log("Project rules:");
     for (const r of config.rules) console.log(`- ${r}`);
+  }
+  // Slow work that the first gate run needs. It holds a queue slot, so that run waits for it.
+  if (config.prepare) {
+    const log = join(loop, `${sid}.prepare.log`);
+    const out = openSync(log, "w");
+    const queue = join(dirname(fileURLToPath(import.meta.url)), "queue.mjs");
+    spawn(process.execPath, [queue, "run", "--", "sh", "-c", config.prepare], { cwd: dir, detached: true, windowsHide: true, stdio: ["ignore", out, out] }).unref();
+    console.log(`Started in the background: ${config.prepare}\n  Log: ${log}`);
   }
 } else if (cmd === "ran") {
   const [skill, ...note] = goal;

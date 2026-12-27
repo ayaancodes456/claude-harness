@@ -1,5 +1,6 @@
 // The steps of aker-ai-platform.json. They check the worktree they run in.
 //   node aker-ai-platform.mjs <pytest|lint|build>
+//   node aker-ai-platform.mjs baseline    only compute the base result (the gate "prepare")
 //
 // Aker main has failing tests. So pytest passes when the worktree has no failing
 // test id that its base commit (merge-base of HEAD and origin/main) does not
@@ -142,10 +143,10 @@ function pnpm(script) {
   run("corepack", ["pnpm", script], { cwd, env });
 }
 
-const steps = { pytest, lint: () => pnpm("lint"), build: () => pnpm("build") };
+const steps = { pytest, baseline: baseFailures, lint: () => pnpm("lint"), build: () => pnpm("build") };
 const step = steps[process.argv[2]];
 if (!step) {
-  console.error("usage: aker-ai-platform.mjs <pytest|lint|build>");
+  console.error("usage: aker-ai-platform.mjs <pytest|lint|build|baseline>");
   process.exit(2);
 }
 step();
