@@ -447,6 +447,33 @@ describe('a step that checked nothing', () => {
   });
 });
 
+// PowerShell 5.1 has only Git's cmd folder on PATH: no sh and none of the tools that Git Bash adds.
+describe('with no sh on PATH', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const gitRoot = () => join(spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout.trim(), '..', '..', '..');
+  const powershellEnv = (sid) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+    return { ...env, CLAUDE_CODE_SESSION_ID: sid, PATH: [join(process.execPath, '..'), join(gitRoot(), 'cmd'), join(process.env.SystemRoot, 'System32')].join(';') };
+  };
+
+  test('a gate step runs in sh with the tools of Git Bash', () => {
+    const sid = session();
+    output('step output from sh\n');
+    const r = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), env: powershellEnv(sid), encoding: 'utf8' });
+    assert.match(JSON.parse(r.stdout).reason, /step output from sh/);
+  });
+
+  test('until-ready on runs the gate "prepare" command', async () => {
+    const sid = `prep${++n}`;
+    const done = join(repo, 'prepared.txt');
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ prepare: 'echo ready | cat > prepared.txt', steps: [{ name: 'tests', run: 'true' }] }));
+    const r = spawnSync(process.execPath, [join(ROOT, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: repo, env: powershellEnv(sid), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    for (let i = 0; i < 100 && !existsSync(done); i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(readFileSync(done, 'utf8').trim(), 'ready');
+    rmSync(done);
+  });
+});
+
 describe('a held lock, a signal or a crash never lets the stop pass', () => {
   const SKIP_QUEUE = { HARNESS_QUEUE_HELD: '1' };
   const ENV = { ...process.env, ...SKIP_QUEUE, GATE_LOCK_WAIT_MS: '500' };
