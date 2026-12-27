@@ -179,14 +179,22 @@ export function resolveApproval(raw) {
   return a;
 }
 
-/** The extra trusted logins and the PR steward switch of a projects.json entry. Throws on a bad shape, naming the project. */
+/**
+ * The extra trusted logins and the PR steward setting of a projects.json entry. `steward` is true, false, or
+ * `{"authors": [logins], "post": false}`: the steward runs with limits (only those authors' PRs, no merge, ready,
+ * reviewer or force push, and no GitHub post unless `post` is true). Throws on a bad shape, naming the project.
+ * @returns {{trusted: string[], steward: boolean, limits: {authors: string[], post: boolean} | null}}
+ */
 export function resolveProjectPr(p) {
   const bad = (what) => new Error(`projects.json: project "${p?.id}": ${what}`);
   const trusted = p?.trusted ?? [];
-  if (!Array.isArray(trusted) || trusted.some((t) => typeof t !== 'string' || !/^\S+$/.test(t))) throw bad('trusted must be a list of GitHub logins');
-  const steward = p?.steward ?? true;
-  if (typeof steward !== 'boolean') throw bad('steward must be true or false');
-  return { trusted, steward };
+  const logins = (v) => Array.isArray(v) && v.every((t) => typeof t === 'string' && /^\S+$/.test(t));
+  if (!logins(trusted)) throw bad('trusted must be a list of GitHub logins');
+  const raw = p?.steward ?? true;
+  if (typeof raw === 'boolean') return { trusted, steward: raw, limits: null };
+  const { authors, post = false, ...unknown } = raw && typeof raw === 'object' ? raw : {};
+  if (!logins(authors) || !authors.length || typeof post !== 'boolean' || Object.keys(unknown).length) throw bad('steward must be true or false, or {"authors": [GitHub logins], "post": false}');
+  return { trusted, steward: true, limits: { authors, post } };
 }
 
 /**

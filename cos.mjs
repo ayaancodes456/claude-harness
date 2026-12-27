@@ -56,7 +56,7 @@ Nothing is live yet. When this project gets a deploy, list here what makes it pu
 
 /**
  * @typedef {{branches: string[], remotes: string[], notes: string[]}} PublicSurface
- * @typedef {{id: string, name: string, what: string, checkouts: string[], aliases: string[], keywords: string[], public: PublicSurface | null, repos: string[], site: string | null, secrets: import('./secrets.mjs').SecretSpec[], protectedPaths: string[]}} Project
+ * @typedef {{id: string, name: string, what: string, checkouts: string[], aliases: string[], keywords: string[], public: PublicSurface | null, repos: string[], site: string | null, secrets: import('./secrets.mjs').SecretSpec[], protectedPaths: string[], stewardLimits: {authors: string[], post: boolean} | null}} Project
  */
 
 function expandHome(p) {
@@ -80,7 +80,7 @@ function parseProject(p, where) {
   if (typeof p?.id !== 'string' || typeof p?.name !== 'string' || !Array.isArray(p?.checkouts)) {
     throw new Error(`${where} needs string id, string name, and a checkouts array`);
   }
-  resolveProjectPr(p);
+  const { limits } = resolveProjectPr(p);
   return {
     id: p.id,
     name: p.name,
@@ -94,6 +94,7 @@ function parseProject(p, where) {
     secrets: parseSecrets(p.secrets, where),
     ops: parseOps(p.ops, where),
     protectedPaths: parseProtectedPaths(p.protectedPaths, where),
+    stewardLimits: limits,
   };
 }
 
