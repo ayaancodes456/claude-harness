@@ -169,8 +169,8 @@ local_ id>.
 Work on pstack end to end: load the pstack:poteto-mode skill and follow its
 playbook (design first, delegated build, independent review before the PR).
 Don't stop to ask about routine choices; decide and list your decisions in
-the report. If the project has no .claude/gate.json, draft one from its
-real checks and commit it with the work.
+the report. If `until-ready.mjs on` says the project has no gate, draft
+.claude/gate.json from its real checks and commit it with the work.
 
 Delegate code-writing and helper tasks to `pstack:poteto-agent` subagents
 (subagent_type "pstack:poteto-agent"), never `general-purpose`; `reader` and

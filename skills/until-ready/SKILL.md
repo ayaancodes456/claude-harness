@@ -26,7 +26,8 @@ folder.
   It prints the base branch. The PR goes against that branch.
 
 Setup clones `node_modules` and the untracked files listed in `gate.json`
-`local` (env files, data) from the main checkout. It never installs anything.
+`local` (env files, data) from the main checkout. A harness gate has the
+same keys. Setup never installs anything.
 
 ## 2. Turn the gate on
 
@@ -123,6 +124,9 @@ To turn the gate off early: `node ~/Projects/claude-harness/gate/until-ready.mjs
 When the PR is merged: `git worktree remove ../<repo>-tasks/<slug>`.
 
 ## No gate yet
+
+The harness can hold a gate in `gates/<project-id>.json`. `until-ready.mjs on`
+finds it. Do not put a gate file in that project's repo.
 
 A gate is `.claude/gate.json` in the repo. It defines "ready" for the
 project, so the owner approves it once:

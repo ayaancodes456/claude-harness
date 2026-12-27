@@ -252,7 +252,8 @@ never auto-merges.
 
 ## Gates
 
-`/until-ready` loops only in projects with `.claude/gate.json`. When status
+`/until-ready` loops only in projects with a gate: `.claude/gate.json`, or
+`<H>/gates/<project-id>.json` for a repo that must not carry one. When status
 shows `gate no` for a project with code, send a worker: "draft
 .claude/gate.json from this project's real checks (tests, lint, build, QA
 script), prove each step passes, commit it on a task branch, open a PR".
