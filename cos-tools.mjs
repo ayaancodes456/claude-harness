@@ -1,7 +1,7 @@
 // Small checks the hub runs instead of reading things itself. Each prints a few check lines it can trust; PR text that pr-check quotes is fenced and stays untrusted data.
 // They check and report; merging and every other act stays the hub's, after the owner's yes.
 //
-//   cos.mjs pr-check <owner/repo#N | N> [-R owner/repo] [--allow-no-checks] [--owner-review] [--fixture pr.json] [--registry projects.json] [--requests owner-requests.md]   (also prints the PR's Asked-vs-delivered section, first 60 lines; the body also needs a "## pstack checklist" with five ticked items)
+//   cos.mjs pr-check <owner/repo#N | N> [-R owner/repo] [--allow-no-checks] [--fixture pr.json] [--registry projects.json]   (also prints the PR's Asked-vs-delivered section, first 60 lines; the body also needs a "## pstack checklist" with five ticked items)
 //   cos.mjs stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N]
 //   cos.mjs rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H
 //   cos.mjs cap --working N [--want W] [--json]
@@ -14,8 +14,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
-import { builtBy, DEFAULT_APPROVAL, owedLineFor, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, reviewClean, reviewOfHead, riskMark, riskOf, seniorVerdict, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
-import { MODEL_NAMES, reviewRecordLine } from './review-record.mjs';
+import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
+import { MODEL_NAMES, reviewRecordLine, seniorReviewLine } from './review-record.mjs';
 
 export { RISKY_LINES, riskOf, strongReviewWhy };
 
@@ -112,7 +112,7 @@ const UI_FILE = /\.(tsx|jsx|css|scss|sass|less|html|vue|svelte|astro)$/i;
 const NOT_REVIEWED = /\bno\s+(?:independent\s+)?review|\bnot\s+(?:yet\s+)?(?:been\s+)?review|\bunreviewed\b|\bpending\b|\bnone\s+ran\b|\bnot\s+run\b|\bwaiting\b|\breview(?:er)?s?\s*:\s*none\b|\bskipped\b|\bunavailable\b|\bnot\s+used\b/i;
 const NOT_A_REVIEW = new RegExp(`${NOT_REVIEWED.source}|\\byet\\b`, 'i');
 const SCOPE_PHRASE = /scope[\s-]review(?:er)?\b[^;,.\n]*/gi;
-const REVIEWER_LINE = /\b(?:independent\s+)?review(?:ers?|ed by)?\b[^\n]*\b(?:opus|sonnet|haiku|fable|gpt|codex|gemini|pstack|subagent|different model)\b/i;
+const REVIEWER_LINE = /\b(?:independent\s+)?review(?:ers?|ed by)?\b[^\n]*\b(?:opus|sonnet|haiku|pstack|subagent|different model)\b/i;
 
 /** True for a body line that names a code reviewer: not a negation, and not only the scope review. */
 const namesReviewer = (l) => !NOT_A_REVIEW.test(l) && REVIEWER_LINE.test(l.replace(SCOPE_PHRASE, ''));
@@ -167,10 +167,10 @@ const succeeded = (c) => String(c?.conclusion ?? c?.state ?? '').toUpperCase() =
 
 /**
  * @param {{body?: string, files?: ({path?: string} | string)[], statusCheckRollup?: object[]}} pr as `gh pr view --json body,files,statusCheckRollup` returns it
- * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, ownerReview?: boolean, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose harness-review comments count; harnessRepo: the PR is in the harness's own repo
+ * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose harness-review comments count; harnessRepo: the PR is in the harness's own repo
  * @returns {{ok: boolean, lines: {name: string, status: 'pass' | 'FAIL' | 'FLAG' | 'n/a', note: string}[]}}
  */
-export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, requiredChecks = [], ownerReview = false, owedLogged = null } = {}) {
+export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, requiredChecks = [] } = {}) {
   const body = typeof pr?.body === 'string' ? pr.body : '';
   const lines = [];
   const add = (name, status, note) => lines.push({ name, status, note });
@@ -230,25 +230,19 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   else if (!mark.risky && pathRisk) add('risk', 'FLAG', `the body says "Risk: no" but the paths are risky (${pathRisk}). The paths win: a mark can raise the risk, never lower it`);
   else add('risk', 'pass', risk ? `risky: ${risk}` : 'not risky');
 
-  const builder = builtBy(body);
-  const BUILT_HOW = 'add "Built by: <agent>, <model>", for example "Built by: Claude Code, Sonnet", "Built by: Antigravity, Gemini Pro" or "Built by: Codex"';
-  if (!builder) add('built-by', risk ? 'FAIL' : 'FLAG', `no "Built by:" line in the body: ${BUILT_HOW}`);
-  else if (!builder.families.length) add('built-by', risk ? 'FAIL' : 'FLAG', `the "Built by:" line names no model family (Claude, Gemini or GPT): ${BUILT_HOW}`);
-  else add('built-by', 'pass', builder.families.join(' and '));
-
-  const senior = risk ? seniorVerdict({ risk, builder, comments: pr?.comments, head, trusted, body, ownerReview, owedLogged }) : null;
+  const senior = risk ? seniorReviewLine(pr, head, trusted) : null;
   if (!senior) add('senior-review', 'n/a', 'not risky: one ordinary review is enough');
-  else add('senior-review', senior.status, senior.note);
+  else add('senior-review', senior.status, `risky (${risk}): ${senior.note}`);
 
   // A large or risky diff needs a strong reviewer. The whole scope verdict goes (its model is not the code reviewer's), and "Opus was out of usage" is not an Opus review.
   const strongWhy = [strongReviewWhy(pr, files), declared].filter(Boolean).join('; ') || null;
-  const strong = !!senior?.strongPass || reviewLines.some((l) => isStrongReview(l.replace(/scope[\s-]review(?:er)?\b[^;\n]*/gi, '')));
+  const strong = senior?.status === 'pass' || reviewLines.some((l) => isStrongReview(l.replace(/scope[\s-]review(?:er)?\b[^;\n]*/gi, '')));
   if (!strongWhy) add('review-model', 'n/a', `under ${RISKY_LINES} lines and not risky: a Sonnet review is enough`);
-  else add('review-model', strong ? 'pass' : 'FAIL', strong ? `large or risky (${strongWhy}) and a strong review passed the model check` : `large or risky (${strongWhy}) but no review line names Opus or Gemini Pro. Such a diff needs an Opus reviewer (Antigravity: Gemini Pro): run one on the final diff and name it ("Independent review: <reviewer>, Opus")`);
+  else add('review-model', strong ? 'pass' : 'FAIL', strong ? `large or risky (${strongWhy}) and an Opus review is named` : `large or risky (${strongWhy}) but no review line names Opus. Such a diff needs an Opus reviewer: run one on the final diff and name it ("Independent review: <reviewer>, Opus")`);
 
   const rt = [...new Set([...files.filter((f) => RISKY_PATH.test(f)), ...redteamPaths(files)])];
   if (!rt.length) add('red-team', 'n/a', 'no risky or red-team paths');
-  else add('red-team', 'FLAG', `matches ${rt.length} paths: run the red-team skill in diff mode (15 min) before the merge ask (Antigravity: read ~/Projects/claude-harness/skills/red-team/SKILL.md)`);
+  else add('red-team', 'FLAG', `matches ${rt.length} paths: check tenant, upload, token and public access by hand before the merge ask`);
 
   const base = pr?.baseRefName ? `"${pr.baseRefName}"` : 'the base branch';
   const open = ledger.openQuestions;
@@ -399,7 +393,7 @@ function originRepo() {
 
 /** @returns {number} exit code */
 export function runPrCheck(args, { fetchPr = ghFetchPr, out = console.log, err = console.error, originOf = originRepo } = {}) {
-  const { flags, positional } = splitArgs(args, ['R', 'fixture', 'registry', 'requests']);
+  const { flags, positional } = splitArgs(args, ['R', 'fixture', 'registry']);
   let ref;
   try {
     ref = parsePrRef(positional[0], flags.R);
@@ -407,11 +401,7 @@ export function runPrCheck(args, { fetchPr = ghFetchPr, out = console.log, err =
     if (!ref.repo && !flags.fixture) throw new Error('no repo: pass owner/repo#N or -R owner/repo');
     const pr = flags.fixture ? JSON.parse(readFileSync(flags.fixture, 'utf8')) : fetchPr(ref);
     const publicBase = ref.repo ? publicBaseOf(ref.repo, pr?.baseRefName, flags.registry) : null;
-    const ownerReview = !!flags['owner-review'];
-    // The owner's override must be in the request log before the merge, so `cos.mjs coord` lists the owed review from then on.
-    const requestsFile = flags.requests ?? process.env.COS_REQUESTS_FILE ?? join(SELF_DIR, 'wiki', 'topics', 'owner-requests.md');
-    const owedLogged = ownerReview && ref.repo ? existsSync(requestsFile) && owedLineFor(readFileSync(requestsFile, 'utf8'), ref.repo, ref.number) : null;
-    const result = evaluatePr(pr, { allowNoChecks: !!flags['allow-no-checks'], ownerReview, owedLogged, publicBase, ...policyFor(ref.repo, flags.registry) });
+    const result = evaluatePr(pr, { allowNoChecks: !!flags['allow-no-checks'], publicBase, ...policyFor(ref.repo, flags.registry) });
     out(renderPrCheck(`${ref.repo ?? 'fixture'}#${ref.number}`, result, pr?.body));
     return result.ok ? 0 : 1;
   } catch (e) {

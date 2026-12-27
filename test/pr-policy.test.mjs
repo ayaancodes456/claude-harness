@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { REDTEAM_PATH, redteamPaths, resolveApproval, reviewsOf, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, tierOf } from '../pr-policy.mjs';
+import { isStrongReview, REDTEAM_PATH, redteamPaths, resolveApproval, reviewsOf, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, tierOf } from '../pr-policy.mjs';
 import { mkdtempSync as mkKeyDir } from 'node:fs';
 import { tmpdir as keyTmp } from 'node:os';
 import { join as keyJoin } from 'node:path';
@@ -100,5 +100,14 @@ describe('redteamPaths', () => {
       assert.ok(!REDTEAM_PATH.test(f), f);
     }
     assert.deepEqual(redteamPaths(['lib/details.ts', 'lib/token.ts', 'lib/accessToken.ts']), ['lib/token.ts', 'lib/accessToken.ts']);
+  });
+});
+
+describe('isStrongReview', () => {
+  test('only an Opus review line is strong', () => {
+    for (const line of ['Independent review: reviewer subagent, Opus', 'Code review: opus-4.5 subagent']) assert.ok(isStrongReview(line), line);
+    for (const line of ['Independent review: Sonnet', 'Independent review: Gemini Pro', 'Independent review: GPT-6', 'Sonnet, instead of Opus', 'Sonnet subagent (Opus was out of usage)']) {
+      assert.ok(!isStrongReview(line), line);
+    }
   });
 });

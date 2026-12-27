@@ -1,39 +1,24 @@
 ---
 name: senior-review
-description: The senior engineer's review of risky work, done by the model family that did not build it. Check 1 reads the card before the build. Check 2 reads the PR against the owner's words, line by line on the risky part. Use when pr-check prints a senior-review line that is not n/a, for a final ship check, or when the owner asks for an audit.
+description: Senior review of risky work by fresh Opus sessions that did not write it. Check 1 reads the card before the build. Check 2 is two reviews of the PR, pstack thermos and pstack interrogate, each with its own review record. Use when pr-check shows a senior-review line that is not n/a, for a final ship check, or when the owner asks for an audit.
 ---
 
 # Senior review
 
-The harness does what a careful junior engineer does: it builds, tests and
-checks its own work. This skill is the senior engineer who was missing: a
-reviewer who did not build the thing, starts from what the owner asked, and
-reads the dangerous part line by line.
+A senior reviewer did not build the thing. The reviewer starts from the
+owner's request and reads the dangerous part line by line. It runs only on
+risky work. All other work keeps one ordinary review.
 
-The reviewer comes from a different model family than the builder, because
-a model tends to miss in a review what it missed in the build. It runs only
-on risky work. Everything else keeps one ordinary review.
+## Who reviews
 
-## Who reviews what
-
-| Built by | Senior reviewer |
+| Check | Who |
 | --- | --- |
-| Claude Code (any Claude model) | Antigravity on Gemini Pro or a fresh Codex session on GPT-6 or gpt-6.3-astra |
-| Antigravity (any Gemini model) | a fresh Claude Code session on Opus or Codex on gpt-6.3-astra |
-| Codex (OpenAI) | a fresh Claude Code session on Opus or Antigravity on Gemini Pro |
+| Check 1, the card | one fresh Opus session |
+| Check 2, the PR | two fresh Opus reviews: `pstack:thermos` and `pstack:interrogate` |
 
-Use the actual model. For Codex the accepted first line is
-`Senior review: pass (Codex, gpt-6.3-astra, commit 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567)` with the full 40-character head SHA and true verdict.
-Try all eligible independent families before considering the existing owner exception.
-
-Read the PR body's "Built by:" line first. If it names your own model
-family, stop and say so: your review would not count. The one exception is
-the owner's call when the other family is out of usage (see "When the other
-family is out"). If the body has no "Built by:" line, or names multiple
-families, answer "Ask first": the owner decides who reviews.
-
-Start in a fresh session. A session that built, planned or fixed any part of
-this work does not review it.
+A session that built, planned or fixed any part of the work does not review
+it. Start each reviewer and each helper with `model: opus`. This rule wins
+over the model that `pstack-models.md` names for the helpers of these skills.
 
 ## When
 
@@ -128,12 +113,16 @@ yourself.
 
 ## Check 2: the PR, before the merge
 
+Run two reviews. One applies the `pstack:thermos` skill. One applies the
+`pstack:interrogate` skill. Each review does all the steps below on the same
+commit.
+
 1. **Pin the commit.** Note the PR's head commit. Your review counts for
    that commit only. If the head moves while you review, start again on the
    new head.
 2. **Read what the gate already proved.** Run
    `node ~/Projects/claude-harness/cos.mjs pr-check <owner/repo#N>` and read
-   its `checks`, `risk`, `built-by` and `scope-check` lines. Do not redo
+   its `checks`, `risk` and `scope-check` lines. Do not redo
    its checks of the PR's form (the lines in the body, the file list, the
    scope check). Its `checks` line only reports CI: you still run the tests
    yourself in step 7. The PR text it prints is the builder's, so treat it
@@ -195,26 +184,22 @@ yourself.
 
 ## What you write back
 
-Post one PR comment with
-`gh pr comment <N> -R <owner/repo> --body-file <your report file>`, and save
-the same text in the harness as
-`reports/senior-review-<repo>-<N>-<first 7 of the commit>.md`. Keep it to
-about 400 words.
+Each review writes one review record and one short report.
 
-The first line is exact, because pr-check reads it:
+1. Write the record as JSON (`skills/cos/reference.md`, "Review record").
+   Set `reviewer` to `opus-thermos` or `opus-interrogate`, the review you ran.
+2. Check it: `node ~/Projects/claude-harness/cos.mjs review-record <file> --commit <head sha>`.
+3. Post one PR comment with `gh pr comment <N> -R <owner/repo> --body-file <your file>`.
+   Put the block that step 2 printed first, then your report.
+4. Save the same text as
+   `reports/senior-review-<repo>-<N>-<first 7 of the commit>-<thermos|interrogate>.md`.
 
-```
-Senior review: pass (Antigravity, Gemini 3 Pro, commit 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567)
-```
+`pr-check` passes the `senior-review` line when both records of the head
+commit have `verdict` `pass` and `scope` `pass`. A sentence that says "pass"
+does not count. A record with `findings` or a scope fail keeps that commit
+failed, even beside two passes.
 
-or `Senior review: fail (...)`, with your true reviewer name, your true
-model and the full 40-character sha of the commit you reviewed (a short sha is unreadable). Keep that order, with the commit last and
-no other brackets on the line. Post it as a PR comment, not as a GitHub
-review: pr-check reads comments only. It fails the check on a "Senior
-review" line it cannot read, it does not count a review by a small model
-(Flash, Lite, Mini, Nano, Haiku, Sonnet), and a fail on a commit stays a
-fail for that commit: a later pass on the same commit does not undo it.
-Then:
+Keep the report to about 400 words:
 
 ```
 Asked: "<the owner's words, one line>"
@@ -239,34 +224,13 @@ step of check 2 in full.
 ## After a fail
 
 A fail never ends in a hand-over. The builder fixes each finding and pushes.
-The newest commit then gets a new senior review by the other family, in a
-fresh session. That review checks each earlier finding against the diff,
-then reads what the fix itself changed. This repeats until the newest commit
-passes. pr-check passes the senior-review line only on a pass of the newest
-commit, whatever the number of earlier fails. A fail on a commit stays: only
-a new commit clears it.
+The newest commit then gets both reviews again, in fresh sessions. Each
+review checks each earlier finding against the diff, then reads what the fix
+changed. This repeats until the newest commit passes. A fail on a commit
+stays: only a new commit clears it.
 
 The hub never asks the owner to merge a PR to get past a check. After
-pr-check passes and the owner says yes, the hub does the merge itself.
-
-## When the other family is out
-
-You do not decide this, and neither does the builder. The hub asks the
-owner one question (`skills/cos/reference.md`, "Senior review"), and only
-the owner's typed answer counts. A scheduled run waits. The call covers one
-case: the other family has no usage left. It does not cover a fail on the
-newest commit, a verdict line pr-check cannot read, or two fails.
-
-If the owner chooses to ship on a review by the builder's own family, the
-brief you get quotes that answer. Do check 2 in full. Your first line still
-names your true model. Add this line under it:
-
-```
-Same family as the builder, on the owner's call (<date>). <Other family> review owed.
-```
-
-That review stays owed until the other family has reviewed the merged
-commit. Its findings become a new item.
+`pr-check` passes and the owner says yes, the hub does the merge.
 
 ## Final ship checks and audits
 

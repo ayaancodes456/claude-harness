@@ -141,7 +141,8 @@ its shape. Every reviewer prompt points here.
 
 Rules (`review-record.mjs` `parseReview` checks them):
 
-- Use exactly these keys. `reviewer` names a model (opus, sonnet, haiku, fable, gpt, codex, gemini).
+- Use exactly these keys. `reviewer` names a model (opus, sonnet, haiku).
+  A senior review uses `opus-thermos` or `opus-interrogate`.
 - `covers` lists all three areas: correctness, scope, security.
 - `verdict` is `pass` or `findings`. `scope` is `pass` or `fail`.
 - Every finding cites a file and a line (a relative path, line 1 or more).
@@ -207,50 +208,23 @@ Every other merge is the hub's, after the owner's yes.
 
 ## Senior review
 
-Risky work (the six rows in `RULES.md`) gets two checks from the other model
-family, by `H/skills/senior-review/SKILL.md`: check 1 on the card before
-the build, check 2 on the PR. Claude builds go to Gemini Pro or Codex on GPT-6 or gpt-6.3-astra.
-Gemini builds go to Opus or Codex. Codex builds go to Opus or Gemini Pro.
-Try every eligible family before asking for an exception. `pr-check`
-prints `risk`, `built-by` and `senior-review`; the verdict it reads is the
-first line of a PR comment, "Senior review: pass (<reviewer>, <model>,
-commit <full 40-character sha>)". A fail never ends in a hand-over: the
-builder fixes, and the newest commit gets a new review until it passes
-(`H/skills/senior-review/SKILL.md`, "After a fail", has the steps). Never
-ask the owner to merge a PR to get past a check: after pr-check passes and
-the owner's yes, the hub merges. A risky PR never auto-merges. pr-check fails the
-`senior-review` line on a "Senior review" comment it cannot read, takes a
-fail on the newest commit over any pass on that commit, and fails the `risk`
+Risky work (the six rows in `RULES.md`) gets two checks, by
+`H/skills/senior-review/SKILL.md`: check 1 on the card before the build,
+check 2 on the PR. Check 2 is two fresh Opus reviews, `pstack:thermos` and
+`pstack:interrogate`. Neither reviewer wrote the change. Each adds a review
+record of the head commit (reviewer `opus-thermos` or `opus-interrogate`).
+
+`pr-check` prints `risk` and `senior-review`. `senior-review` passes when both
+records of the head commit have the verdict `pass` and a scope pass. It fails
+when the head has a record with findings or a scope fail, or an invalid block.
+Only a new commit clears that. It reads records from the PR body, and from
+comments of the PR author or a trusted login. pr-check also fails the `risk`
 line when GitHub's list of changed files is missing or cut.
 
-**When the other family is out of usage.** The default is that a risky PR
-waits. If it should not wait, ask the owner one question in this form and
-nothing else: "Gemini is out. <owner/repo#N> is risky (row N, <what>).
-Wait, or ship now with a fresh Opus review?" Only the owner's typed answer
-counts; a scheduled run waits. The same holds in reverse when Claude is
-out. On "ship now", in this order:
-
-1. A fresh session of the builder's own family runs check 2 in full and
-   posts its verdict.
-2. Add one line to the PR body: `Owner override: "<the owner's exact
-   words>" (<YYYY-MM-DD>). <Gemini | Opus> review owed.`
-3. Add one line under the claims in `H/wiki/topics/owner-requests.md`:
-   `- <YYYY-MM-DD> <HH:MM> owed | <Gemini | Opus> review of <owner/repo#N>
-   at <commit> | owner: "<exact words>" | got: <the review it had instead>`
-4. Merge with the flag on that one command:
-   `HARNESS_OWNER_REVIEW=1 gh pr merge <N> -R <owner/repo> --squash`.
-   Without the body line, the log line and a strong review of the head
-   commit, pr-check still fails it. The flag counts only on the merge
-   command itself, not on a line that wraps it (`bash -c '...'`).
-
-The call covers one case: the other family has no usage left. It does not
-cover a fail on the newest commit, a verdict line pr-check cannot read, or
-two fails.
-
-`cos.mjs coord` lists every `owed` line at each session start, whatever its
-age. When the other family is back it reviews the merged commit; then change
-`owed` to `reviewed` on that line and add where the review is. Its findings
-become a new item for the owner.
+A fail never ends in a hand-over: the builder fixes, and the newest commit
+gets both reviews again. Never ask the owner to merge a PR to get past a
+check: after pr-check passes and the owner's yes, the hub merges. A risky PR
+never auto-merges.
 
 ## Keeping the sidebar clean
 

@@ -16,7 +16,7 @@ import { join as keyJoin } from 'node:path';
 process.env.HARNESS_STEWARD_KEY_FILE = keyJoin(mkKeyDir(keyJoin(keyTmp(), 'steward-key-')), 'key');
 
 const H = 'c'.repeat(40);
-const BODY = `Built by: Claude Code, Sonnet
+const BODY = `Outcome: done.
 Risk: no
 
 ## Asked vs delivered

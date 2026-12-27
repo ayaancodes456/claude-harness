@@ -156,7 +156,7 @@ beside the code review, repeated until it passes. Then run
 `node <H>/scope-check.mjs --pr <origin owner/repo>#<n>` (or `--file
 <report>` when there is no PR) and fix what it names. The PR body names the
 independent reviewer and model, and has a "Security audit" line, a
-"Built by: <agent>, <model>" line, a "Risk: no" or "Risk: yes (row N)" line
+"Risk: no" or "Risk: yes (row N)" line
 (the six rows in `RULES.md`; set it before you build) and this
 checklist, every box ticked with real text (`pr-check` checks it). The reviewer
 also writes a review record (JSON; the shape is in <H>/skills/cos/reference.md,
@@ -244,8 +244,8 @@ A worker's note is its claim, not proof. Before telling the owner anything
 is done (code, doc, artifact, plan, email):
 
 1. Run `node H/cos.mjs pr-check <owner/repo#N>` (it also checks the pstack
-   checklist: five ticked items). A `senior-review` FAIL means the other
-   model family reviews it first (reference.md, "Senior review"). With no PR, save the
+   checklist: five ticked items). A `senior-review` FAIL means two fresh
+   Opus reviews run first (reference.md, "Senior review"). With no PR, save the
    report to a scratchpad file and run `node H/scope-check.mjs --file <it>`.
    For a code PR, a subagent gets the PR, its section and the owner's words
    and returns pass/fail and what the diff holds beyond the section. Don't
