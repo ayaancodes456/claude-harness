@@ -1,6 +1,6 @@
 // Worktree state for status and the stale-worktree cleanup. Git reads only, except `removeWorktree`.
 import { spawnSync } from 'node:child_process';
-import { realpathSync, statSync } from 'node:fs';
+import { realpathSync, renameSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const DAY_MS = 86_400_000;
@@ -77,8 +77,35 @@ export function staleReason(w) {
   return null;
 }
 
+/**
+ * Why a process may still use the folder, or null when none does. Windows refuses to rename a folder that
+ * holds the working folder or an open file of a process. On other systems lsof lists those processes.
+ */
+function usedBy(path) {
+  if (process.platform === 'win32') {
+    const probe = `${path}.in-use-check-${process.pid}`;
+    try {
+      renameSync(path, probe);
+    } catch (e) {
+      return `a process uses it (${e.code})`;
+    }
+    try {
+      renameSync(probe, path);
+    } catch (e) {
+      return `left at ${probe} (${e.code}): rename it back`;
+    }
+    return null;
+  }
+  const r = spawnSync('lsof', ['-t', '+D', path], { encoding: 'utf8', timeout: 120_000 });
+  if (r.error) return `no check for processes ran (lsof: ${r.error.code})`;
+  const pids = r.stdout.trim().split('\n').filter(Boolean);
+  return pids.length ? `a process uses it (pid ${pids.join(', ')})` : null;
+}
+
+/** `out` says why when the worktree stays. */
 export function removeWorktree(repo, path) {
-  return git(repo, 'worktree', 'remove', path);
+  const used = usedBy(path);
+  return used ? { ok: false, out: used } : git(repo, 'worktree', 'remove', path);
 }
 
 export { canon };

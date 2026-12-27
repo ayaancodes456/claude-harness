@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,7 @@ const ASIDE = {
   'docker-secrets-engine.broken-20260101': 3,
 };
 
-let tmp, repo, home, registry, processes, appData;
+let tmp, repo, home, registry, processes, appData, user;
 const cleanup = (...args) => {
   const fake = args.includes('--processes') ? [] : ['--processes', processes];
   const r = spawnSync(process.execPath, [COS, 'cleanup', '--json', '--now', NOW, '--registry', registry, ...fake, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
@@ -49,7 +49,9 @@ before(() => {
   writeFileSync(join(repo, 'a.txt'), 'a');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'init');
-  for (const name of ['done', 'served', 'dirty', 'ahead']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  for (const name of ['done', 'served', 'dirty', 'ahead', 'held']) git(repo, 'worktree', 'add', '-q', '-b', name, join(tmp, name));
+  // A process that works in a worktree. Its command line names no path, so only the folder shows it.
+  user = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: join(tmp, 'held'), stdio: 'ignore' });
   writeFileSync(join(tmp, 'dirty', 'scratch.txt'), 'x'.repeat(5000));
   // Clean, with a commit that main lacks: git would remove it, so only the plan keeps it.
   writeFileSync(join(tmp, 'ahead', 'b.txt'), 'b');
@@ -89,7 +91,11 @@ before(() => {
     proc(15, 'chrome.exe', 'chrome'),
   ]));
 });
-after(() => rmSync(tmp, { recursive: true, force: true }));
+after(async () => {
+  user.kill();
+  if (user.exitCode === null && user.signalCode === null) await new Promise((r) => user.on('close', r));
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 describe('cleanup', () => {
   test('secrets in command lines are hidden', () => {
@@ -104,7 +110,7 @@ describe('cleanup', () => {
     const out = cleanup();
     const [c] = out.checkouts;
     const states = Object.fromEntries(c.worktrees.map((w) => [w.branch, w.state]));
-    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work' });
+    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work', held: 'remove' });
     assert.match(c.worktrees.find((w) => w.branch === 'served').why, /a process runs from it/);
     assert.equal(c.untracked[0].bytes, 100);
     assert.ok(c.worktrees.find((w) => w.branch === 'dirty').bytes > 5000);
@@ -142,7 +148,10 @@ describe('cleanup', () => {
     const out = cleanup('--apply');
     assert.equal(out.done.removed.length, 1);
     assert.ok(!existsSync(join(tmp, 'done')));
-    for (const keep of ['served', 'dirty', 'ahead']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
+    for (const keep of ['served', 'dirty', 'ahead', 'held']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
+    assert.deepEqual(out.done.notRemoved.map((w) => w.path), [join(tmp, 'held')]);
+    assert.match(out.done.notRemoved[0].why, /a process uses it/);
+    assert.match(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout, /held +\w+ \[held\]/);
     assert.equal(readFileSync(join(archive, 'old.md'), 'utf8'), 'earlier');
     assert.equal(readFileSync(join(archive, 'old-2.md'), 'utf8'), 'old');
     assert.ok(existsSync(join(home, 'drafts', 'named.md')) && existsSync(join(home, 'reports', 'old.md')));

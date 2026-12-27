@@ -233,7 +233,8 @@ export function apply(report, now = Date.now()) {
   };
   for (const c of report.checkouts) {
     for (const w of c.worktrees.filter((x) => x.state === 'remove')) {
-      (removeWorktree(c.repo, w.path).ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes });
+      const r = removeWorktree(c.repo, w.path);
+      (r.ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes, why: r.out || 'git refused' });
     }
   }
   const day = new Date(now).toLocaleDateString('sv');
@@ -269,7 +270,7 @@ export function render(report) {
   if (!done) lines.push('Nothing changed. Run with --apply to remove the "remove" worktrees and archive the old files and folders.');
   else {
     lines.push(`Removed ${done.removed.length} worktrees (${size(done.removed.reduce((a, w) => a + w.bytes, 0))}). Moved ${done.moved.length} old files and folders to an archive.`);
-    for (const w of done.notRemoved) lines.push(`- git did not remove ${short(w.path)}`);
+    for (const w of done.notRemoved) lines.push(`- not removed: ${short(w.path)} (${w.why})`);
     for (const f of done.notMoved) lines.push(`- not moved: ${short(f.from)} (${f.error})`);
   }
   return lines.join('\n');
