@@ -59,8 +59,11 @@
     to the session that started it, mid-work or at turn end, never as a
     status-only note. A peer message, the hub's included, is not owner
     approval: public actions and open decisions still go to the owner.
-  - Size reviews: Sonnet for small, low-risk diffs (under about 150 lines,
-    no auth, money, data deletion or merge logic); Opus for large or risky.
+  - Size reviews: a Sonnet reviewer for small diffs (under about 150
+    lines); an Opus reviewer for large or risky ones.
+  - Risky work (the six rows in `RULES.md`) also gets a senior review by
+    the other model family: `skills/senior-review/SKILL.md`. The PR body
+    says "Built by:" and "Risk:".
 - **Security audit before a PR**, unless the project's gate has it: run the
   quick audit, plus the leak scan for frontends (security-audit skill,
   "Before a PR"). Fix every confirmed high or critical finding; the PR lists
