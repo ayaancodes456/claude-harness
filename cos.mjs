@@ -9,6 +9,7 @@ import { USER_FILES } from './starter-update.mjs';
 import { uptimeWarningOn } from './uptime.mjs';
 import { scopeStatus } from './scope-check.mjs';
 import { copyDrift, dockerHealth } from './machine.mjs';
+import { coordReport, renderCoord, sharedQueue } from './coord.mjs';
 import { runTool } from './cos-tools.mjs';
 import { runReviewRecord } from './review-record.mjs';
 import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
@@ -1199,13 +1200,13 @@ function main() {
     return;
   }
 
-  if (command === 'publish-starter' || command === 'publish-codex-starter' || command === 'update') {
-    const file = { update: 'starter-update.mjs', 'publish-starter': 'make-starter.mjs', 'publish-codex-starter': 'make-codex-starter.mjs' }[command];
+  if (command === 'publish-starter' || command === 'update') {
+    const file = { update: 'starter-update.mjs', 'publish-starter': 'make-starter.mjs' }[command];
     runStarterCommand(file, command, { flags, positional, harness: SELF_DIR }).catch((e) => refuse(e.message, 1));
     return;
   }
 
-  if (!flags.registry && command !== 'hook') ensureUserFiles(SELF_DIR);
+  if (!flags.registry && command !== 'hook' && command !== 'coord') ensureUserFiles(SELF_DIR);
 
   const writers = { new: cmdNew, add: cmdAdd, retire: cmdRetire };
   if (writers[command]) {
@@ -1251,6 +1252,20 @@ function main() {
     return;
   }
 
+  if (command === 'coord') {
+    try {
+      const projects = loadRegistry(registryFile);
+      const remote = spawnSync('git', ['-C', SELF_DIR, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 3000 }).stdout?.trim();
+      const owner = githubRepoOf(remote ?? '')?.split('/')[0];
+      const report = coordReport(projects, { requestsFile: sharedQueue(SELF_DIR), gh: findGh() ?? 'gh', owner });
+      console.log(flags.json ? JSON.stringify(report, null, 2) : renderCoord(report));
+    } catch (e) {
+      if (flags.hook) console.log(`Shared-work check failed (${e.message}). Run \`node cos.mjs coord\` by hand and tell the owner.`);
+      else refuse(e.message, 1);
+    }
+    return;
+  }
+
   if (command === 'hook') {
     try {
       cmdHook(loadRegistry(registryFile), flags);
@@ -1262,7 +1277,7 @@ function main() {
 
   const commands = { status: cmdStatus, worktrees: cmdWorktrees, route: cmdRoute, ready: cmdReady, secrets: cmdSecrets, paused: cmdPaused, ff: cmdFf };
   if (!commands[command]) {
-    console.error('usage: cos.mjs status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run] | publish-codex-starter [--to <url>] [--dry-run]   (--registry <path>)');
+    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
     process.exitCode = 2;
     return;
   }

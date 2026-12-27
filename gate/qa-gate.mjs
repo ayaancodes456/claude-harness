@@ -18,8 +18,7 @@
 // that pstack:deslop and pstack:no-comments ran on the diff that ships: a Skill
 // tool call for each in the session transcript (or its subagents), and a marker
 // from `until-ready.mjs ran <skill> "<note>"` made after that call, on a tree
-// no file has changed since (see fingerprint.mjs). GATE_PSTACK=off skips this
-// step and is the Codex gate's switch only (Codex has no pstack skills).
+// no file has changed since (see fingerprint.mjs).
 //
 // The gate is per session: state lives in <main checkout>/.claude/loop/
 // <session id>.json, written by until-ready.mjs, and names the folder the work
@@ -247,9 +246,7 @@ function skillRuns(transcript) {
 
 let startTree = null;
 let startTreeError = null;
-if (process.env.GATE_PSTACK !== "off") {
-  try { startTree = treeFingerprint(dir); } catch (e) { startTreeError = e.message; }
-}
+try { startTree = treeFingerprint(dir); } catch (e) { startTreeError = e.message; }
 
 function evidence() {
   const problems = [];
@@ -270,26 +267,23 @@ function evidence() {
   }
   return problems.length ? { ok: false, out: `pstack evidence missing:\n- ${problems.join("\n- ")}` } : { ok: true, out: "pstack:deslop and pstack:no-comments ran on the current diff." };
 }
-if (process.env.GATE_PSTACK !== "off") steps.push(["pstack evidence", evidence]);
+steps.push(["pstack evidence", evidence]);
 
-// The whole run holds one machine-wide slot (gate/queue.mjs). The hook gets
-// 1800s, so wait at most 8 min; past that, ask Claude to end its turn again
-// (no attempt used) instead of running beside everyone else. After 3 such
-// retries in a row, run without a slot: a stuck queue must not loop forever.
 let failed = null;
 let summary = "";
+state.queuedAt ||= Date.now();
 try {
   await withSlot(async () => {
+    delete state.queuedAt;
+    writeFileSync(stateFile, JSON.stringify(state, null, 2));
     for (const [name, run] of steps) {
       const r = await run();
       if (!r.ok) { failed = { name, out: r.out }; break; }
       summary = tail(r.out, 8);
     }
-  }, { name: `gate ${dir}`, dir, timeoutMs: 8 * 60_000, onTimeout: (state.queueRetries || 0) >= 3 ? "run" : "fail" });
-  state.queueRetries = 0;
+  }, { name: `gate ${dir}`, dir, timeoutMs: 8 * 60_000, since: state.queuedAt });
 } catch (e) {
   if (!(e instanceof QueueTimeout)) throw e;
-  state.queueRetries = (state.queueRetries || 0) + 1;
   block(`Gate: queue busy, retry. Other sessions held every test slot for 8 minutes (\`node ~/Projects/claude-harness/gate/queue.mjs status\` shows who). Nothing was run and no try was used. End your turn again and the gate retries.`);
 }
 

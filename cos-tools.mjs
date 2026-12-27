@@ -14,10 +14,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
-import { DEFAULT_APPROVAL, RISKY_LINES, resolveApproval, reviewClean, reviewOfHead, riskOf, tierOf } from './pr-policy.mjs';
-import { MODEL_NAMES, reviewRecordLine } from './review-record.mjs';
+import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
+import { MODEL_NAMES, reviewRecordLine, seniorReviewLine } from './review-record.mjs';
 
-export { RISKY_LINES, riskOf };
+export { RISKY_LINES, riskOf, strongReviewWhy };
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -112,7 +112,7 @@ const UI_FILE = /\.(tsx|jsx|css|scss|sass|less|html|vue|svelte|astro)$/i;
 const NOT_REVIEWED = /\bno\s+(?:independent\s+)?review|\bnot\s+(?:yet\s+)?(?:been\s+)?review|\bunreviewed\b|\bpending\b|\bnone\s+ran\b|\bnot\s+run\b|\bwaiting\b|\breview(?:er)?s?\s*:\s*none\b|\bskipped\b|\bunavailable\b|\bnot\s+used\b/i;
 const NOT_A_REVIEW = new RegExp(`${NOT_REVIEWED.source}|\\byet\\b`, 'i');
 const SCOPE_PHRASE = /scope[\s-]review(?:er)?\b[^;,.\n]*/gi;
-const REVIEWER_LINE = /\b(?:independent\s+)?review(?:ers?|ed by)?\b[^\n]*\b(?:opus|sonnet|haiku|fable|gpt|codex|gemini|pstack|subagent|different model)\b/i;
+const REVIEWER_LINE = /\b(?:independent\s+)?review(?:ers?|ed by)?\b[^\n]*\b(?:opus|sonnet|haiku|pstack|subagent|different model)\b/i;
 
 /** True for a body line that names a code reviewer: not a negation, and not only the scope review. */
 const namesReviewer = (l) => !NOT_A_REVIEW.test(l) && REVIEWER_LINE.test(l.replace(SCOPE_PHRASE, ''));
@@ -215,11 +215,34 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   add('reviewer', reviewLines.length ? 'pass' : 'FAIL', clean ? `harness review of ${head.slice(0, 7)} by ${review.reviewer}` : reviewLines.length ? 'a review line (other than the scope verdict) names who or which model' : 'body names no independent reviewer and model; run one on the final diff and add "Independent review: <reviewer>, <model>"');
 
   const files = (pr?.files ?? []).map((f) => (typeof f === 'string' ? f : f?.path ?? '')).filter(Boolean);
-  const risk = riskOf(pr, files);
-  // The whole scope verdict goes (its model is not the code reviewer's), and "Opus was out of usage" is not an Opus review.
-  const opus = reviewLines.some((l) => /\bopus\b(?![^\n]{0,12}\b(?:was\b|unavailable|out of|failed|skipped|did not|didn't))/i.test(l.replace(/scope[\s-]review(?:er)?\b[^;\n]*/gi, '')));
-  if (!risk) add('review-model', 'n/a', `under ${RISKY_LINES} lines, no risky paths: a Sonnet review is enough`);
-  else add('review-model', opus ? 'pass' : 'FAIL', opus ? `risky (${risk}) and a review line names Opus` : `risky (${risk}) but no review line names Opus. A risky diff needs an Opus reviewer: run one on the final diff and name it ("Independent review: <reviewer>, Opus")`);
+  // The risk test (pr-policy.mjs): the paths, plus the builder's "Risk:" line, which can raise the risk and never lower it.
+  const mark = riskMark(body);
+  const pathRisk = riskOf(pr, files);
+  const declared = mark?.risky ? `the body marks ${mark.rows.map((n) => `row ${n} ${RISK_ROW_NAMES[n]}`).join(', ')}` : null;
+  const risk = [pathRisk, declared].filter(Boolean).join('; ') || null;
+  const RISK_HOW = 'write "Risk: no", or "Risk: yes (row N)" with the row from the risk test: 1 money, 2 access, 3 data that cannot be re-made, 4 secrets and settings, 5 public on merge, 6 the checks themselves';
+  // A file list that is empty or cut short cannot show "not risky": the missing paths may be the risky ones.
+  const total = Number(pr?.changedFiles);
+  const cut = !files.length ? 'no changed files are listed' : total > files.length ? `only ${files.length} of ${total} changed files are listed` : files.length >= 100 && total !== files.length ? `${files.length} files are listed and the list may be cut at 100` : null;
+  if (!mark) add('risk', 'FAIL', `no "Risk:" line in the body. The builder sets it before building: ${RISK_HOW}`);
+  else if (mark.invalid !== undefined) add('risk', 'FAIL', `the "Risk:" line is not a yes with a row, or a no: ${RISK_HOW}`);
+  else if (cut && !risk) add('risk', 'FAIL', `the risk cannot be checked: ${cut}. Run pr-check again; if the list stays short, the owner looks at this PR`);
+  else if (!mark.risky && pathRisk) add('risk', 'FLAG', `the body says "Risk: no" but the paths are risky (${pathRisk}). The paths win: a mark can raise the risk, never lower it`);
+  else add('risk', 'pass', risk ? `risky: ${risk}` : 'not risky');
+
+  const senior = risk ? seniorReviewLine(pr, head, trusted) : null;
+  if (!senior) add('senior-review', 'n/a', 'not risky: one ordinary review is enough');
+  else add('senior-review', senior.status, `risky (${risk}): ${senior.note}`);
+
+  // A large or risky diff needs a strong reviewer. The whole scope verdict goes (its model is not the code reviewer's), and "Opus was out of usage" is not an Opus review.
+  const strongWhy = [strongReviewWhy(pr, files), declared].filter(Boolean).join('; ') || null;
+  const strong = senior?.status === 'pass' || reviewLines.some((l) => isStrongReview(l.replace(/scope[\s-]review(?:er)?\b[^;\n]*/gi, '')));
+  if (!strongWhy) add('review-model', 'n/a', `under ${RISKY_LINES} lines and not risky: a Sonnet review is enough`);
+  else add('review-model', strong ? 'pass' : 'FAIL', strong ? `large or risky (${strongWhy}) and an Opus review is named` : `large or risky (${strongWhy}) but no review line names Opus. Such a diff needs an Opus reviewer: run one on the final diff and name it ("Independent review: <reviewer>, Opus")`);
+
+  const rt = [...new Set([...files.filter((f) => RISKY_PATH.test(f)), ...redteamPaths(files)])];
+  if (!rt.length) add('red-team', 'n/a', 'no risky or red-team paths');
+  else add('red-team', 'FLAG', `matches ${rt.length} paths: check tenant, upload, token and public access by hand before the merge ask`);
 
   const base = pr?.baseRefName ? `"${pr.baseRefName}"` : 'the base branch';
   const open = ledger.openQuestions;
@@ -239,7 +262,9 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   }
 
   // Approval tier and auto-merge: tier and auto-merge only inform; review-of-latest FAILs when the head's signed review has findings (push a new commit to clear it).
-  const tier = tierOf(pr, files, approval);
+  const byPath = tierOf(pr, files, approval);
+  // A PR the body marks risky (row 5 has no path rule) is never routine.
+  const tier = risk && byPath.tier === 'routine' ? { tier: 'needs you', why: `risky: ${risk}` } : byPath;
   add('tier', 'n/a', `${tier.tier} (${tier.why})`);
   add('review-of-latest', clean ? 'pass' : review ? 'FAIL' : 'FLAG', clean ? `commit ${head.slice(0, 7)} reviewed clean (code + scope) by ${review.reviewer}` : review ? `commit ${head.slice(0, 7)} reviewed with findings or a scope failure` : head ? `no harness review of commit ${head.slice(0, 7)} yet` : 'head commit unknown');
   add('review-record', typed.status, typed.note);
@@ -250,11 +275,13 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   if (!approval.autoMerge) no.push('auto-merge is off for this project');
   if (harnessRepo) no.push("the harness's own repo is always the owner's call");
   if (tier.tier !== 'routine') no.push(`tier is needs-you: ${tier.why}`);
+  if (risk) no.push("risky: the hub merges after the owner's yes");
   if (!clean) no.push('latest commit has no clean review');
   if (!trusted.some((t) => String(t).toLowerCase() === String(pr?.author?.login ?? '').toLowerCase())) no.push('PR author is not the owner');
   if (pr?.isDraft) no.push('draft');
   if (pr?.mergeable !== 'MERGEABLE') no.push(`mergeable is ${String(pr?.mergeable ?? 'unknown').toLowerCase()}`);
   if (lines.find((l) => l.name === 'owner-questions')?.status !== 'pass') no.push('open owner questions');
+  if (lines.find((l) => l.name === 'red-team')?.status === 'FLAG') no.push('red-team flagged');
   if (!/^[0-9a-f]{40}$/i.test(head)) no.push('head commit unknown');
   const eligible = no.length === 0;
   add('auto-merge', eligible ? 'pass' : 'n/a', eligible ? `ELIGIBLE head=${head.toLowerCase()} (private base, routine, clean review of this commit)` : `needs the owner: ${no.join('; ')}`);
@@ -300,7 +327,8 @@ export function parsePrRef(ref, repoFlag) {
 
 /** The default fetcher: `gh pr view`, with -R always passed. Tests pass their own. */
 export function ghFetchPr({ repo, number }, gh = process.env.GH_BIN || 'gh') {
-  const r = spawnSync(gh, ['pr', 'view', String(number), '-R', repo, '--json', 'body,files,statusCheckRollup,state,baseRefName,additions,deletions,headRefOid,comments,mergeable,isDraft,title,url,number,changedFiles,author'], { encoding: 'utf8', timeout: 20_000 });
+  const fields = 'body,files,statusCheckRollup,state,baseRefName,additions,deletions,headRefOid,comments,mergeable,isDraft,title,url,number,changedFiles,author';
+  const r = spawnSync(gh, ['pr', 'view', String(number), '-R', repo, '--json', fields], { encoding: 'utf8', timeout: 20_000 });
   if (r.status !== 0) throw new Error(`gh pr view failed: ${(r.stderr || r.error?.message || '').split('\n')[0]}`);
   const pr = JSON.parse(r.stdout);
   // `gh pr view` lists at most 100 files and only a renamed file's new path; the REST list has every file and previous_filename.

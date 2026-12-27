@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluatePr, ghFetchPr, policyFor, repoFromRemote, checkState, publicBaseOf } from './cos-tools.mjs';
 import { loadRecord, writeBlock } from './review-record.mjs';
-import { MAX_TRIES, reviewClean, reviewMarker, reviewOfHead, riskOf, stewardMarker, stewardTries } from './pr-policy.mjs';
+import { MAX_TRIES, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, strongReviewWhy } from './pr-policy.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 const expandHome = (p) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p);
@@ -65,8 +65,8 @@ export function planPr(pr, opts) {
   }
   if (pending) return { action: 'wait', why: 'checks still running' };
   if (!review) {
-    const risk = riskOf(pr, files);
-    return { action: 'review', why: risk ? `no review of the latest commit; Opus (${risk})` : 'no review of the latest commit; Sonnet is enough', model: risk ? 'opus' : 'sonnet' };
+    const strong = strongReviewWhy(pr, files);
+    return { action: 'review', why: strong ? `no review of the latest commit; Opus (${strong})` : 'no review of the latest commit; Sonnet is enough', model: strong ? 'opus' : 'sonnet' };
   }
   if (ev.eligible) return { action: 'merge', why: `routine into private ${pr.baseRefName}, clean review of ${pr.headRefOid.slice(0, 7)}` };
   const fails = ev.lines.filter((l) => l.status === 'FAIL').map((l) => `${l.name}: ${l.note}`);

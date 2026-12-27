@@ -13,6 +13,7 @@ const HOOK = join(ROOT, 'walls.mjs');
 const { splitCommands, decide: decideRaw, main, realDeps, fromPowerShell } = await import(__u(HOOK));
 const { goLiveVerdict } = await import(__u(join(ROOT, 'ready.mjs')));
 const { loadRegistry } = await import(__u(join(ROOT, 'cos.mjs')));
+const { writeBlock } = await import(__u(join(ROOT, 'review-record.mjs')));
 const { parseOps } = await import(__u(join(ROOT, 'ops.mjs')));
 
 let tmp;
@@ -72,8 +73,8 @@ before(() => {
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 /** Runs the hook like Claude Code does. Returns the deny reason, or null when it lets the command through. */
-function hook(command, { cwd = repo, pr, stdin } = {}) {
-  const env = { ...process.env, GH_BIN: fakeGh, VERCEL_BIN: fakeVercel, HOME: tmp };
+function hook(command, { cwd = repo, pr, stdin, env: extra } = {}) {
+  const env = { ...process.env, GH_BIN: fakeGh, VERCEL_BIN: fakeVercel, HOME: tmp, ...extra };
   if (pr) {
     const file = join(tmp, `pr-${Math.random().toString(36).slice(2)}.json`);
     writeFileSync(file, JSON.stringify(pr));
@@ -238,8 +239,8 @@ describe('gh pr and gh repo', () => {
 describe('gh pr merge', () => {
   const run = (conclusion, status = 'COMPLETED') => ({ __typename: 'CheckRun', name: 'test', status, conclusion });
   const body = (questions = 'none', review = 'Independent review: pstack thermo-nuclear review subagent, Sonnet') =>
-    ['## Asked vs delivered', '> "fix the widget"', 'Delivered:', '- the widget', 'Not asked, suggested: none', `Open questions for the owner: ${questions}`, 'Scope review: pass (scope-review subagent, Sonnet)', '', review, '', '## Security audit', 'no findings', '', '## pstack checklist', '- [x] poteto-mode loaded', '- [x] Design: one small module', '- [x] deslop: removed two stray logs', '- [x] no-comments: deleted one comment', `- [x] ${review}`].join('\n');
-  const green = { state: 'OPEN', body: body(), files: [], statusCheckRollup: [run('SUCCESS'), run('SKIPPED')] };
+    ['Risk: no', '', '## Asked vs delivered', '> "fix the widget"', 'Delivered:', '- the widget', 'Not asked, suggested: none', `Open questions for the owner: ${questions}`, 'Scope review: pass (scope-review subagent, Sonnet)', '', review, '', '## Security audit', 'no findings', '', '## pstack checklist', '- [x] poteto-mode loaded', '- [x] Design: one small module', '- [x] deslop: removed two stray logs', '- [x] no-comments: deleted one comment', `- [x] ${review}`].join('\n');
+  const green = { state: 'OPEN', body: body(), files: [{ path: 'lib/format.mjs' }], statusCheckRollup: [run('SUCCESS'), run('SKIPPED')] };
 
   test('every check completed with a success: allowed', () => {
     allows(`gh pr merge 7 -R ${MINE} --squash`, { pr: green });
@@ -258,11 +259,32 @@ describe('gh pr merge', () => {
   test('green checks but no named reviewer is blocked', () => {
     blocks(`gh pr merge 7 -R ${MINE}`, { pr: { ...green, body: body('none', 'Review: none ran') } }, /reviewer: FAIL/);
   });
-  test('a risky diff reviewed by Sonnet only is blocked, naming the Opus fix (a past auth change had a Sonnet reviewer only)', () => {
-    const risky = { ...green, additions: 27, deletions: 1, files: [{ path: 'lib/auth-actions.ts' }] };
-    blocks(`gh pr merge 7 -R ${MINE}`, { pr: risky }, /review-model: FAIL - risky \(risky paths: lib\/auth-actions\.ts\).*Opus/);
-    blocks(`gh pr merge 7 -R ${MINE}`, { pr: { ...risky, additions: 327, files: [{ path: 'app/status/page.tsx' }] } }, /review-model: FAIL - risky \(328 changed lines\)/);
-    allows(`gh pr merge 7 -R ${MINE}`, { pr: { ...risky, body: body('none', 'Independent review: pstack thermo-nuclear review subagent, Opus') } });
+  test('a large diff reviewed by Sonnet only is blocked, naming the Opus fix (a past 328-line page had a Sonnet reviewer only)', () => {
+    const large = { ...green, additions: 327, deletions: 1, files: [{ path: 'app/status/page.tsx' }] };
+    blocks(`gh pr merge 7 -R ${MINE}`, { pr: large }, /review-model: FAIL - large or risky \(328 changed lines\).*Opus/);
+    allows(`gh pr merge 7 -R ${MINE}`, { pr: { ...large, body: body('none', 'Independent review: pstack thermo-nuclear review subagent, Opus') } });
+  });
+  describe('a risky diff', () => {
+    const head = 'c'.repeat(40);
+    const riskyBody = body().replace('Risk: no', 'Risk: yes (row 2)');
+    const risky = { ...green, headRefOid: head, additions: 27, deletions: 1, files: [{ path: 'lib/auth-actions.ts' }], body: riskyBody };
+    const record = (reviewer, verdict = 'pass') => writeBlock({ version: 1, commit: head, base: 'main', reviewer, covers: ['correctness', 'scope', 'security'], verdict, scope: 'pass', findings: [] });
+    const by = (login, text) => ({ author: { login }, body: text });
+    const both = (login = 'acme') => [by(login, record('opus-thermos')), by(login, record('opus-interrogate'))];
+    const merge = `gh pr merge 7 -R ${MINE} --squash`;
+    const onMain = { ...risky, baseRefName: 'main' };
+
+    test('is blocked until an Opus thermos and an Opus interrogate record pass the head commit (a past auth change had a Sonnet reviewer only)', () => {
+      blocks(merge, { pr: onMain }, /senior-review: FAIL - risky \(row 2 access: lib\/auth-actions\.ts.*no Opus thermos or interrogate record/);
+      blocks(merge, { pr: { ...onMain, comments: both().slice(0, 1) } }, /no Opus interrogate record/);
+      blocks(merge, { pr: { ...onMain, comments: [...both(), by('acme', record('opus', 'findings'))] } }, /senior-review: FAIL/);
+      blocks(merge, { pr: { ...onMain, comments: both('mallory') } }, /no Opus thermos or interrogate record/);
+      allows(merge, { pr: { ...onMain, comments: both() } });
+    });
+    test('a "Risk: no" in the body does not lower what the paths show, and a body with no "Risk:" line is blocked', () => {
+      blocks(merge, { pr: { ...risky, body: body() } }, /senior-review: FAIL - risky \(row 2 access/);
+      blocks(merge, { pr: { ...green, body: body().replace('Risk: no', '') } }, /risk: FAIL - no "Risk:" line/);
+    });
   });
   test('open owner questions block a merge into an undeclared (so public) base (two past public merges)', () => {
     blocks(`gh pr merge 7 -R ${MINE}`, { pr: { ...green, baseRefName: 'main', body: body('Who wins when both set the same switch?') } }, /owner-questions: FAIL - 1 open owner question/);

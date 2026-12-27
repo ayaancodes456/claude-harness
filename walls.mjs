@@ -4,8 +4,9 @@
 // are read like `sh -c`. On Windows a command name is read without case or a .exe ending (commandName).
 //   1. `git push` goes only to `origin` (a named remote, a URL, or the branch's default push remote).
 //   2. `gh pr ...` and `gh repo ...` name the repo (-R/--repo) and it is the owner/repo of the folder's origin.
-//   3. `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for risky
-//      diffs), Asked vs delivered with a scope pass, a Security audit line, and no open owner questions on a public base.
+//   3. `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for large or risky
+//      diffs), two Opus senior review records for a risky diff, Asked vs delivered with a scope pass, a Security audit
+//      line, and no open owner questions on a public base.
 //   4. `vercel` never creates a project (the owner does) and never goes to production without the owner's go-ahead
 //      (HARNESS_OWNER_GO_LIVE=1 on that one command, set by the hub after the owner says yes in chat). For a real-data
 //      project that is not live yet, the flag is accepted only when `cos.mjs ready <project>` passes; live projects are report only.

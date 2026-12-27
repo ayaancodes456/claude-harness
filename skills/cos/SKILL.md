@@ -65,6 +65,8 @@ with how long each has waited.
 
 ## On every /cos (and the first message of a hub session)
 
+The session-start hook runs `node H/cos.mjs coord`: live claims, open loops, worktrees and open PRs. Before you start any item, check that list. If the hook did not run, run the command by hand and tell the owner. Before a worker starts an item, run `node H/claim.mjs repo:item claude/branch`. Renew the claim before 12 hours. Add `released` when the item ends. A live claim blocks both the item and the branch.
+
 1. Run `node H/cos.mjs status`. Its lines are explained in reference.md,
    "Status details", which also covers a misfiled session (title about one
    project, `cwd` in another).
@@ -153,7 +155,9 @@ review of the deliverable itself (Opus for plans, hiring, money and people)
 beside the code review, repeated until it passes. Then run
 `node <H>/scope-check.mjs --pr <origin owner/repo>#<n>` (or `--file
 <report>` when there is no PR) and fix what it names. The PR body names the
-independent reviewer and model, and has a "Security audit" line and this
+independent reviewer and model, and has a "Security audit" line, a
+"Risk: no" or "Risk: yes (row N)" line
+(the six rows in `RULES.md`; set it before you build) and this
 checklist, every box ticked with real text (`pr-check` checks it). The reviewer
 also writes a review record (JSON; the shape is in <H>/skills/cos/reference.md,
 "Review record"): every finding cites a file and a line, at most 5 nits, and
@@ -240,7 +244,8 @@ A worker's note is its claim, not proof. Before telling the owner anything
 is done (code, doc, artifact, plan, email):
 
 1. Run `node H/cos.mjs pr-check <owner/repo#N>` (it also checks the pstack
-   checklist: five ticked items). With no PR, save the
+   checklist: five ticked items). A `senior-review` FAIL means two fresh
+   Opus reviews run first (reference.md, "Senior review"). With no PR, save the
    report to a scratchpad file and run `node H/scope-check.mjs --file <it>`.
    For a code PR, a subagent gets the PR, its section and the owner's words
    and returns pass/fail and what the diff holds beyond the section. Don't

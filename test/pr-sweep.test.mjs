@@ -16,7 +16,10 @@ import { join as keyJoin } from 'node:path';
 process.env.HARNESS_STEWARD_KEY_FILE = keyJoin(mkKeyDir(keyJoin(keyTmp(), 'steward-key-')), 'key');
 
 const H = 'c'.repeat(40);
-const BODY = `## Asked vs delivered
+const BODY = `Outcome: done.
+Risk: no
+
+## Asked vs delivered
 
 Asked:
 > "Fix the page."
@@ -85,6 +88,8 @@ describe('pr-check auto-merge line', () => {
     no(pr(), { harnessRepo: true }, /harness's own repo/);
     no(pr(), { approval: { autoMerge: false, routineMaxLines: 150, riskyPaths: [] } }, /auto-merge is off/);
     no(pr({ body: BODY.replace('Open questions for the owner:\n- none', 'Open questions for the owner:\n- Who wins?') }), {}, /open owner questions/);
+    no(pr({ files: [{ path: 'lib/token.ts' }] }), {}, /red-team flagged/);
+    no(pr({ files: [{ path: 'lib/apiKey.ts' }] }), {}, /red-team flagged/);
     no(pr({ body: BODY.replace('Security audit: no findings.', '') }), {}, /step fails/);
   });
   test('a review comment can stand in for the body reviewer line, with its model', () => {

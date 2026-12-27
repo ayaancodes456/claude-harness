@@ -141,7 +141,8 @@ its shape. Every reviewer prompt points here.
 
 Rules (`review-record.mjs` `parseReview` checks them):
 
-- Use exactly these keys. `reviewer` names a model (opus, sonnet, haiku, fable, gpt, codex, gemini).
+- Use exactly these keys. `reviewer` names a model (opus, sonnet, haiku).
+  A senior review uses `opus-thermos` or `opus-interrogate`.
 - `covers` lists all three areas: correctness, scope, security.
 - `verdict` is `pass` or `findings`. `scope` is `pass` or `fail`.
 - Every finding cites a file and a line (a relative path, line 1 or more).
@@ -205,6 +206,26 @@ is stopped by walls only until pr-check passes, so the steward prompt
 forbids it.
 Every other merge is the hub's, after the owner's yes.
 
+## Senior review
+
+Risky work (the six rows in `RULES.md`) gets two checks, by
+`H/skills/senior-review/SKILL.md`: check 1 on the card before the build,
+check 2 on the PR. Check 2 is two fresh Opus reviews, `pstack:thermos` and
+`pstack:interrogate`. Neither reviewer wrote the change. Each adds a review
+record of the head commit (reviewer `opus-thermos` or `opus-interrogate`).
+
+`pr-check` prints `risk` and `senior-review`. `senior-review` passes when both
+records of the head commit have the verdict `pass` and a scope pass. It fails
+when the head has a record with findings or a scope fail, or an invalid block.
+Only a new commit clears that. It reads records from the PR body, and from
+comments of the PR author or a trusted login. pr-check also fails the `risk`
+line when GitHub's list of changed files is missing or cut.
+
+A fail never ends in a hand-over: the builder fixes, and the newest commit
+gets both reviews again. Never ask the owner to merge a PR to get past a
+check: after pr-check passes and the owner's yes, the hub merges. A risky PR
+never auto-merges.
+
 ## Keeping the sidebar clean
 
 - File every worker you start into the sidebar group "Chief of Staff":
@@ -229,3 +250,7 @@ Every gate you draft or review ends with `{"name": "security audit", "run":
 The global rule lets any session message any other. Get the other session's
 `local_…` id from `mcp__ccd_session_mgmt__list_sessions` with
 `{"linked": true}`, then call `SendMessage` with `to` set to that id.
+
+## Shared queue ownership
+
+Claims are cooperative. Any local session can sign as any lane. Check the shared queue before editing or pushing.
