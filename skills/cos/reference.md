@@ -4,9 +4,11 @@ Rarely needed detail, loaded on demand from `SKILL.md` (`H` is the harness folde
 
 ## Hub handoff
 
-When the size hook warns, and at the end of each day's work, put anything
+When the size hook warns, at the end of each hub chat and at the end of each
+day's work, put anything
 the brief can't see (a decision, a promise to the owner) on the project's
-wiki page and write `H/reports/cos-handoff-<date>.md` with **In flight**
+wiki page and write `H/reports/cos-handoff-<date>.md` (in the main checkout;
+create `reports/` if it is missing) with **In flight**
 (session id, state), **Waiting on the owner**, **To check**, and **What the
 last hub learned**. Carry that last section forward from the previous
 handoff, add what's new, and drop lines that a tool now does for you.
@@ -100,8 +102,9 @@ Something new:
 
 ## Daily brief
 
-The scheduled task "Chief of Staff morning brief" runs on weekdays and
-writes `H/reports/cos-<date>.md`. It lists every request in
+A project profile can name its own brief job; Aker's is `aker-evening-brief`.
+The scheduled task "Chief of Staff morning brief", if installed, runs on weekdays
+and writes `H/reports/cos-<date>.md`. It lists every request in
 `wiki/topics/owner-requests.md` not marked done, oldest first, with how long
 each has waited, and every worker in flight with its session id, project, PR
 and next step, and the open decisions. If `H/wiki` exists, it also runs `node
@@ -247,9 +250,8 @@ Every gate you draft or review ends with `{"name": "security audit", "run":
 
 ## Sessions talk to each other
 
-The global rule lets any session message any other. Get the other session's
-`local_…` id from `mcp__ccd_session_mgmt__list_sessions` with
-`{"linked": true}`, then call `SendMessage` with `to` set to that id.
+Get another session's `local_…` id from `mcp__ccd_session_mgmt__list_sessions`
+with `{"linked": true}`, then call `SendMessage` with `to` set to that id.
 
 ## Shared queue ownership
 
