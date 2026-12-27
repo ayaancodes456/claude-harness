@@ -6,9 +6,9 @@
 //   --json                                   the result as JSON
 // It looks for the key shapes gate/leak-scan.mjs knows, a few more that only matter in source, and files that are
 // secrets by name (.env, private keys, the steward's signing key).
-// A file listed in .key-scan-allow is skipped, and every skipped file is named in the output. The list is read from git,
-// never from the folder: the staged copy for a commit, the pushed commit for a push, and the base for --range, so an entry
-// that a PR adds for itself does not hide that PR's own key from its reviewer. That file is a gate file (row 6).
+// A file listed in .key-scan-allow is skipped, and every skipped file is named in the output. The list is read from the
+// base, never from the change or the folder: HEAD for a commit, the commit the remote has for a push, and the merge base for
+// --range. So an entry that a change adds for itself does not hide that change's own key. That file is a gate file (row 6).
 // Exit 0 no findings, 1 findings, 2 could not run. The first line of output always starts "key-scan: "; the hooks treat
 // silence as "could not run". Output never holds any part of a secret: the place, the kind and the length only.
 // Limits: a key shape it does not know, a key split across lines, the message of a tag, a commit message at commit
@@ -164,7 +164,7 @@ export function render({ findings, skipped, skippedIn, folders = [], allowChange
   }
   for (const f of skippedIn) lines.push(`  skipped by .key-scan-allow: ${f}`);
   for (const f of folders) lines.push(`  note: .key-scan-allow lists a folder (${f}). Folders are not read: list each file.`);
-  if (allowChanged) lines.push('  note: this change edits .key-scan-allow. A PR review reads the list from the base, so a new entry is seen there.');
+  if (allowChanged) lines.push('  note: this change edits .key-scan-allow. The list is read from the base, so a new entry in this change does not count.');
   return lines.join('\n');
 }
 
@@ -176,7 +176,7 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
   if (top.status !== 0) { err(`key-scan: could not run: ${cwd} is not a git folder`); return 2; }
   const root = top.stdout.trim();
   const fail = (r) => { err(`key-scan: could not run: ${(r.stderr || r.error?.message || 'git failed').trim().split('\n')[0]}`); return 2; };
-  const jobs = []; // each: the git reads to make, and where its skip list comes from
+  const jobs = []; // each: the git reads to make, and the base commits its skip list comes from
   let what;
   if (ri >= 0) {
     const m = /^(.+?)\.{2,3}(.+)$/.exec(argv[ri + 1] ?? '');
@@ -184,7 +184,7 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
     const base = git(root, ['merge-base', m[1], m[2]]);
     if (base.status !== 0 || !base.stdout.trim()) return fail(base.status !== 0 ? base : { stderr: `no common commit for ${m[1]} and ${m[2]}` });
     // Each commit on its own (a key added and then removed is still in the history), and the branch as a whole.
-    jobs.push({ runs: [...logRuns([`${m[1]}..${m[2]}`]), ...diffRuns([`${m[1]}...${m[2]}`])], allowFrom: `${base.stdout.trim()}:.key-scan-allow` });
+    jobs.push({ runs: [...logRuns([`${m[1]}..${m[2]}`]), ...diffRuns([`${m[1]}...${m[2]}`])], bases: [base.stdout.trim()] });
     what = `${m[1]}..${m[2]}`;
   } else if (argv.includes('--push')) {
     // git's pre-push lines: "<local ref> <local sha> <remote ref> <remote sha>". The local ref can hold spaces, so read from the right.
@@ -198,18 +198,23 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
       if (/^0+$/.test(local)) continue; // a delete pushes no commit
       if (git(root, ['cat-file', '-e', `${local}^{commit}`]).status !== 0) { err('key-scan: could not run: a pushed tag or ref does not point at a commit, so it cannot be scanned'); return 2; }
       count++;
-      // A branch the remote has: its new commits. A new branch: every commit this remote does not have yet.
+      // A branch the remote has: its new commits, on the remote's commit. A new branch: every commit this remote does not
+      // have yet, on the remote commits it starts from (none for a history the remote has nothing of).
       const known = !/^0+$/.test(remote) && git(root, ['cat-file', '-e', `${remote}^{commit}`]).status === 0;
-      const runs = known ? [...logRuns([`${remote}..${local}`]), ...diffRuns([`${remote}...${local}`])] : logRuns([local, '--not', remotes]);
-      jobs.push({ runs, allowFrom: `${local}:.key-scan-allow` });
+      if (known) jobs.push({ runs: [...logRuns([`${remote}..${local}`]), ...diffRuns([`${remote}...${local}`])], bases: [remote] });
+      else {
+        const edge = git(root, ['rev-list', '--boundary', local, '--not', remotes]);
+        if (edge.status !== 0) return fail(edge);
+        jobs.push({ runs: logRuns([local, '--not', remotes]), bases: edge.stdout.split('\n').filter((l) => l.startsWith('-')).map((l) => l.slice(1)) });
+      }
     }
     what = `the ${count} branch(es) being pushed`;
   } else if (hi >= 0) {
     const n = /^\d+$/.test(argv[hi + 1] ?? '') ? argv[hi + 1] : null;
-    jobs.push({ runs: logRuns(n ? ['-n', n] : ['--all']), allowFrom: 'HEAD:.key-scan-allow' });
+    jobs.push({ runs: logRuns(n ? ['-n', n] : ['--all']), bases: ['HEAD'] });
     what = n ? `the last ${n} commit(s)` : 'every commit on every branch';
   } else {
-    jobs.push({ runs: diffRuns(['--cached']), allowFrom: ':.key-scan-allow' });
+    jobs.push({ runs: diffRuns(['--cached']), bases: ['HEAD'] });
     what = 'the staged changes';
   }
   const result = { findings: [], skipped: 0, skippedIn: [], folders: [], allowChanged: false };
@@ -225,9 +230,11 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
       else if (args.includes(MESSAGES)) { for (const l of messageLines(r.stdout)) lines.push(l); }
       else for (const l of addedLines(r.stdout)) lines.push(l);
     }
-    // The list comes from git (the staged copy, the pushed commit or the base), never from the folder: an untracked list would be in no commit.
-    const listed = git(root, ['show', job.allowFrom]);
-    const entries = listed.status === 0 ? readAllow(listed.stdout) : [];
+    // The list comes from the base commits, never from the change or the folder. A base without the file lists nothing.
+    const entries = [...new Set(job.bases.flatMap((rev) => {
+      const listed = git(root, ['show', `${rev}:.key-scan-allow`]);
+      return listed.status === 0 ? readAllow(listed.stdout) : [];
+    }))];
     const scanned = scanCommit(lines, names, entries);
     // A range is read twice (each commit, then as a whole): a line both readings found is listed once, with its commit.
     const place = (w) => w.replace(/^[0-9a-f]{7} /, '');

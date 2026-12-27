@@ -142,24 +142,26 @@ describe('key-scan on a real repo', () => {
     assert.ok(!bad.text.includes(STRIPE.slice(0, 12)), 'no part of the secret is printed');
     assert.ok(!run(dir, ['--json']).text.includes(STRIPE.slice(0, 12)), 'nor in the JSON');
   });
-  test('the allow list is read from git, never from the folder: an untracked list hides nothing', () => {
+  test('the allow list is read from HEAD, never from the staged change or the folder', () => {
     const dir = newRepo('allow');
     writeFileSync(join(dir, 'pay.js'), `const k = "${STRIPE}";\n`);
     git(dir, 'add', 'pay.js');
-    writeFileSync(join(dir, '.key-scan-allow'), 'pay.js\n');
+    writeFileSync(join(dir, '.key-scan-allow'), 'pay.js\nmy sample.txt\n');
     assert.equal(run(dir).code, 1, 'the list is in the folder but not staged, so it is in no commit');
 
     git(dir, 'add', '.key-scan-allow');
     const staged = run(dir);
-    assert.equal(staged.code, 0);
-    assert.match(staged.text, /^key-scan: no findings, but 1 match\(es\) were skipped/);
-    assert.match(staged.text, /skipped by \.key-scan-allow: pay\.js \(1\)/);
-    assert.match(staged.text, /this change edits \.key-scan-allow/);
+    assert.equal(staged.code, 1, 'an entry the commit adds does not hide the key it brings');
+    assert.match(staged.text, /^ {2}note: this change edits \.key-scan-allow\. The list is read from the base, so a new entry in this change does not count\.$/m);
 
+    git(dir, 'rm', '-q', '--cached', 'pay.js');
+    assert.equal(git(dir, 'commit', '-q', '--no-verify', '-m', 'allow list').status, 0);
     writeFileSync(join(dir, 'my sample.txt'), `k=${STRIPE}\n`);
-    writeFileSync(join(dir, '.key-scan-allow'), 'pay.js\nmy sample.txt\n');
-    git(dir, 'add', '-A');
-    assert.match(run(dir).text, /skipped by \.key-scan-allow: my sample\.txt \(1\)/, 'a listed path can hold a space');
+    git(dir, 'add', 'pay.js', 'my sample.txt');
+    const later = run(dir);
+    assert.equal(later.code, 0, 'an entry in HEAD counts');
+    assert.match(later.text, /skipped by \.key-scan-allow: my sample\.txt \(1\)/, 'a listed path can hold a space');
+    assert.match(later.text, /skipped by \.key-scan-allow: pay\.js \(1\)/);
   });
   test('a line typed into a merge commit, a key in a commit message or a file name, and a file moved off the skip list are found', () => {
     const dir = newRepo('merge-own');
@@ -328,6 +330,26 @@ describe('key-scan on a real repo', () => {
     assert.equal(run(dir, ['--push'], `refs/heads/task/y ${tip} refs/heads/task/y ${zero}\n`).code, 1, 'a branch the remote does not have yet');
     assert.equal(run(dir, ['--push'], `(delete) ${zero} refs/heads/old ${base}\n`).code, 0, 'deleting a remote branch pushes no commit');
     assert.equal(run(dir, ['--push'], '').code, 0);
+  });
+  test('--push reads the allow list from what the remote has, so an entry the push adds does not count', () => {
+    const dir = newRepo('push-allow');
+    const zero = '0'.repeat(40);
+    const first = sha(dir);
+    writeFileSync(join(dir, '.key-scan-allow'), 'k.js\n');
+    commitAll(dir, 'allow k.js');
+    const listed = sha(dir);
+    git(dir, 'switch', '-q', '-c', 'task/z');
+    writeFileSync(join(dir, 'k.js'), `const t = "${GH_OAUTH}";\n`);
+    commitAll(dir, 'sample');
+    const push = (remote) => run(dir, ['--push'], `refs/heads/task/z ${sha(dir)} refs/heads/task/z ${remote}\n`);
+    assert.equal(push(listed).code, 0, 'the remote commit has the entry');
+    const own = push(first);
+    assert.equal(own.code, 1, 'the entry is in the pushed commits');
+    assert.match(own.text, /a new entry in this change does not count/);
+    git(dir, 'update-ref', 'refs/remotes/origin/main', listed);
+    assert.equal(push(zero).code, 0, 'a new branch: the list of the remote commit it starts from counts');
+    git(dir, 'update-ref', 'refs/remotes/origin/main', first);
+    assert.equal(push(zero).code, 1, 'a new branch whose own commits add the entry');
   });
   test('could not run is exit 2, never a pass, and every result starts with "key-scan: "', () => {
     const plain = join(tmp, 'plain');
