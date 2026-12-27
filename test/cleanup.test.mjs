@@ -74,9 +74,11 @@ before(() => {
 
   home = join(tmp, 'home');
   for (const dir of ['drafts', 'status', 'reports']) mkdirSync(join(home, dir), { recursive: true });
-  file(join(home, 'board.md'), 'see drafts/named.md', 90);
+  file(join(home, 'board.md'), 'see drafts/named.md, [plan](drafts/my%20plan.md) and drafts/Q1-PLAN.md', 90);
   file(join(home, 'drafts', 'old.md'), 'old', 30);
   file(join(home, 'drafts', 'named.md'), 'named', 30);
+  file(join(home, 'drafts', 'my plan.md'), 'linked', 30);
+  file(join(home, 'drafts', 'Q1-Plan.md'), 'other capitals', 30);
   file(join(home, 'drafts', 'new.md'), 'new', 2);
   file(join(home, 'status', 'old.md'), 'old status', 30);
   file(join(home, 'reports', 'old.md'), 'old report', 30);
@@ -165,7 +167,8 @@ describe('cleanup', () => {
     assert.match(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout, /held +\w+ \[held\]/);
     assert.equal(readFileSync(join(archive, 'old.md'), 'utf8'), 'earlier');
     assert.equal(readFileSync(join(archive, 'old-2.md'), 'utf8'), 'old');
-    assert.ok(existsSync(join(home, 'drafts', 'named.md')) && existsSync(join(home, 'reports', 'old.md')));
+    for (const named of ['named.md', 'my plan.md', 'Q1-Plan.md']) assert.ok(existsSync(join(home, 'drafts', named)), named);
+    assert.ok(existsSync(join(home, 'reports', 'old.md')));
     assert.deepEqual(readdirSync(aside).sort(), ['docker-secrets-engine.stale-20260101', 'run.broken-20260101b', 'run.stale-20260101', 'run.stale-20260101-2']);
     assert.ok(existsSync(join(aside, 'run.stale-20260101-2', 'engine.sock')));
     assert.deepEqual(readdirSync(join(appData, 'Docker')).sort(), ['run', 'run.stale-new', 'wsl']);

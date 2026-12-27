@@ -156,16 +156,25 @@ const readOr = (file, fallback) => {
   }
 };
 
-/** Files in drafts/ and status/ unchanged for `days` days that no living file names. */
+// A link names a file in URL form (my%20plan.md). A malformed sequence stays as it is.
+const decodeLinks = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (m) => {
+  try {
+    return decodeURIComponent(m);
+  } catch {
+    return m;
+  }
+});
+
+/** Files in drafts/ and status/ unchanged for `days` days that no living file names, in any capitals. */
 function oldHomeFiles(home, { now, days }) {
-  const living = LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n');
+  const living = decodeLinks(LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n')).toLowerCase();
   return AGED_DIRS.flatMap((dir) => {
     let entries = [];
     try {
       entries = readdirSync(join(home, dir), { withFileTypes: true });
     } catch {}
     return entries.flatMap((e) => {
-      if (!e.isFile() || living.includes(e.name)) return [];
+      if (!e.isFile() || living.includes(e.name.toLowerCase())) return [];
       const age = (now - statSync(join(home, dir, e.name)).mtimeMs) / DAY_MS;
       return age >= days ? [{ home, path: join(home, dir, e.name), ageDays: Math.floor(age) }] : [];
     });
