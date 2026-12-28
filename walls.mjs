@@ -1044,11 +1044,21 @@ const limitReason = (what, project) =>
     : `\`${what}\` is not allowed in ${project.name}: ${LIMITS} ${LIMIT_RULE}`;
 
 // What the walk of one command line has seen, for the steward rule: each folder it entered (null for one it can't read),
-// each text it read, the first command that can change a later target unseen, and the first that can change git config.
+// each text it read, the first command that can change a later target unseen, the first that can change git config, and
+// the git facts read for each folder, so that each folder costs its git calls once per line.
 let lineFolders = [];
 let lineTexts = [];
 let lineBlind = null;
 let lineConfig = null;
+let lineGit = new Map();
+const gitOnce = (deps, read, folder) => {
+  const key = `${read} ${folder}`;
+  if (!lineGit.has(key)) lineGit.set(key, deps[read](folder));
+  return lineGit.get(key);
+};
+// The most folders the steward rule reads on one line. Each costs two git calls, and a hook killed at its timeout lets
+// the command run.
+const MAX_FOLDERS = 20;
 
 // Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
 const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
@@ -1083,7 +1093,7 @@ const reText = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** owner/name of each repo of a limited project (its checkouts' origins when it lists none), and its folders as text. */
 function projectNames(p, deps) {
-  const repos = (p.repos?.length ? p.repos : (p.checkouts ?? []).map((c) => deps.originUrl(c))).map(repoOf).filter(Boolean);
+  const repos = (p.repos?.length ? p.repos : (p.checkouts ?? []).map((c) => gitOnce(deps, 'originUrl', c))).map(repoOf).filter(Boolean);
   const home = flatPath(homeDir());
   const folders = (p.checkouts ?? []).map(flatPath).filter(Boolean).flatMap((f) => (f.startsWith(`${home}/`) ? [f, ...['~', '$home', '${home}'].map((h) => h + f.slice(home.length))] : [f]));
   return { repos, folders };
@@ -1107,7 +1117,9 @@ function stewardTarget(dir, deps, blind = null, named = []) {
   const limited = projects.filter((p) => p.stewardLimits);
   if (!limited.length) return null;
   const folders = [...new Set([...lineFolders, dir])];
-  const known = folders.filter((f) => f !== null).map((f) => ({ dirs: [f, deps.mainCheckout(f)].filter(Boolean), origin: repoOf(deps.originUrl(f)) }));
+  const paths = folders.filter((f) => f !== null);
+  const many = paths.length > MAX_FOLDERS;
+  const known = many ? [] : paths.map((f) => ({ dirs: [f, gitOnce(deps, 'mainCheckout', f)].filter(Boolean), origin: repoOf(gitOnce(deps, 'originUrl', f)) }));
   const text = lineTexts.join('\n');
   const texts = [text, unescaped(text)].flatMap((t) => [flatText(t, '/'), flatText(t, '')]);
   const names = limited.map((p) => ({ p, ...projectNames(p, deps) }));
@@ -1123,10 +1135,11 @@ function stewardTarget(dir, deps, blind = null, named = []) {
     ? null
     : (blind ??
       lineBlind ??
+      (many ? `the line enters more than ${MAX_FOLDERS} folders` : null) ??
       (folders.includes(null) ? 'a folder named by a variable, a command or `cd -`' : null) ??
       (/env:|setenvironmentvariable/i.test(text) ? 'a PowerShell env: write' : null) ??
       (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null) ??
-      (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(deps.originUrl(dir))) ? 'a repo that a limited project with no repos listed may own' : null));
+      (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(gitOnce(deps, 'originUrl', dir))) ? 'a repo that a limited project with no repos listed may own' : null));
   if (!hit.length && !why) return null;
   const ps = hit.length ? hit : limited;
   return { name: ps.map((p) => p.name).join(' or '), stewardLimits: { post: ps.every((p) => p.stewardLimits.post) }, blind: why };
@@ -2153,6 +2166,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineTexts = [];
     lineBlind = null;
     lineConfig = null;
+    lineGit = new Map();
   }
   lineTexts.push(command);
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and

@@ -2285,6 +2285,16 @@ describe('steward limits', () => {
     assert.doesNotMatch(unknown, /not allowed in Aker/);
   });
 
+  test('a line that enters more than 20 folders is refused as unknown, and each folder costs its git calls once', () => {
+    const cds = (n) => Array.from({ length: n }, (_, i) => `cd /t${i}`).join('; ');
+    assert.match(why(`${cds(21)}; gh pr ready 2 -R acme/tool`, '/tool') ?? 'allowed', /cannot tell the target.*more than 20 folders/);
+    const calls = [];
+    const base = deps();
+    const counted = { ...base, originUrl: (dir) => (calls.push(`origin ${dir}`), base.originUrl(dir)), mainCheckout: (dir) => (calls.push(`main ${dir}`), null) };
+    assert.equal(why(`${cds(18)}; cd /tool; gh pr ready 2 -R acme/tool; gh pr comment 2 -R acme/tool -b hi`, '/tool', counted), null);
+    for (let i = 0; i < 18; i++) assert.equal(calls.filter((c) => c.endsWith(`t${i}`)).length, 2, `t${i}`);
+  });
+
   test('a configured + refspec, an unknown folder and a named repo from another folder are refused too', () => {
     assert.match(why('git push origin', '/aker', deps({ configured: ['+refs/heads/task:refs/heads/task'] })), LIMIT);
     assert.match(why('cd $X && git push -f origin task'), LIMIT);
