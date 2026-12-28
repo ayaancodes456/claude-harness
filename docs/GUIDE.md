@@ -330,3 +330,116 @@ After steps 1 and 2, you can steer sessions from your phone. After step 7, work 
 - It ignores a slot that a run holds too long, so one hung run cannot block every gate.
 - The `test-runner` agent runs every command through it.
 
+## 3. The Aker gate
+
+The gate lives in the harness, never in the Aker repo. It exists only on PR #2: `gates/aker-ai-platform.json`.
+
+### Before the steps
+
+- "prepare" works out the base result once per base commit.
+- The base is the merge-base of your branch and `origin/main`.
+- It caches the result in `~/.claude/harness-gate/aker-ai-platform`.
+- Workers must not edit tests to get through the gate.
+- Tries: 5.
+
+### The six steps
+
+1. **Backend tests.** pytest in Docker, with no network and read-only mounts. Pass: the branch adds no failing test id that the base lacks. A new failure that passes on a shard rerun counts as flaky.
+2. **Frontend lint.** `corepack pnpm install --frozen-lockfile`, then `pnpm lint`. Pass: exit code 0.
+3. **Frontend build.** `pnpm build`. Pass: exit code 0.
+4. **Frontend leak scan.** `gate/leak-scan.mjs` on `frontend/.next/static`. Pass: no key shapes.
+5. **Security audit.** Headless Claude Code on the diff, on Opus, 600 s. Pass: no confirmed finding at high or above.
+6. **pstack evidence.** Pass: deslop and no-comments ran on the current tree.
+
+### Hole 1: golden tests skip quietly
+
+- Today, when `NOI_GOLDEN_DIR` names a folder, the gate mounts it read-only at `/golden`.
+- Otherwise the gate prints one line and goes on. The test file skips too.
+- You ran the `setx` line on 2026-12-28, and it worked.
+- Only new processes see the value. Fully quit and reopen the Claude app.
+- The test wants `yardi-upload/`, `rose-finals/`, `rose-prelims/` and `aker-workbooks/`.
+- `~/Desktop/aker-work/noi-variance/inputs` has all four. Observation: only the names were checked.
+
+The line, for PowerShell:
+
+```powershell
+setx NOI_GOLDEN_DIR "$env:USERPROFILE\Desktop\aker-work\noi-variance\inputs"
+```
+
+**Requested for PR #2, not built yet:**
+
+- A missing or empty golden folder fails the gate.
+- The folder stays read-only with no network.
+- The data never goes into git or logs.
+
+### Hole 2: the masked-id gap
+
+- `gates/pytest-compare.mjs` swaps a date inside `[...]` for `<time>`.
+- Two cases of one test that differ only in a date then get the same id.
+- The second one gets " (case 2)" by position, not by name.
+
+Example:
+
+- On `main`, case `[2026-09-30]` fails and case `[2026-10-31]` passes.
+- Your branch fixes the first and breaks the second.
+- The gate counts 0 new failures, so the backend tests pass.
+
+Fix idea, not built:
+
+- Keep the raw ids beside the stable ones.
+- Fail when the set of raw ids under one stable id gains a member.
+
+Your yes to fix it, with a test, was sent to the harness session. That session's auto mode blocked this edit once before. If it blocks again, you may need to type the yes there.
+
+## 4. The starter and your harness
+
+The starter is [RishabhSFI/claude-harness-starter](https://github.com/RishabhSFI/claude-harness-starter), your `upstream` remote.
+
+- Fork point: `0e98493`.
+- `upstream/main`: `3ad8379`, Dec 25.
+- Your `main`: `14b4dfe`, Dec 27.
+
+### The HTML file
+
+No HTML file was found in the starter or linked from it. The search covered every file, the history, branches, tags, releases and GitHub Pages. You said the repository covers it.
+
+### The 5 newer starter commits
+
+All five are in PR #2. None is in your `main`.
+
+- `2e0e4b6` (Dec 16): `coord.mjs` lists live claims, open loops, worktrees and open PRs.
+- `971a30f` (Dec 16): small fixes to `coord.mjs`.
+- `a5f9a16` (Dec 16): `pr-check` accepts Gemini Pro as the strong reviewer of a risky diff.
+- `8086996` (Dec 18): a `pr-check` "red-team" line flags risky paths. This harness ships no red-team skill.
+- `3ad8379` (Dec 25): claims across agent tools, a key scan with three git hooks, senior review, a Codex fallback, and queue and risk-rule changes.
+
+PR #2 keeps Claude Code only. Senior review becomes two fresh Opus reviews: thermos and interrogate.
+
+### What differs
+
+In all three: hub, gate, security audit, scope review and wiki. Your wiki breaks from a worktree on `main`.
+
+In your `main`, not in the starter:
+
+- Walls reads PowerShell too.
+- Deny rules (`permissions.mjs`).
+- A Windows command runner (`run.mjs`).
+- Required CI checks and typed review records.
+- The `aker-verify` skill.
+
+Only in your PR #2:
+
+- The Aker gate, and an Aker profile with the `/aker-cos` alias.
+- Steward limits on Aker, and trusted logins.
+- Cleanup, Docker health and `docker-unstick.ps1`.
+- The Windows desktop path in `limits.mjs`.
+
+In the starter, not in your `main`:
+
+- Coord and claims. **PR #2** brings them in.
+- Key scan with git hooks. **PR #2** brings it in, opt-in.
+- Senior review and the red-team line. **PR #2** brings in Claude-only versions.
+- Codex fallback and the Roblox skill. **PR #2** drops them.
+
+Observation: the starter assumes a Mac. Most of your own changes are Windows fixes.
+
