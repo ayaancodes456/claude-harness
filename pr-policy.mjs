@@ -32,7 +32,7 @@ const signed = (a, key) => createHmac('sha256', key).update(`review|${a.commit}|
 // leak a secret, go public, or weaken the checks. Size is not part of it. A risky PR needs a senior review: two fresh
 // Opus reviews (skills/senior-review/SKILL.md). Row 5 (public on merge) has no path rule: the PR body's "Risk:" line carries it.
 // The path words are a backstop. The builder's "Risk:" line can raise the risk and can never lower what a path shows.
-const GATE_CODE = 'walls|pr-policy|cos-tools|cos|scope-check|pr-sweep|qa-gate|leak-scan|key-scan|security-audit|until-ready|fingerprint|ready|coord|claim|review-record|make-starter|starter-update';
+const GATE_CODE = 'walls|pr-policy|cos-tools|cos|scope-check|pr-sweep|qa-gate|leak-scan|key-scan|security-audit|until-ready|fingerprint|ready|coord|claim|review-record|make-starter|starter-update|required-checks|run';
 // Row 6: the gate's own code and its tests (everything under a gate/ folder), the per-project gates (gates/), the project registry the gate reads,
 // CI and hook settings, commit hooks, the key scan's allow list, and the rule files the agents and reviewers follow.
 export const GATE_PATH = new RegExp(
@@ -41,7 +41,7 @@ export const GATE_PATH = new RegExp(
   'i',
 );
 // The harness tools that remove worktrees or move folders aside: rows 3 and 6. They stay out of GATE_PATH, which rows 1 to 3 skip.
-const FOLDER_TOOLS = /(^|\/)(test\/)?cleanup(\.test)?\.mjs$|(^|\/)tools\/docker-unstick\.ps1$/i;
+const FOLDER_TOOLS = /(^|\/)(test\/)?cleanup(\.test)?\.mjs$|(^|\/)(test\/cos-)?worktrees(\.test)?\.mjs$|(^|\/)tools\/docker-unstick\.ps1$/i;
 export const RISK_ROWS = Object.freeze([
   [1, 'money', /payment|billing|stripe|invoice|payout|refund|accounting|money|wallet|payroll|settlement|pricing|robux|receipt|storeids?|game-?pass|dev-?product|checkout|subscription/i],
   [2, 'access', /auth|login|passw|session|jwt|cookie|middleware|(?<![a-z])rls(?![a-z])|polic|permission|sign-?in|sign-?up|2fa|two-?factor|totp|(?<![a-z])mfa(?![a-z])|(?<![a-z])roles?(?![a-z])|rbac|(?<![a-z])admin/i],

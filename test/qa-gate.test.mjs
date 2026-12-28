@@ -136,6 +136,17 @@ describe('gate loop convergence', () => {
     assert.match(stop(sid), GIVE_UP);
   });
 
+  test('two Aker reports that list the same 30 ids but count other new ids are not a repeat', () => {
+    const sid = session();
+    const aker = (n) => [...Array.from({ length: 30 }, (_, i) => `FAILED tests/test_a.py::test_${i}`), `... and ${n - 30} more`, `Failing test ids: base 5, head ${n + 5}, new ${n}, fixed 0.`].join('\n');
+    output(aker(40));
+    stop(sid);
+    output(aker(35));
+    assert.doesNotMatch(stop(sid), GIVE_UP);
+    output(aker(35));
+    assert.match(stop(sid), GIVE_UP);
+  });
+
   test('cargo-style passing summaries are not the failure', () => {
     const sid = session();
     output('test result: ok. 5 passed; 0 failed\nerror[E0308]: mismatched types\n');

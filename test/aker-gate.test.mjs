@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadGate } from '../gate/gate-config.mjs';
 import { failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from '../gates/pytest-compare.mjs';
 import { posixShell } from '../run.mjs';
 
@@ -118,8 +119,10 @@ test('a flake prints its id and does not count as new', () => {
   assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failing test ids: base 0, head 1, new 0, fixed 0.']);
 });
 
-test('golden tests get the NOI_GOLDEN_DIR folder read-only, or the gate says why they skip', (t) => {
-  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-golden-')));
+// An Aker repo whose base is its own HEAD, and a docker that builds nothing. Each `docker run` logs its arguments and
+// prints the pytest lines that FAKE_PYTEST holds for the base tree, the head tree, or a rerun of shards (none by default).
+function akerRepo(t, prefix) {
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const repo = join(tmp, 'repo');
   mkdirSync(join(repo, 'backend'), { recursive: true });
@@ -131,21 +134,33 @@ test('golden tests get the NOI_GOLDEN_DIR folder read-only, or the gate says why
   git('add', '.');
   git('commit', '-qm', 'base');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  // A docker that builds nothing and runs no test. It logs the arguments of each run.
   const runs = join(tmp, 'runs.jsonl');
   mkdirSync(join(tmp, 'bin'));
   writeFileSync(join(tmp, 'bin', 'docker'), `#!/usr/bin/env node
 const args = process.argv.slice(2);
-if (args[0] === 'run') require('node:fs').appendFileSync(${JSON.stringify(runs)}, JSON.stringify(args) + '\\n');
-else console.log('sha256:image');
+if (args[0] === 'run') {
+  require('node:fs').appendFileSync(${JSON.stringify(runs)}, JSON.stringify(args) + '\\n');
+  const fake = JSON.parse(process.env.FAKE_PYTEST || '{}');
+  const lines = args.some((a) => a.includes('aker-base-')) ? fake.base : args.indexOf('pytest') < args.length - 1 ? fake.rerun : fake.head;
+  console.log((lines || []).join('\\n'));
+} else console.log('sha256:image');
 `, { mode: 0o755 });
-  const gate = (golden) => {
+  const gate = (env = {}) => {
     rmSync(runs, { force: true });
-    const env = { ...withoutPath(), PATH: `${join(tmp, 'bin')}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH}`, HARNESS_GATE_CACHE: join(tmp, 'cache') };
-    if (golden) env.NOI_GOLDEN_DIR = golden;
-    const r = spawnSync(process.execPath, [GATE, 'pytest'], { cwd: repo, env, encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    return { out: r.stdout, runs: readFileSync(runs, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+    const r = spawnSync(process.execPath, [GATE, 'pytest'], { cwd: repo, env: { ...withoutPath(), PATH: `${join(tmp, 'bin')}${delimiter}${process.env.PATH}`, HARNESS_GATE_CACHE: join(tmp, 'cache'), ...env }, encoding: 'utf8' });
+    return { status: r.status, out: r.stdout, err: r.stderr, runs: readFileSync(runs, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+  };
+  return { tmp, gate };
+}
+// The shard numbers after the container script's "pytest" argument: none for a run of every shard.
+const shardArgs = (args) => args.slice(args.indexOf('pytest') + 1);
+
+test('golden tests get the NOI_GOLDEN_DIR folder read-only, or the gate says why they skip', (t) => {
+  const { tmp, gate: run } = akerRepo(t, 'aker-golden-');
+  const gate = (golden) => {
+    const r = run(golden ? { NOI_GOLDEN_DIR: golden } : {});
+    assert.equal(r.status, 0, r.out + r.err);
+    return r;
   };
   const golden = join(tmp, 'golden');
   mkdirSync(golden);
@@ -161,6 +176,27 @@ else console.log('sha256:image');
   assert.equal(off.runs.length, 2, 'the base result with golden tests is not the one without');
   for (const args of off.runs) assert.ok(!args.some((a) => a.includes('target=/golden') || a.startsWith('NOI_GOLDEN_DIR=')), args.join(' '));
   assert.match(gate(join(tmp, 'missing')).out, /^Golden tests skip: NOI_GOLDEN_DIR \(.+missing\) is not a folder\.$/m);
+});
+
+test('pytest runs again only the shards of new failures: one that comes back fails the gate, one that passes is a flake', (t) => {
+  const { gate } = akerRepo(t, 'aker-rerun-');
+  const head = ['shard 1 tests/test_a.py', 'shard 2 tests/test_b.py', 'shard 3 tests/test_c.py', 'FAILED tests/test_a.py::test_flaky - x', 'FAILED tests/test_b.py::test_broke - x', 'FAILED tests/test_c.py::test_old - x'];
+  const fake = (rerun) => ({ FAKE_PYTEST: JSON.stringify({ base: ['FAILED tests/test_c.py::test_old - x'], head, rerun }) });
+  const broke = gate(fake(['FAILED tests/test_b.py::test_broke - x']));
+  assert.equal(broke.status, 1, broke.out + broke.err);
+  assert.deepEqual(broke.runs.map(shardArgs), [[], [], ['1', '2']], 'the base, the head, then shards 1 and 2 again');
+  assert.match(broke.out, /^FAILED tests\/test_b\.py::test_broke\nFlaky, passed on the rerun: tests\/test_a\.py::test_flaky\nFailing test ids: base 1, head 3, new 1, fixed 0\.$/m);
+  const flaky = gate(fake([]));
+  assert.equal(flaky.status, 0, flaky.out + flaky.err);
+  assert.match(flaky.out, /Failing test ids: base 1, head 3, new 0, fixed 0\./);
+});
+
+test('pytest runs nothing again when no new failure has a shard, and the failure counts', (t) => {
+  const { gate } = akerRepo(t, 'aker-noshard-');
+  const r = gate({ FAKE_PYTEST: JSON.stringify({ head: ['shard 1 tests/test_a.py', 'ERROR tests/test_c.py - collection failed'] }) });
+  assert.equal(r.status, 1, r.out + r.err);
+  assert.equal(r.runs.length, 2, 'the base and the head, and no rerun of every shard');
+  assert.match(r.out, /^FAILED tests\/test_c\.py\nFailing test ids: base 0, head 1, new 1, fixed 0\.$/m);
 });
 
 test('the leak scan step scans the shipped frontend build, and the security audit runs last', (t) => {
@@ -182,6 +218,23 @@ test('the leak scan step scans the shipped frontend build, and the security audi
   chunk('.next-gate', `const key = "${['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0'].join('_')}";`);
   assert.equal(scan().status, 0);
   assert.equal(scan('.next-gate').status, 1);
+});
+
+test('the last step of the gate the loop loads runs the harness security audit', (t) => {
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-audit-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const harness = join(tmp, 'harness');
+  mkdirSync(join(harness, 'gates'), { recursive: true });
+  mkdirSync(join(harness, 'gate'));
+  writeFileSync(join(harness, 'gates', 'aker-ai-platform.json'), readFileSync(new URL('../gates/aker-ai-platform.json', import.meta.url)));
+  const ran = join(tmp, 'ran');
+  writeFileSync(join(harness, 'gate', 'security-audit.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(ran)}, process.argv[1]);\n`);
+  const last = loadGate(tmp, { harness, id: 'aker-ai-platform' }).config.steps.at(-1);
+  assert.equal(last.name, 'security audit');
+  const { sh, env } = posixShell({ ...withoutPath(), PATH: process.env.PATH });
+  const r = spawnSync(sh, ['-c', last.run], { cwd: tmp, env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(ran, 'utf8'), join(harness, 'gate', 'security-audit.mjs'));
 });
 
 test('the report shows at most 30 new ids, and the counts last', () => {
