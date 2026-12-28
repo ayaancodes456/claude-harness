@@ -2013,6 +2013,21 @@ describe('steward limits', () => {
     assert.equal(why('cd "$X" && gh pr merge 7 -R acme/tool --squash', '/tool'), null, 'in an unknown folder -R is trusted');
   });
 
+  test('a flag before the subcommand, a --flag=value form, an alias or an extension does not hide a limited command', () => {
+    for (const cmd of [
+      'gh pr --squash=true merge 7 -R org/app', 'gh pr -d=true close 7 -R org/app', 'gh pr --body=x comment 7 -R org/app',
+      'gh workflow --ref=main run ci.yml', 'gh pr --body view merge 7 -R org/app', 'gh -R org/app pr --body=x review 7 --approve',
+      'gh pr update-branch 7 --rebase=true -R org/app', 'gh repo sync org/app --force=true',
+      "gh alias set pm 'pr merge'", 'gh alias import aliases.yml', 'gh pm 7 -R org/app', 'gh pm', 'gh co 7', 'gh dash',
+    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/aker: ${cmd}`);
+    assert.match(why('gh pm 7 -R org/app', '/tool') ?? 'allowed', LIMIT, 'an alias that names the limited repo');
+    assert.match(why('cd "$X" && gh dash') ?? 'allowed', LIMIT, 'an unknown folder may be Aker');
+    for (const cmd of ['gh pm 7 -R acme/tool', "gh alias set pm 'pr merge'", 'gh dash'])
+      assert.equal(why(cmd, '/tool'), null, `a folder with no limits: ${cmd}`);
+    for (const cmd of ['gh --version', 'gh pr --help merge', 'gh pr list -R org/app', 'gh -R org/app pr view 7', 'gh status', 'gh alias list', 'gh help pr merge'])
+      assert.equal(why(cmd), null, `reads stay allowed: ${cmd}`);
+  });
+
   test('every probe form refused at 80119a8 is still refused', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
@@ -2036,6 +2051,7 @@ describe('steward limits', () => {
     for (const cmd of tool) assert.ok(why(cmd, '/tool'), `/tool: ${cmd}`);
     for (const cmd of ['gh pr ready 538 -R org/app', 'git push --force origin x']) assert.match(decide(fromPowerShell(cmd), '/aker', deps()) ?? 'allowed', LIMIT, `PS /aker: ${cmd}`);
     // These are refused by the own-repo rule alone. With -R org/app the steward limit must refuse them too.
+    for (const cmd of ['gh pr update-branch 7 --rebase=true']) assert.match(why(`${cmd} -R org/app`) ?? 'allowed', LIMIT, `/aker: ${cmd} -R org/app`);
     for (const cmd of tool.slice(1, 5)) assert.match(why(`${cmd} -R org/app`, '/tool') ?? 'allowed', LIMIT, `/tool: ${cmd} -R org/app`);
     // The one form allowed on purpose: `cd "$(pwd)"` stays in /tool, a folder with no limits.
     assert.equal(why('cd "$(pwd)" && git push --force-with-lease origin feat', '/tool'), null);

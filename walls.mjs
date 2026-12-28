@@ -1083,10 +1083,20 @@ function setsTarget(words, prefix) {
   return Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
 }
 
-/** What a `gh pr|issue|repo|workflow|run` subcommand does that steward limits refuse: {what, post} (post: a comment or review), or null. */
+// gh's own commands, their aliases and its help topics (gh 2.101). Any other first word is a user alias or an extension,
+// which can run a limited command. `co` is left out: it is a default alias that `gh alias set --clobber` can change.
+const GH_COMMANDS = new Set(
+  ('auth browse codespace cs discussion gist issue org pr project release repo skill skills cache run workflow agent-task agent-tasks agent agents ' +
+    'alias api attestation at completion config copilot extension extensions ext gpg-key label licenses preview ruleset rs search secret ssh-key ' +
+    'status variable help accessibility actions environment exit-codes formatting mintty reference telemetry').split(' '),
+);
+
+/** What a gh command does that steward limits refuse: {what, post} (post: a comment or review), or null. */
 function limitedGhAct(group, sub, rest) {
   const has = (re) => rest.some((a) => re.test(a));
   const cmd = `gh ${group} ${sub}`;
+  if (!GH_COMMANDS.has(group)) return { what: `gh ${group}` };
+  if (group === 'alias') return ['set', 'import'].includes(sub) ? { what: cmd } : null;
   if (group === 'workflow') return ['disable', 'enable', 'run'].includes(sub) ? { what: cmd } : null;
   if (group === 'run') return ['cancel', 'rerun', 'delete'].includes(sub) ? { what: cmd } : null;
   if (group === 'pr') {
@@ -1094,9 +1104,9 @@ function limitedGhAct(group, sub, rest) {
     if (sub === 'comment' || sub === 'review') return { what: cmd, post: true };
     if ((sub === 'create' || sub === 'new') && has(/^(--reviewer(=|$)|-[dfwe]*r)/)) return { what: `${cmd} --reviewer` };
     if (sub === 'edit' && has(/^--add-reviewer(=|$)/)) return { what: `${cmd} --add-reviewer` };
-    if (sub === 'update-branch' && has(/^--rebase$/)) return { what: `${cmd} --rebase` };
+    if (sub === 'update-branch' && has(/^--rebase(=|$)/)) return { what: `${cmd} --rebase` };
   }
-  if (group === 'repo') return sub === 'sync' && has(/^--force$/) ? { what: `${cmd} --force` } : null;
+  if (group === 'repo') return sub === 'sync' && has(/^--force(=|$)/) ? { what: `${cmd} --force` } : null;
   if (group === 'issue' && ['comment', 'create', 'new'].includes(sub)) return { what: cmd, post: true };
   if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-[a-zA-Z]*c)/)) return { what: `${cmd} --comment`, post: true };
   return null;
@@ -1188,11 +1198,36 @@ function checkGh(all, env, cwd, deps, command) {
   const api = parseGhApi(takeRepoFlag(all).rest);
   const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, takeRepoFlag(all).repo, env, cwd, deps, command) ?? ghApiLimited(api, takeRepoFlag(all).repo, env, cwd, deps, command));
   if (refused) return refused;
-  const { repo: flagged, rest: args } = takeRepoFlag(all);
+  const { repo: flagged, rest } = takeRepoFlag(all);
+  for (const args of ghReadings(rest)) {
+    const reason = checkGhCommand(args, flagged, env, cwd, deps);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/**
+ * Finds gh's command words two ways, since flags can come before them: as gh does, where a flag with no `=` takes the
+ * next word as its value (`gh pr --body view merge 7` merges), and as the first two words that are not flags.
+ * @returns {string[][]} each reading as [command, subcommand, ...the other arguments]
+ */
+function ghReadings(args) {
+  const plain = args.flatMap((a, j) => (a.startsWith('-') ? [] : [j])).slice(0, 2);
+  const cobra = [];
+  for (let j = 0; j < args.length && cobra.length < 2 && args[j] !== '--'; j++) {
+    const a = args[j];
+    if (!a.startsWith('-')) cobra.push(j);
+    else if (!a.includes('=') && (a.startsWith('--') || a.length === 2) && !/^(-h|--help|--version)$/.test(a)) j++;
+  }
+  const readings = String(plain) === String(cobra) ? [plain] : [plain, cobra];
+  return readings.filter((at) => at.length).map((at) => [...at.map((j) => args[j]), ...args.filter((_, j) => !at.includes(j))]);
+}
+
+/** @returns {string | null} why one reading of a gh command is blocked, or null */
+function checkGhCommand(args, flagged, env, cwd, deps) {
   const [group, sub] = args;
-  if (!['pr', 'repo', 'issue', 'workflow', 'run'].includes(group)) return null;
   const help = (a) => a === '--help' || a === '-h';
-  if (!sub || sub.startsWith('-') || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) return null;
+  if (GH_COMMANDS.has(group) && (!sub || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-')))) return null;
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
   if (act) {
     // -R or an inline GH_REPO names the repo, else the folder does. A URL selector adds its repo.
