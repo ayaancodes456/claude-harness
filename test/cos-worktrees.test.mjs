@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -89,5 +89,38 @@ describe('worktrees --remove and compact status', () => {
     assert.match(r.stdout, /Removed 2 of 2/);
     for (const gone of ['squashed', 'fresh']) assert.ok(!existsSync(join(tmp, gone)), gone);
     for (const keep of ['merged-dirty', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
+  });
+});
+
+// Stands in for PowerShell's process list on Windows and for ps elsewhere. Its parent is the cos process.
+const FAKE_PROCESSES = `#!/usr/bin/env node
+const mode = process.env.FAKE_PROCESSES;
+const rows = mode === 'empty' ? [] : [{ pid: mode === 'stranger' ? 1 : process.ppid, ppid: 1, name: 'node', command: 'node cos.mjs worktrees' }];
+if (mode === 'stderr') process.stderr.write('Get-CimInstance : Invalid class\\n');
+if (process.argv[1].split(/[\\\\/]/).pop() === 'ps') for (const r of rows) console.log(\`\${r.pid} \${r.ppid} Mon Dec 28 10:00:00 2026 \${r.command}\`);
+else console.log(JSON.stringify(rows));
+`;
+
+describe('worktrees --remove reads the process list', () => {
+  const removeWith = (mode, path) => {
+    const bin = join(tmp, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const fake = join(bin, process.platform === 'win32' ? 'powershell' : 'ps');
+    writeFileSync(fake, FAKE_PROCESSES);
+    chmodSync(fake, 0o755);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+    return spawnSync(process.execPath, [COS, 'worktrees', '--remove', path, '--now', LATER, '--registry', registry], { encoding: 'utf8', env: { ...env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_PROCESSES: mode, COS_UPTIME_SEC: '0' } });
+  };
+
+  test('removes nothing when the list is empty, has errors or lacks this process', () => {
+    const idle = join(tmp, 'idle');
+    git(repo, 'worktree', 'add', '-b', 'idle', idle);
+    for (const mode of ['empty', 'stderr', 'stranger']) {
+      const r = removeWith(mode, idle);
+      assert.match(r.stdout, /not removed: .*idle \(the process list failed\)/, mode);
+      assert.ok(existsSync(join(idle, 'a.txt')), mode);
+    }
+    assert.match(removeWith('good', idle).stdout, /Removed 1 of 1/);
+    assert.ok(!existsSync(idle));
   });
 });

@@ -120,25 +120,30 @@ $rows = Get-CimInstance Win32_Process | ForEach-Object {
 ConvertTo-Json -InputObject @($rows) -Compress -Depth 3
 `;
 
-/** @returns {{pid, ppid, name, command, started, ports}[] | null} null when the system gave no list. */
+const psRows = (stdout) => stdout.split('\n').flatMap((line) => {
+  const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$/);
+  if (!m) return [];
+  const [, pid, ppid, started, command] = m;
+  return [{ pid: Number(pid), ppid: Number(ppid), name: command.split(' ')[0].split('/').pop(), command, started: new Date(started).toISOString(), ports: [] }];
+});
+
+/**
+ * @returns {{pid, ppid, name, command, started, ports}[] | null} null when the list failed. A list that is empty,
+ * comes with an error or lacks this process failed too: a failed Get-CimInstance prints [] and exits with 0.
+ */
 export function systemProcesses() {
   const opts = { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 };
-  if (process.platform === 'win32') {
-    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', PS_PROCESSES], opts);
-    try {
-      return JSON.parse(r.stdout);
-    } catch {
-      return null;
-    }
+  const win = process.platform === 'win32';
+  const r = win
+    ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', PS_PROCESSES], opts)
+    : spawnSync('ps', ['-axo', 'pid=,ppid=,lstart=,command='], { ...opts, env: { ...process.env, LC_ALL: 'C' } });
+  if (r.status !== 0 || r.stderr?.trim()) return null;
+  try {
+    const list = win ? JSON.parse(r.stdout) : psRows(r.stdout);
+    return Array.isArray(list) && list.some((p) => p.pid === process.pid) ? list : null;
+  } catch {
+    return null;
   }
-  const r = spawnSync('ps', ['-axo', 'pid=,ppid=,lstart=,command='], { ...opts, env: { ...process.env, LC_ALL: 'C' } });
-  if (r.status !== 0) return null;
-  return r.stdout.split('\n').flatMap((line) => {
-    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$/);
-    if (!m) return [];
-    const [, pid, ppid, started, command] = m;
-    return [{ pid: Number(pid), ppid: Number(ppid), name: command.split(' ')[0].split('/').pop(), command, started: new Date(started).toISOString(), ports: [] }];
-  });
 }
 
 /**
