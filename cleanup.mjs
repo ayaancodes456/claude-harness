@@ -171,7 +171,7 @@ const quoted = (p) => (/[\x00-\x1f\x7f'‘’‚‛]/.test(p) ? null : `'${proce
 
 /**
  * The command that removes the stale worktrees after the owner's yes (null when it names none), and the stale paths
- * it leaves out because no quoted form of the path, of cos.mjs or of the registry is safe.
+ * it leaves out, each with the reason: no quoted form of the path, of cos.mjs or of the registry is safe.
  */
 function removeCommand(checkouts, registryFile) {
   const stale = checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale').map((w) => w.path));
@@ -179,7 +179,8 @@ function removeCommand(checkouts, registryFile) {
   const cos = quoted(join(SELF, 'cos.mjs'));
   const named = cos && registry !== null ? stale.filter(quoted) : [];
   const command = named.length ? `node ${cos} worktrees${registry ? ` --registry ${registry}` : ''} --remove ${named.map(quoted).join(' ')}` : null;
-  return { command, left: stale.filter((p) => !named.includes(p)) };
+  const why = (p) => `${quoted(p) === null ? 'the path' : cos === null ? 'the path of cos.mjs' : 'the registry path'} holds a quote or a control character`;
+  return { command, left: stale.filter((p) => !named.includes(p)).map((path) => ({ path, why: why(path) })) };
 }
 
 export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, cwd = process.cwd(), processes = systemProcesses(), localAppData = process.env.LOCALAPPDATA } = {}) {
@@ -255,7 +256,7 @@ export function render(report) {
     lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. The checks do not see all of them, for example a PowerShell 5.1 window that went into one with cd or Set-Location, or a file watcher. Then run:');
     lines.push(report.removeCommand);
   }
-  for (const path of report.noCommand) lines.push(`- ${short(path)}: no command, the path holds a quote or a control character`);
+  for (const { path, why } of report.noCommand) lines.push(`- ${short(path)}: no command, ${why}`);
   return lines.join('\n');
 }
 
