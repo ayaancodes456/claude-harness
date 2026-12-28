@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadGate } from '../gate/gate-config.mjs';
 import { failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from '../gates/pytest-compare.mjs';
 import { posixShell } from '../run.mjs';
 
@@ -217,6 +218,23 @@ test('the leak scan step scans the shipped frontend build, and the security audi
   chunk('.next-gate', `const key = "${['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0'].join('_')}";`);
   assert.equal(scan().status, 0);
   assert.equal(scan('.next-gate').status, 1);
+});
+
+test('the last step of the gate the loop loads runs the harness security audit', (t) => {
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'aker-audit-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const harness = join(tmp, 'harness');
+  mkdirSync(join(harness, 'gates'), { recursive: true });
+  mkdirSync(join(harness, 'gate'));
+  writeFileSync(join(harness, 'gates', 'aker-ai-platform.json'), readFileSync(new URL('../gates/aker-ai-platform.json', import.meta.url)));
+  const ran = join(tmp, 'ran');
+  writeFileSync(join(harness, 'gate', 'security-audit.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(ran)}, process.argv[1]);\n`);
+  const last = loadGate(tmp, { harness, id: 'aker-ai-platform' }).config.steps.at(-1);
+  assert.equal(last.name, 'security audit');
+  const { sh, env } = posixShell({ ...withoutPath(), PATH: process.env.PATH });
+  const r = spawnSync(sh, ['-c', last.run], { cwd: tmp, env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(ran, 'utf8'), join(harness, 'gate', 'security-audit.mjs'));
 });
 
 test('the report shows at most 30 new ids, and the counts last', () => {
