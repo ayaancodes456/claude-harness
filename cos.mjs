@@ -15,7 +15,7 @@ import { findGate } from './gate/gate-config.mjs';
 import { runReviewRecord } from './review-record.mjs';
 import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
-import { baseRefOf, hasOpenWork, inspectWorktree, linkedWorktrees, removeWorktree, staleReason } from './worktrees.mjs';
+import { baseRefOf, inspectWorktree, plain, removeWorktree, systemProcesses, worktreeState, worktreeStates } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
 import { parseProtectedPaths } from './permissions.mjs';
 import { resolveProjectPr } from './pr-policy.mjs';
@@ -36,7 +36,7 @@ const IGNORE_LINES = ['.claude/loop/', '.env', '.env.*', '!.env.example', 'node_
 export { USER_FILES };
 
 const DEFAULT_ROOT = '~/Projects';
-const VALUE_FLAGS = new Set(['registry', 'harness', 'what', 'root', 'owner', 'fake-prs', 'fake-merged', 'id', 'name', 'keywords', 'to', 'message', 'from', 'mark', 'paused-at', 'projects-dir', 'desktop-dir', 'marks-file', 'now', 'fake-checks']);
+const VALUE_FLAGS = new Set(['registry', 'harness', 'what', 'root', 'owner', 'fake-prs', 'fake-merged', 'id', 'name', 'keywords', 'to', 'message', 'from', 'mark', 'paused-at', 'projects-dir', 'desktop-dir', 'marks-file', 'now', 'fake-checks', 'processes']);
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const CLAUDE_MD = (name, what) => `# ${name}
@@ -360,7 +360,7 @@ function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
 
   s.worktrees = listWorktrees(path);
   const baseRef = baseRefOf(path);
-  for (const w of s.worktrees) Object.assign(w, inspectWorktree(path, w, baseRef));
+  for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef));
   s.hasGate = findGate(path, { id }) !== null;
   try {
     s.activeGates = readdirSync(join(path, '.claude', 'loop')).filter((f) => f.endsWith('.json')).length;
@@ -454,7 +454,7 @@ function describeCheckout(c, { full = false } = {}) {
   if (c.worktrees.length) {
     if (full) parts.push(`worktrees: ${c.worktrees.map((w) => `${tilde(w.path)} [${w.branch ?? 'detached'}]`).join(', ')}`);
     else {
-      const open = c.worktrees.filter((w) => hasOpenWork(w) || prBranches(c).has(w.branch));
+      const open = c.worktrees.filter((w) => worktreeState(w).state === 'work' || prBranches(c).has(w.branch));
       parts.push(`worktrees: ${c.worktrees.length}${open.length ? `, ${open.length} with open work (${open.slice(0, 4).map(describeWorktree).join(', ')}${open.length > 4 ? ', ...' : ''})` : ', none with open work'}`);
     }
   }
@@ -467,8 +467,8 @@ function describeCheckout(c, { full = false } = {}) {
 const prBranches = (c) => new Set(c.prs.map((pr) => pr.branch));
 
 function describeWorktree(w) {
-  const bits = [!w.merged && w.ahead > 0 ? `${w.ahead} unmerged` : null, w.dirty > 0 ? `${w.dirty} uncommitted` : null].filter(Boolean);
-  return `${w.branch ?? basename(w.path)}${bits.length ? ` ${bits.join(', ')}` : ' open PR'}`;
+  const { state, why } = worktreeState(w);
+  return `${w.branch ?? basename(w.path)} ${state === 'work' ? why : 'open PR'}`;
 }
 
 export function describePublic(surface, defaultBranch = 'main') {
@@ -609,49 +609,30 @@ function cmdStatus(projects, flags, _positional, registryFile) {
   }
 }
 
-/** Linked worktrees whose work is already in the default branch (or whose remote branch is gone) and that hold nothing uncommitted. */
-export function findStaleWorktrees(projects, { now = Date.now(), skip = [] } = {}) {
-  const registered = new Set(projects.flatMap((p) => p.checkouts.map(canonical)));
-  const seen = new Set(skip.map(canonical));
-  const stale = [];
-  let total = 0;
-  for (const p of projects) {
-    for (const checkout of p.checkouts.filter((c) => existsSync(join(c, '.git')))) {
-      const baseRef = baseRefOf(checkout);
-      for (const wt of linkedWorktrees(checkout)) {
-        const key = canonical(wt.path);
-        if (registered.has(key) || seen.has(key)) continue;
-        seen.add(key);
-        total++;
-        const info = inspectWorktree(checkout, wt, baseRef, now);
-        const reason = staleReason(info);
-        if (reason) stale.push({ project: p.id, repo: checkout, path: wt.path, branch: wt.branch, reason });
-      }
-    }
-  }
-  return { stale, total };
-}
-
-function cmdWorktrees(projects, flags) {
-  const { stale, total } = findStaleWorktrees(projects, { skip: [process.cwd()] });
+function cmdWorktrees(projects, flags, positional) {
+  const now = flags.now ? Date.parse(flags.now) : Date.now();
+  if (!Number.isFinite(now)) return refuse('worktrees: --now needs an ISO time');
+  const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
+  const states = worktreeStates(projects, { now, processes: listProcesses() });
+  const stale = states.filter((w) => w.state === 'stale');
   if (flags.json && !flags.remove) {
-    console.log(JSON.stringify({ total, stale }, null, 2));
+    console.log(JSON.stringify({ total: states.length, stale }, null, 2));
     return;
   }
-  console.log(`${stale.length} of ${total} linked worktrees are stale (merged or gone from the remote, nothing uncommitted, older than a day).`);
-  for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.reason})`);
-  if (!stale.length) return;
+  console.log(`${stale.length} of ${states.length} linked worktrees are stale (merged, no file of the owner's that git would delete, more than a day old, no process seen in them).`);
+  for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.why})`);
   if (!flags.remove) {
-    console.log('Nothing removed. Rerun with --remove to remove them (git refuses any that gained changes).');
+    if (stale.length) console.log('Nothing removed. Remove a worktree only after the owner says yes. First close each shell, editor, dev server and file watcher that uses it: the checks do not see all of them. Then run this command again with --remove and the paths. It inspects each worktree again just before its removal.');
     return;
   }
+  const targets = positional.length ? positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p }) : stale;
   let removed = 0;
-  for (const w of stale) {
-    const r = removeWorktree(w.repo, w.path);
+  for (const w of targets) {
+    const r = w.repo ? removeWorktree(w.repo, w.path, { projects, now, listProcesses }) : { ok: false, out: 'not a linked worktree of a project' };
     if (r.ok) removed++;
-    else console.log(`- not removed: ${tilde(w.path)}`);
+    else console.log(`- ${r.half ? 'half removed' : 'not removed'}: ${tilde(w.path)} (${r.out})`);
   }
-  console.log(`Removed ${removed} of ${stale.length}.`);
+  console.log(`Removed ${removed} of ${targets.length}.`);
 }
 
 function cmdSecrets(projects, flags, _positional, registryFile) {
@@ -1281,7 +1262,7 @@ function main() {
 
   const commands = { status: cmdStatus, worktrees: cmdWorktrees, route: cmdRoute, ready: cmdReady, secrets: cmdSecrets, paused: cmdPaused, ff: cmdFf };
   if (!commands[command]) {
-    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
+    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove [<path> ...]] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
     process.exitCode = 2;
     return;
   }

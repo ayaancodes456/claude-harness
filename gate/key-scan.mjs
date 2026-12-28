@@ -7,8 +7,9 @@
 // It looks for the key shapes gate/leak-scan.mjs knows, a few more that only matter in source, and files that are
 // secrets by name (.env, private keys, the steward's signing key).
 // A file listed in .key-scan-allow is skipped, and every skipped file is named in the output. The list is read from the
-// base, never from the change or the folder: HEAD for a commit, the commit the remote has for a push, and the merge base for
-// --range. So an entry that a change adds for itself does not hide that change's own key. That file is a gate file (row 6).
+// base, never from the change or the folder: HEAD for a commit, the commit the remote has and the remote's default branch
+// for a push, and the merge base for --range. So an entry that a change adds for itself does not hide that change's own
+// key. That file is a gate file (row 6).
 // Exit 0 no findings, 1 findings, 2 could not run. The first line of output always starts "key-scan: "; the hooks treat
 // silence as "could not run". Output never holds any part of a secret: the place, the kind and the length only.
 // Limits: a key shape it does not know, a key split across lines, the message of a tag, a commit message at commit
@@ -160,7 +161,7 @@ export function render({ findings, skipped, skippedIn, folders = [], allowChange
     lines.push(`key-scan: ${findings.length} finding(s) in ${what}. No part of a value is printed: each line is the place, the kind and the length.`);
     for (const f of findings) lines.push(`  ${f.where}: ${f.kind}${f.chars ? ` (${f.chars} chars)` : ''}`);
     lines.push('Take the secret out of the file and read it from the environment. If it was ever pushed or shared, it has to be replaced with a new one: taking it out of the code does not undo that.');
-    lines.push('A sample that only looks like a key: list its file in .key-scan-allow (that makes the PR risky, row 6, so the senior reviewer sees it).');
+    lines.push('A sample that only looks like a key: add its file to .key-scan-allow on the base branch first. An entry in this change does not count. The change that adds the entry is risky (row 6), so the senior reviewer sees it.');
   }
   for (const f of skippedIn) lines.push(`  skipped by .key-scan-allow: ${f}`);
   for (const f of folders) lines.push(`  note: .key-scan-allow lists a folder (${f}). Folders are not read: list each file.`);
@@ -189,7 +190,11 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
   } else if (argv.includes('--push')) {
     // git's pre-push lines: "<local ref> <local sha> <remote ref> <remote sha>". The local ref can hold spaces, so read from the right.
     const name = argv[argv.indexOf('--push') + 1];
-    const remotes = name && !name.startsWith('--') ? `--remotes=${name}` : '--remotes';
+    const named = name && !name.startsWith('--');
+    const remotes = named ? `--remotes=${name}` : '--remotes';
+    // The default branch of the remote (of every remote when none is named). A merge of it brings its commits into a
+    // push of a known branch, so its list counts too. It is what the remote has: an entry the push adds still does not count.
+    const homes = git(root, ['for-each-ref', '--format=%(refname)', `refs/remotes/${named ? name : '*'}/HEAD`]).stdout.split('\n').filter(Boolean);
     let count = 0;
     for (const l of String(stdin ?? readFileSync(0, 'utf8')).split('\n').map((x) => x.trim()).filter(Boolean)) {
       const m = /^(.*) ([0-9a-f]{40,64}) (\S+) ([0-9a-f]{40,64})$/.exec(l);
@@ -201,7 +206,7 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
       // A branch the remote has: its new commits, on the remote's commit. A new branch: every commit this remote does not
       // have yet, on the remote commits it starts from (none for a history the remote has nothing of).
       const known = !/^0+$/.test(remote) && git(root, ['cat-file', '-e', `${remote}^{commit}`]).status === 0;
-      if (known) jobs.push({ runs: [...logRuns([`${remote}..${local}`]), ...diffRuns([`${remote}...${local}`])], bases: [remote] });
+      if (known) jobs.push({ runs: [...logRuns([`${remote}..${local}`]), ...diffRuns([`${remote}...${local}`])], bases: [remote, ...homes] });
       else {
         const edge = git(root, ['rev-list', '--boundary', local, '--not', remotes]);
         if (edge.status !== 0) return fail(edge);

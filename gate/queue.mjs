@@ -48,11 +48,11 @@ function ps(...args) {
 const HOLD_LIMIT_MS = 90 * 60_000;
 
 // Windows has no `ps -o lstart`. CIM reads the creation time of any process. One read
-// takes about half a second, so the start of a pid is read again after a minute only.
+// takes about half a second, so the start of a pid is read again after a minute only, or when `fresh` asks for it.
 const winStarts = new Map();
-function winStartOf(pid) {
+function winStartOf(pid, fresh) {
   const known = winStarts.get(pid);
-  if (known && Date.now() - known.at < 60_000) return known.start;
+  if (!fresh && known && Date.now() - known.at < 60_000) return known.start;
   const read = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CreationDate.ToUniversalTime().ToString('o')`;
   const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", read], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
   const start = r.status === 0 ? r.stdout.trim() : "";
@@ -60,14 +60,20 @@ function winStartOf(pid) {
   return start;
 }
 
-const startOf = (pid) => (process.platform === "win32" ? winStartOf(pid) : ps("-o", "lstart=", "-p", String(pid)).trim());
+const startOf = (pid, fresh = false) => (process.platform === "win32" ? winStartOf(pid, fresh) : ps("-o", "lstart=", "-p", String(pid)).trim());
 
 /** True while the process of a job lives. With no start time to check, only for holdLimitMs after `at`. */
 function alive(rec, holdLimitMs = Infinity) {
   if (!rec || !rec.pid) return false;
   try { process.kill(rec.pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
-  const now = rec.start && startOf(rec.pid);
-  if (now) return now === rec.start;
+  if (rec.start) {
+    const first = startOf(rec.pid);
+    if (first === rec.start) return true;
+    // A read can fail (a CIM call can time out), and the cache can hold the start of an older process with this pid.
+    // So the start is read once more, past the cache, before the job counts as gone.
+    const now = startOf(rec.pid, true) || first;
+    if (now) return now === rec.start;
+  }
   return !(Date.now() - rec.at >= holdLimitMs);
 }
 
@@ -152,6 +158,8 @@ export async function withSlot(fn, opts = {}) {
   try {
     for (;;) {
       const waiters = sweep(waitDir);
+      // Another process can take this job for dead and remove its ticket. The same file name keeps its place in line.
+      if (!waiters.some((w) => w.file === jobFile)) writeFileSync(waitFile, JSON.stringify(me));
       const first = waiters[0]?.file === jobFile;
       const holders = sweep(slotsDir, HOLD_LIMIT_MS);
       if (first && holders.length < n) {

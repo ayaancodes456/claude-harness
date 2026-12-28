@@ -1,26 +1,20 @@
 // `cos.mjs cleanup`: disk use of every checkout and worktree, old chief-of-staff files, old Docker
-// aside folders and leftover agent processes. `--apply` removes merged, clean worktrees and moves old
-// files and aside folders into an archive.
-// A removed worktree loses only the build output that git ignores (node_modules, .next, __pycache__
-// and the like: REBUILT in worktrees.mjs). A worktree that holds another ignored file, or that a
-// process uses, stays, and the report says why. The command stops no process.
+// aside folders and leftover agent processes. `--apply` moves old files and aside folders into an
+// archive. It removes no worktree and stops no process: the report lists the stale worktrees and
+// the one `cos.mjs worktrees --remove` command that the owner can say yes to.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findStaleWorktrees, loadRegistry } from './cos.mjs';
-import { spawnSync } from './run.mjs';
-import { baseRefOf, canon, inspectWorktree, linkedWorktrees, removeWorktree } from './worktrees.mjs';
+import { loadRegistry } from './cos.mjs';
+import { canon, inside, linkedWorktrees, plain, quoted, systemProcesses, worktreeStates } from './worktrees.mjs';
 
 const SELF = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_REGISTRY = join(SELF, 'projects.json');
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 14;
 const AGED_DIRS = ['drafts', 'status'];
 const LIVING_FILES = ['board.md', 'reminders.md', 'inbox-asks.md'];
-
-/** Paths compare without case and with one kind of slash, as Windows treats them. */
-const plain = (p) => (process.platform === 'win32' ? p.replace(/\\/g, '/').toLowerCase() : p);
-const inside = (child, parent) => plain(child) === plain(parent) || plain(child).startsWith(`${plain(parent)}/`) || plain(child).startsWith(plain(parent) + sep);
 
 /** Bytes of the files under `dir`. Links and junctions are not followed. Each pnpm hard link counts again. */
 function sizeOf(dir, skip = new Set()) {
@@ -50,39 +44,6 @@ const SECRET = new RegExp(String.raw`((?:--[\w-]*${KEY}\s+|${KEY}["']?[=:]\s*)["
 const URL_LOGIN = /(\w+:\/\/)[^/\s:@]+:[^/\s@]+@/g;
 export const redact = (text) => text.replace(SECRET, '$1***').replace(URL_LOGIN, '$1***@');
 
-const PS_PROCESSES = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ports = @{}
-Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $ports[[int]$_.OwningProcess] += @([int]$_.LocalPort) }
-$rows = Get-CimInstance Win32_Process | ForEach-Object {
-  $started = $null
-  if ($_.CreationDate) { $started = $_.CreationDate.ToUniversalTime().ToString('o') }
-  @{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; command = $_.CommandLine; started = $started; ports = @($ports[[int]$_.ProcessId] | Sort-Object -Unique) }
-}
-ConvertTo-Json -InputObject @($rows) -Compress -Depth 3
-`;
-
-/** @returns {{pid, ppid, name, command, started, ports}[] | null} null when the system gave no list. */
-function systemProcesses() {
-  const opts = { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 };
-  if (process.platform === 'win32') {
-    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', PS_PROCESSES], opts);
-    try {
-      return JSON.parse(r.stdout);
-    } catch {
-      return null;
-    }
-  }
-  const r = spawnSync('ps', ['-axo', 'pid=,ppid=,lstart=,command='], { ...opts, env: { ...process.env, LC_ALL: 'C' } });
-  if (r.status !== 0) return null;
-  return r.stdout.split('\n').flatMap((line) => {
-    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$/);
-    if (!m) return [];
-    const [, pid, ppid, started, command] = m;
-    return [{ pid: Number(pid), ppid: Number(ppid), name: command.split(' ')[0].split('/').pop(), command, started: new Date(started).toISOString(), ports: [] }];
-  });
-}
-
 const AGENT_NAME = /^(node|python3?|uvicorn|pnpm)(\.exe)?$/i;
 const DEV_COMMAND = /\bnext(\.js)?["']?\s+dev\b|[\\/]next[\\/]dist[\\/]|\buvicorn\b|\bpnpm\b/i;
 
@@ -107,33 +68,13 @@ function leftoverProcesses(all, roots, now) {
   return { list, other };
 }
 
-const ignoredFiles = ({ ignored }) => {
-  if (!ignored) return 'git could not list its ignored files';
-  const shown = ignored.slice(0, 3).join(', ') + (ignored.length > 3 ? ', ...' : '');
-  return ignored.length > 0 && `${ignored.length} ignored files git would delete (${shown})`;
-};
-const describeWork = (w) => [w.dirty && `${w.dirty} uncommitted`, !w.merged && w.ahead && `${w.ahead} unmerged`, ignoredFiles(w)].filter(Boolean).join(', ');
-
-function collectCheckouts(projects, { now, cwd, commands }) {
-  const stale = new Map(findStaleWorktrees(projects, { now }).stale.map((w) => [plain(canon(w.path)), w]));
-  const seen = new Set();
+function collectCheckouts(projects, { now, cwd, processes }) {
+  const states = worktreeStates(projects, { now, cwd, processes });
   const checkouts = [];
   for (const p of projects) {
     for (const checkout of p.checkouts.filter((c) => existsSync(c))) {
-      const baseRef = baseRefOf(checkout);
-      const linked = linkedWorktrees(checkout).filter((w) => !seen.has(plain(canon(w.path))) && existsSync(w.path));
-      for (const w of linked) seen.add(plain(canon(w.path)));
-      const registered = new Set(linked.map((w) => plain(canon(w.path))));
-      const worktrees = linked.map((wt) => {
-        const path = canon(wt.path);
-        const info = inspectWorktree(checkout, wt, baseRef, now);
-        const found = stale.get(plain(path));
-        const busy = inside(cwd, path) ? 'this command runs in it' : !commands ? 'the process list failed' : commands.some((c) => plain(c).includes(`${plain(path)}/`)) ? 'a process runs from it' : null;
-        const work = describeWork(info);
-        const state = found && !busy ? 'remove' : work ? 'work' : 'keep';
-        const why = state === 'remove' ? found.reason : [work, busy, wt.locked && 'locked', !found && !work && !wt.locked && 'new or without a merge'].filter(Boolean).join(', ');
-        return { path, branch: wt.branch, bytes: sizeOf(path), state, why };
-      });
+      const worktrees = states.filter((w) => w.project === p.id && w.repo === checkout).map(({ path, branch, state, why }) => ({ path, branch, bytes: sizeOf(path), state, why }));
+      const registered = new Set(linkedWorktrees(checkout).map((w) => plain(canon(w.path))));
       const agentDir = join(canon(checkout), '.claude', 'worktrees');
       let untracked = [];
       try {
@@ -165,9 +106,13 @@ const decodeLinks = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (m) => {
   }
 });
 
-/** Files in drafts/ and status/ unchanged for `days` days that no living file names, in any capitals. */
+/**
+ * Files in drafts/ and status/ unchanged for `days` days that no living file names, in any capitals. A name counts as
+ * it stands and in URL form, so a file named Q4%20plan.md stays too.
+ */
 function oldHomeFiles(home, { now, days }) {
-  const living = decodeLinks(LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n')).toLowerCase();
+  const raw = LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n');
+  const living = `${raw}\n${decodeLinks(raw)}`.toLowerCase();
   return AGED_DIRS.flatMap((dir) => {
     let entries = [];
     try {
@@ -220,17 +165,26 @@ function archive({ home, path }, day) {
   return target;
 }
 
+/** The command that removes the stale worktrees after the owner's yes, or null when none is stale. */
+function removeCommand(checkouts, registryFile) {
+  const stale = checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale').map((w) => quoted(w.path)));
+  if (!stale.length) return null;
+  const registry = plain(resolve(registryFile)) === plain(DEFAULT_REGISTRY) ? '' : ` --registry ${quoted(resolve(registryFile))}`;
+  return `node ${quoted(join(SELF, 'cos.mjs'))} worktrees${registry} --remove ${stale.join(' ')}`;
+}
+
 export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, cwd = process.cwd(), processes = systemProcesses(), localAppData = process.env.LOCALAPPDATA } = {}) {
   const projects = loadRegistry(registryFile);
   const raw = JSON.parse(readOr(registryFile, '{"projects":[]}'));
   const homes = raw.projects.flatMap((p) => (typeof p.home === 'string' ? [resolve(p.home.replace(/^~(?=\/|$)/, homedir()))] : []));
-  const checkouts = collectCheckouts(projects, { now, cwd: canon(cwd), commands: processes?.map((p) => p.command ?? '') });
+  const checkouts = collectCheckouts(projects, { now, cwd, processes });
   const roots = [...projects.flatMap((p) => p.checkouts), ...homes, SELF, join(homedir(), 'Projects')];
   const totalBytes = checkouts.reduce((sum, c) => sum + c.bytes + [...c.worktrees, ...c.untracked].reduce((a, w) => a + w.bytes, 0), 0);
   return {
     days,
     totalBytes,
     checkouts,
+    removeCommand: removeCommand(checkouts, registryFile),
     oldFiles: homes.flatMap((home) => oldHomeFiles(home, { now, days })),
     aside: { archive: localAppData ? join(localAppData, 'docker-stale-archive') : null, folders: asideFolders(localAppData, now) },
     reports: homes.map((home) => ({ path: join(home, 'reports'), bytes: sizeOf(join(home, 'reports')) })),
@@ -239,7 +193,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
 }
 
 export function apply(report, now = Date.now()) {
-  const done = { removed: [], notRemoved: [], moved: [], notMoved: [] };
+  const done = { moved: [], notMoved: [] };
   const move = (from, to) => {
     try {
       done.moved.push({ from, to: to() });
@@ -247,12 +201,6 @@ export function apply(report, now = Date.now()) {
       done.notMoved.push({ from, error: e.message });
     }
   };
-  for (const c of report.checkouts) {
-    for (const w of c.worktrees.filter((x) => x.state === 'remove')) {
-      const r = removeWorktree(c.repo, w.path);
-      (r.ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes, why: r.out || 'git refused' });
-    }
-  }
   const day = new Date(now).toLocaleDateString('sv');
   for (const f of report.oldFiles) move(f.path, () => archive(f, day));
   for (const f of report.aside.folders.filter((x) => x.ageDays >= report.days)) move(f.path, () => archiveFolder(f.path, report.aside.archive));
@@ -283,11 +231,16 @@ export function render(report) {
     lines.push(`- Other node or uvicorn processes with no project path and no port: ${report.processes.other}`);
   }
   lines.push('');
-  if (!done) lines.push('Nothing changed. Run with --apply to remove the "remove" worktrees and archive the old files and folders.');
+  if (!done) lines.push('Nothing changed. Run with --apply to archive the old files and folders. It removes no worktree.');
   else {
-    lines.push(`Removed ${done.removed.length} worktrees (${size(done.removed.reduce((a, w) => a + w.bytes, 0))}). Moved ${done.moved.length} old files and folders to an archive.`);
-    for (const w of done.notRemoved) lines.push(`- not removed: ${short(w.path)} (${w.why})`);
+    lines.push(`Moved ${done.moved.length} old files and folders to an archive. No worktree was removed.`);
     for (const f of done.notMoved) lines.push(`- not moved: ${short(f.from)} (${f.error})`);
+  }
+  const stale = report.checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale'));
+  if (report.removeCommand) {
+    lines.push('', `## Stale worktrees: ${stale.length} (${size(stale.reduce((a, w) => a + w.bytes, 0))})`);
+    lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. Then run:');
+    lines.push(report.removeCommand);
   }
   return lines.join('\n');
 }
@@ -305,7 +258,7 @@ export function main(argv = process.argv.slice(2)) {
     return;
   }
   const fake = value('--processes');
-  const report = collect(value('--registry') ?? join(SELF, 'projects.json'), { now, days, ...(fake ? { processes: JSON.parse(readFileSync(fake, 'utf8')) } : {}) });
+  const report = collect(value('--registry') ?? DEFAULT_REGISTRY, { now, days, ...(fake ? { processes: JSON.parse(readFileSync(fake, 'utf8')) } : {}) });
   if (argv.includes('--apply')) report.done = apply(report, now);
   console.log(argv.includes('--json') ? JSON.stringify(report, null, 2) : render(report));
 }
