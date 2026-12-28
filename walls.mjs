@@ -2060,8 +2060,8 @@ function assignsNameOf(word, command) {
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
  * @param {Record<string, string>} inherited the variables set inline on the command that runs this one
- * @param {Record<string, string[]>} carried every GH_REPO or GIT_DIR value set earlier on the line. It is never dropped at
- *   a `)`, since PowerShell parentheses (`($env:GH_REPO = 'x')`) come here as a subshell.
+ * @param {Record<string, string[]>} carried every TARGET_VAR value set earlier on the line. It is never dropped at a `)`,
+ *   since PowerShell parentheses (`($env:GH_REPO = 'x')`) come here as a subshell.
  * @returns {string | null} why it is blocked, or null to let it run
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, carried = {}) {
