@@ -172,7 +172,9 @@ function signature(stepName, out) {
   const real = lines.filter((l) => !PASSING.test(l) && !NOISE.test(l) && ERROR_LINE.test(l));
   const shown = (real.length ? real : lines.slice(-1)).slice(0, 3).map(normalizeLine);
   const count = lines.filter((l) => FAILURE_START.test(l)).length;
-  return `${stepName.replace(/ \(.*/, "")}: ${count} failing | ${shown.join(" | ")}`;
+  // The Aker report lists at most 30 new ids, so its own count of new ids is part of the signature.
+  const added = /^Failing test ids: .*\bnew (\d+)\b/m.exec(out)?.[1];
+  return `${stepName.replace(/ \(.*/, "")}: ${count} failing${added ? `, new ${added}` : ""} | ${shown.join(" | ")}`;
 }
 
 // A check that ran over nothing passes vacuously: a runner's own "zero" summary fails the step.
