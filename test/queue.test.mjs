@@ -331,6 +331,11 @@ test("a live holder older than 90 minutes keeps its slot when one read of its st
   assert.deepEqual(await holderAndWaiter(t, { start: "S", starts: ["", "S"], heldMin: 100 }), { waiterRan: false, slotKept: true });
 });
 
+// On Windows the first read stays in the start cache for a minute, so the second read must go past the cache.
+test("a job keeps its place when a read gives the start of an older process with its pid, and a fresh read gives its own", async (t) => {
+  assert.deepEqual(await holderAndWaiter(t, { start: "NEW", starts: ["OLD", "NEW"] }), { waiterRan: false, slotKept: true });
+});
+
 function psThatPausesOn(root, pid) {
   const env = fakePs(root, `*"-p ${pid}") if mkdir paused 2>/dev/null; then while [ ! -e go ]; do sleep 0.02; done; fi;;`);
   return { env, paused: () => existsSync(join(root, "paused")), go: () => writeFileSync(join(root, "go"), "") };
