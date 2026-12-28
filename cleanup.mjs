@@ -1,18 +1,17 @@
 // `cos.mjs cleanup`: disk use of every checkout and worktree, old chief-of-staff files, old Docker
-// aside folders and leftover agent processes. `--apply` removes merged, clean worktrees and moves old
-// files and aside folders into an archive.
-// A removed worktree loses only the build output that git ignores (node_modules, .next, __pycache__
-// and the like: REBUILT in worktrees.mjs). A worktree that holds another ignored file, or that a
-// process uses, stays, and the report says why. The command stops no process.
+// aside folders and leftover agent processes. `--apply` moves old files and aside folders into an
+// archive. It removes no worktree and stops no process: the report lists the stale worktrees and
+// the one `cos.mjs worktrees --remove` command that the owner can say yes to.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findStaleWorktrees, loadRegistry } from './cos.mjs';
 import { spawnSync } from './run.mjs';
-import { baseRefOf, canon, inspectWorktree, linkedWorktrees, removeWorktree } from './worktrees.mjs';
+import { baseRefOf, canon, inspectWorktree, linkedWorktrees } from './worktrees.mjs';
 
 const SELF = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_REGISTRY = join(SELF, 'projects.json');
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 14;
 const AGED_DIRS = ['drafts', 'status'];
@@ -130,8 +129,8 @@ function collectCheckouts(projects, { now, cwd, commands }) {
         const found = stale.get(plain(path));
         const busy = inside(cwd, path) ? 'this command runs in it' : !commands ? 'the process list failed' : commands.some((c) => plain(c).includes(`${plain(path)}/`)) ? 'a process runs from it' : null;
         const work = describeWork(info);
-        const state = found && !busy ? 'remove' : work ? 'work' : 'keep';
-        const why = state === 'remove' ? found.reason : [work, busy, wt.locked && 'locked', !found && !work && !wt.locked && 'new or without a merge'].filter(Boolean).join(', ');
+        const state = found && !busy ? 'stale' : work ? 'work' : 'keep';
+        const why = state === 'stale' ? found.reason : [work, busy, wt.locked && 'locked', !found && !work && !wt.locked && 'new or without a merge'].filter(Boolean).join(', ');
         return { path, branch: wt.branch, bytes: sizeOf(path), state, why };
       });
       const agentDir = join(canon(checkout), '.claude', 'worktrees');
@@ -220,6 +219,17 @@ function archive({ home, path }, day) {
   return target;
 }
 
+// Single quotes and forward slashes read the same in Git Bash and in PowerShell.
+const quoted = (p) => `'${process.platform === 'win32' ? p.replace(/\\/g, '/') : p}'`;
+
+/** The command that removes the stale worktrees after the owner's yes, or null when none is stale. */
+function removeCommand(checkouts, registryFile) {
+  const stale = checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale').map((w) => quoted(w.path)));
+  if (!stale.length) return null;
+  const registry = plain(resolve(registryFile)) === plain(DEFAULT_REGISTRY) ? '' : ` --registry ${quoted(resolve(registryFile))}`;
+  return `node ${quoted(join(SELF, 'cos.mjs'))} worktrees${registry} --remove ${stale.join(' ')}`;
+}
+
 export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, cwd = process.cwd(), processes = systemProcesses(), localAppData = process.env.LOCALAPPDATA } = {}) {
   const projects = loadRegistry(registryFile);
   const raw = JSON.parse(readOr(registryFile, '{"projects":[]}'));
@@ -231,6 +241,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
     days,
     totalBytes,
     checkouts,
+    removeCommand: removeCommand(checkouts, registryFile),
     oldFiles: homes.flatMap((home) => oldHomeFiles(home, { now, days })),
     aside: { archive: localAppData ? join(localAppData, 'docker-stale-archive') : null, folders: asideFolders(localAppData, now) },
     reports: homes.map((home) => ({ path: join(home, 'reports'), bytes: sizeOf(join(home, 'reports')) })),
@@ -239,7 +250,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
 }
 
 export function apply(report, now = Date.now()) {
-  const done = { removed: [], notRemoved: [], moved: [], notMoved: [] };
+  const done = { moved: [], notMoved: [] };
   const move = (from, to) => {
     try {
       done.moved.push({ from, to: to() });
@@ -247,12 +258,6 @@ export function apply(report, now = Date.now()) {
       done.notMoved.push({ from, error: e.message });
     }
   };
-  for (const c of report.checkouts) {
-    for (const w of c.worktrees.filter((x) => x.state === 'remove')) {
-      const r = removeWorktree(c.repo, w.path);
-      (r.ok ? done.removed : done.notRemoved).push({ path: w.path, bytes: w.bytes, why: r.out || 'git refused' });
-    }
-  }
   const day = new Date(now).toLocaleDateString('sv');
   for (const f of report.oldFiles) move(f.path, () => archive(f, day));
   for (const f of report.aside.folders.filter((x) => x.ageDays >= report.days)) move(f.path, () => archiveFolder(f.path, report.aside.archive));
@@ -283,11 +288,16 @@ export function render(report) {
     lines.push(`- Other node or uvicorn processes with no project path and no port: ${report.processes.other}`);
   }
   lines.push('');
-  if (!done) lines.push('Nothing changed. Run with --apply to remove the "remove" worktrees and archive the old files and folders.');
+  if (!done) lines.push('Nothing changed. Run with --apply to archive the old files and folders. It removes no worktree.');
   else {
-    lines.push(`Removed ${done.removed.length} worktrees (${size(done.removed.reduce((a, w) => a + w.bytes, 0))}). Moved ${done.moved.length} old files and folders to an archive.`);
-    for (const w of done.notRemoved) lines.push(`- not removed: ${short(w.path)} (${w.why})`);
+    lines.push(`Moved ${done.moved.length} old files and folders to an archive. No worktree was removed.`);
     for (const f of done.notMoved) lines.push(`- not moved: ${short(f.from)} (${f.error})`);
+  }
+  const stale = report.checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale'));
+  if (report.removeCommand) {
+    lines.push('', `## Stale worktrees: ${stale.length} (${size(stale.reduce((a, w) => a + w.bytes, 0))})`);
+    lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. Then run:');
+    lines.push(report.removeCommand);
   }
   return lines.join('\n');
 }
@@ -305,7 +315,7 @@ export function main(argv = process.argv.slice(2)) {
     return;
   }
   const fake = value('--processes');
-  const report = collect(value('--registry') ?? join(SELF, 'projects.json'), { now, days, ...(fake ? { processes: JSON.parse(readFileSync(fake, 'utf8')) } : {}) });
+  const report = collect(value('--registry') ?? DEFAULT_REGISTRY, { now, days, ...(fake ? { processes: JSON.parse(readFileSync(fake, 'utf8')) } : {}) });
   if (argv.includes('--apply')) report.done = apply(report, now);
   console.log(argv.includes('--json') ? JSON.stringify(report, null, 2) : render(report));
 }
