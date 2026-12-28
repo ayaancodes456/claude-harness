@@ -1,6 +1,6 @@
 // Worktree state for `cos status`, `cos cleanup` and `cos worktrees`. Git reads only, except `removeWorktree`.
-import { existsSync, realpathSync, renameSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, statSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { spawnSync } from './run.mjs';
 
 const DAY_MS = 86_400_000;
@@ -48,12 +48,64 @@ function addsNothing(cwd, baseRef) {
 // only when it ignores the folder as a whole: a file it lists one by one, as in a tracked build/ folder, is the owner's.
 const REBUILT = new Set(['node_modules', '.next', '__pycache__', '.pytest_cache', '.venv', 'dist', 'build', 'coverage']);
 const rebuilt = (path) => (path.endsWith('/') && REBUILT.has(path.split('/').at(-2))) || path.endsWith('.pyc');
+// Ignored files that a build writes again, wherever they are.
+const REBUILT_FILE = /^(next-env\.d\.ts|.+\.tsbuildinfo)$/;
+
+const isLink = (path) => {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
+/** True when the regular files `a` and `b` hold the same `size` bytes. */
+function sameBytes(a, b, size) {
+  let fa, fb;
+  try {
+    const st = lstatSync(b);
+    if (!st.isFile() || st.size !== size) return false;
+    [fa, fb] = [openSync(a, 'r'), openSync(b, 'r')];
+    const [x, y] = [Buffer.alloc(65_536), Buffer.alloc(65_536)];
+    for (let at = 0; at < size; at += x.length) {
+      const n = Math.min(x.length, size - at);
+      if (readSync(fa, x, 0, n, at) !== n || readSync(fb, y, 0, n, at) !== n || !x.subarray(0, n).equals(y.subarray(0, n))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    for (const fd of [fa, fb]) if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /**
- * Changed and untracked files, and the ignored files that nothing makes again: `git worktree remove` deletes
- * those. A config of status.showUntrackedFiles=no must not hide files here. Git lists an ignored folder, not its files.
+ * True when a removal of the ignored entry `rel` loses nothing: a regular file that a build writes again or that the
+ * project checkout holds byte for byte at the same path, or a folder of such files. A link or junction is the owner's.
  */
-function changes(cwd) {
+function spare(cwd, rel, checkout) {
+  let st;
+  try {
+    st = lstatSync(join(cwd, rel));
+  } catch {
+    return false;
+  }
+  if (st.isDirectory()) {
+    try {
+      return readdirSync(join(cwd, rel)).every((name) => spare(cwd, `${rel}/${name}`, checkout));
+    } catch {
+      return false;
+    }
+  }
+  return st.isFile() && (REBUILT_FILE.test(basename(rel)) || (checkout !== null && sameBytes(join(cwd, rel), join(checkout, rel), st.size)));
+}
+
+/**
+ * Changed and untracked files, and the ignored files that a removal would lose: `git worktree remove` deletes those.
+ * A config of status.showUntrackedFiles=no must not hide files here. Git lists an ignored folder, not its files.
+ * A rebuilt folder is the owner's only when it is a link: git might follow it.
+ */
+function changes(cwd, checkout) {
   const r = git(cwd, 'status', '--porcelain', '-z', '--ignored=matching', '--untracked-files=normal');
   if (!r.ok) return { dirty: 1, ignored: null };
   const entries = r.out.split('\0').filter(Boolean);
@@ -62,7 +114,8 @@ function changes(cwd) {
   for (let i = 0; i < entries.length; i++) {
     const [xy, path] = [entries[i].slice(0, 2), entries[i].slice(3)];
     if (xy === '!!') {
-      if (!rebuilt(path)) ignored.push(path);
+      const rel = path.replace(/\/$/, '');
+      if (rebuilt(path) ? isLink(join(cwd, rel)) : !spare(cwd, rel, checkout)) ignored.push(path);
     } else {
       dirty++;
       if (/[RC]/.test(xy)) i++; // the next entry is the old name
@@ -92,9 +145,10 @@ function hiddenChanges(cwd) {
 /**
  * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
- * `hidden` the changed files that git status hides.
+ * `hidden` the changed files that git status hides. `checkout` is the project checkout: an ignored file it holds byte for
+ * byte is not the owner's.
  */
-export function inspectWorktree(wt, baseRef, now = Date.now()) {
+export function inspectWorktree(wt, baseRef, { now = Date.now(), checkout = null } = {}) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
@@ -102,7 +156,7 @@ export function inspectWorktree(wt, baseRef, now = Date.now()) {
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
-  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)) };
+  return { ...base, ...changes(wt.path, checkout), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)) };
 }
 
 const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
@@ -167,7 +221,7 @@ export function systemProcesses() {
  * The state of the worktree `wt` now. `processes` is the process list, or null when it failed: then it is not stale.
  * A project checkout, the folder this command runs in and a folder that a command line names are not stale either.
  */
-function stateNow(wt, baseRef, { projects, now = Date.now(), cwd = process.cwd(), processes }) {
+function stateNow(wt, baseRef, { projects, checkout, now = Date.now(), cwd = process.cwd(), processes }) {
   const path = canon(wt.path);
   const commands = processes?.map((p) => plain(p.command ?? '')) ?? null;
   const holds = [
@@ -175,7 +229,7 @@ function stateNow(wt, baseRef, { projects, now = Date.now(), cwd = process.cwd()
     inside(canon(cwd), path) && 'this command runs in it',
     !commands ? 'the process list failed' : commands.some((c) => c.includes(`${plain(path)}/`)) && 'a process runs from it',
   ].filter(Boolean);
-  return worktreeState(inspectWorktree(wt, baseRef, now), holds);
+  return worktreeState(inspectWorktree(wt, baseRef, { now, checkout }), holds);
 }
 
 /**
@@ -191,7 +245,7 @@ export function worktreeStates(projects, opts) {
       const path = canon(wt.path);
       if (seen.has(plain(path)) || !existsSync(path)) return [];
       seen.add(plain(path));
-      return [{ project: p.id, repo, path, branch: wt.branch, ...stateNow(wt, baseRef, { ...opts, projects }) }];
+      return [{ project: p.id, repo, path, branch: wt.branch, ...stateNow(wt, baseRef, { ...opts, projects, checkout: repo }) }];
     });
   }));
 }
@@ -228,7 +282,7 @@ function usedBy(path) {
 export function removeWorktree(repo, path, { projects, now = Date.now(), cwd = process.cwd(), listProcesses = systemProcesses }) {
   const wt = linkedWorktrees(repo).find((w) => plain(canon(w.path)) === plain(canon(path)));
   if (!wt) return { ok: false, out: 'not a linked worktree of a project' };
-  const { state, why } = stateNow(wt, baseRefOf(repo), { projects, now, cwd, processes: listProcesses() });
+  const { state, why } = stateNow(wt, baseRefOf(repo), { projects, checkout: repo, now, cwd, processes: listProcesses() });
   if (state !== 'stale') return { ok: false, out: why };
   const used = usedBy(path);
   if (used) return { ok: false, out: used };

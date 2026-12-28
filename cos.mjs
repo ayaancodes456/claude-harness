@@ -360,7 +360,7 @@ function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
 
   s.worktrees = listWorktrees(path);
   const baseRef = baseRefOf(path);
-  for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef));
+  for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef, { checkout: path }));
   s.hasGate = findGate(path, { id }) !== null;
   try {
     s.activeGates = readdirSync(join(path, '.claude', 'loop')).filter((f) => f.endsWith('.json')).length;

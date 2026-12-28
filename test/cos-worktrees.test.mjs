@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -199,12 +199,17 @@ describe('owner files', () => {
     own = join(tmp, 'own');
     git(tmp, 'init', '-b', 'main', own);
     mkdirSync(join(own, 'build'));
-    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\n');
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\nreports/\n*.tsbuildinfo\nnext-env.d.ts\n');
     writeFileSync(join(own, 'build', 'keep.txt'), 'k');
     writeFileSync(join(own, 'a.txt'), 'a');
     writeFileSync(join(own, 'b.txt'), 'b');
     git(own, 'add', '-f', '.gitignore', 'build/keep.txt', 'a.txt', 'b.txt');
     git(own, 'commit', '-m', 'init');
+    // Ignored files of the main checkout. A worktree that holds the same bytes at the same path loses nothing.
+    writeFileSync(join(own, '.env'), 'KEY=1');
+    mkdirSync(join(own, 'reports', 'old'), { recursive: true });
+    writeFileSync(join(own, 'reports', 'r.md'), 'r');
+    writeFileSync(join(own, 'reports', 'old', 'o.md'), 'o');
   });
   const stateWith = (name, files, flags = {}) => {
     const path = join(tmp, name);
@@ -239,5 +244,39 @@ describe('owner files', () => {
 
   test('a folder that git ignores as a whole and an install makes again is not', () => {
     assert.equal(stateWith('modules', { 'node_modules/x/index.js': 'x' }).state, 'stale');
+  });
+
+  test('an ignored file that the main checkout holds byte for byte is not the owner\'s', () => {
+    assert.equal(stateWith('same-env', { '.env': 'KEY=1' }).state, 'stale');
+    assert.equal(stateWith('same-reports', { 'reports/r.md': 'r', 'reports/old/o.md': 'o' }).state, 'stale');
+  });
+
+  test('an ignored file that differs from the main checkout, or that it lacks, is the owner\'s', () => {
+    const other = stateWith('other-env', { '.env': 'KEY=2' });
+    assert.equal(other.state, 'work');
+    assert.match(other.why, /1 ignored files git would delete \(\.env\)/);
+    assert.equal(stateWith('new-env', { '.env.local': 'KEY=1' }).state, 'work');
+    const report = stateWith('new-report', { 'reports/r.md': 'r', 'reports/old/new.md': 'n' });
+    assert.equal(report.state, 'work');
+    assert.match(report.why, /reports\//);
+  });
+
+  test('a file that a build writes again is not the owner\'s', () => {
+    assert.equal(stateWith('built', { 'tsconfig.tsbuildinfo': '{}', 'frontend/next-env.d.ts': '/// x', 'frontend/tsconfig.app.tsbuildinfo': '{}' }).state, 'stale');
+  });
+
+  test('a link or junction is the owner\'s, even where a copy or a rebuilt folder would not be', () => {
+    const outside = join(tmp, 'outside');
+    mkdirSync(join(outside, 'x'), { recursive: true });
+    writeFileSync(join(outside, 'x', 'index.js'), 'x');
+    for (const [name, link] of [['linked-modules', 'node_modules'], ['linked-reports', 'reports']]) {
+      const path = join(tmp, name);
+      git(own, 'worktree', 'add', '-b', name, path);
+      symlinkSync(link === 'reports' ? join(own, 'reports') : outside, join(path, link), 'junction');
+      const [w] = worktreeStates([{ id: 'o', checkouts: [own] }], { now: Date.parse(LATER), processes: [] }).filter((x) => x.branch === name);
+      assert.equal(w.state, 'work', name);
+      // Git for Windows lists a junction as an ignored folder. On Linux it is a link that a folder pattern does not ignore.
+      if (process.platform === 'win32') assert.match(w.why, new RegExp(`1 ignored files git would delete \\(${link}/\\)`), name);
+    }
   });
 });
