@@ -1046,7 +1046,8 @@ const limitReason = (what, project) => {
 /**
  * The project with steward limits that a command acts on, or null: by the repo it names (`repo` null when the wall can't
  * read the name), else by the folder it runs in. An unknown folder or repo counts as limited (`unknown: true`), and so does
- * an unreadable registry.
+ * an unreadable registry. A limited project that lists no repos may own any repo, so a named repo that is not the folder's
+ * origin is unknown while one exists.
  */
 function limitedProject(dir, deps, repo) {
   let projects;
@@ -1057,18 +1058,24 @@ function limitedProject(dir, deps, repo) {
   }
   const limited = projects.filter((p) => p.stewardLimits);
   if (!limited.length) return null;
-  if (repo === null || (repo === undefined && dir === null)) return { name: limited.map((p) => p.name).join(' or '), stewardLimits: { post: limited.every((p) => p.stewardLimits.post) }, unknown: true };
+  const unknown = (ps) => ({ name: ps.map((p) => p.name).join(' or '), stewardLimits: { post: ps.every((p) => p.stewardLimits.post) }, unknown: true });
+  if (repo === null || (repo === undefined && dir === null)) return unknown(limited);
   const origin = dir === null ? null : repoOf(deps.originUrl(dir));
   const target = repo ?? origin;
-  const byRepo = target && limited.find((p) => p.repos.some((r) => repoOf(r) === target));
-  if (byRepo || (repo !== undefined && repo !== origin)) return byRepo || null;
+  const byRepo = target && limited.find((p) => (p.repos ?? []).some((r) => repoOf(r) === target));
+  const repoless = limited.filter((p) => !p.repos?.length);
+  if (byRepo || (repo !== undefined && repo !== origin)) return byRepo || (repoless.length ? unknown(repoless) : null);
   const main = deps.mainCheckout(dir);
   return [projectForFolder(projects, dir), main && projectForFolder(projects, main)].find((p) => p?.stewardLimits) ?? null;
 }
 
-// GH_REPO and GIT_DIR set earlier on the line point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
-// `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. HARNESS_OWNER_PR counts only inline, on the one command.
-const TARGET_VAR = /^(GH_REPO|GIT_DIR)$/;
+// GH_REPO and GIT_DIR set earlier on the line may point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
+// `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. A bare one is not exported and may not run, so each value is one
+// more repo to check, never a replacement for the folder's. HARNESS_OWNER_PR counts only inline, on the one command.
+// GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS carry git config the wall can't read, such as remote.origin.mirror.
+// Any other word that names one (`eval export`, `printf -v`, `read`, PowerShell's `Set-Item env:`) sets an unknown value.
+const TARGET_VAR = /^(GH_REPO|GIT_DIR|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS)$/;
+const TARGET_WORD = /(^|[^\w${])(GH_REPO|GIT_DIR|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS)(?!\w)/gi;
 const SETS_VAR = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 function setsTarget(words, prefix) {
   let pairs = [];
@@ -1079,13 +1086,25 @@ function setsTarget(words, prefix) {
     const m = words.slice(1).join('').match(/^\$env:(\w+)=(.*)$/i);
     if (m) pairs = [[m[1].toUpperCase(), m[2]]];
   }
-  return Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
+  const set = Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
+  if (commandName(words[0] ?? '') !== 'unset') for (const m of words.join(' ').matchAll(TARGET_WORD)) set[m[2].toUpperCase()] ??= `$${m[2].toUpperCase()}`;
+  return set;
 }
 
-/** What a `gh pr|issue|repo|workflow|run` subcommand does that steward limits refuse: {what, post} (post: a comment or review), or null. */
+// gh's own commands, their aliases and its help topics (gh 2.101). Any other first word is a user alias or an extension,
+// which can run a limited command. `co` is left out: it is a default alias that `gh alias set --clobber` can change.
+const GH_COMMANDS = new Set(
+  ('auth browse codespace cs discussion gist issue org pr project release repo skill skills cache run workflow agent-task agent-tasks agent agents ' +
+    'alias api attestation at completion config copilot extension extensions ext gpg-key label licenses preview ruleset rs search secret ssh-key ' +
+    'status variable help accessibility actions environment exit-codes formatting mintty reference telemetry').split(' '),
+);
+
+/** What a gh command does that steward limits refuse: {what, post} (post: a comment or review), or null. */
 function limitedGhAct(group, sub, rest) {
   const has = (re) => rest.some((a) => re.test(a));
   const cmd = `gh ${group} ${sub}`;
+  if (!GH_COMMANDS.has(group)) return { what: `gh ${group}` };
+  if (group === 'alias') return ['set', 'import'].includes(sub) ? { what: cmd } : null;
   if (group === 'workflow') return ['disable', 'enable', 'run'].includes(sub) ? { what: cmd } : null;
   if (group === 'run') return ['cancel', 'rerun', 'delete'].includes(sub) ? { what: cmd } : null;
   if (group === 'pr') {
@@ -1093,9 +1112,12 @@ function limitedGhAct(group, sub, rest) {
     if (sub === 'comment' || sub === 'review') return { what: cmd, post: true };
     if ((sub === 'create' || sub === 'new') && has(/^(--reviewer(=|$)|-[dfwe]*r)/)) return { what: `${cmd} --reviewer` };
     if (sub === 'edit' && has(/^--add-reviewer(=|$)/)) return { what: `${cmd} --add-reviewer` };
-    if (sub === 'update-branch' && has(/^--rebase$/)) return { what: `${cmd} --rebase` };
+    if (sub === 'update-branch' && has(/^--rebase(=|$)/)) return { what: `${cmd} --rebase` };
   }
-  if (group === 'repo') return sub === 'sync' && has(/^--force$/) ? { what: `${cmd} --force` } : null;
+  if (group === 'repo') {
+    if (['delete', 'archive', 'rename', 'edit'].includes(sub)) return { what: cmd };
+    return sub === 'sync' && has(/^--force(=|$)/) ? { what: `${cmd} --force` } : null;
+  }
   if (group === 'issue' && ['comment', 'create', 'new'].includes(sub)) return { what: cmd, post: true };
   if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-[a-zA-Z]*c)/)) return { what: `${cmd} --comment`, post: true };
   return null;
@@ -1110,11 +1132,14 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   if (isGraphql(endpoint)) {
     const texts = graphqlTexts(api, cwd, command);
     // ghApiMerge refuses a query the wall can't read. A mutation names node ids, so only the folder and the text say whose.
-    if (typeof texts === 'string' || !texts.some((t) => /\bmutation\b/.test(t))) return null;
+    // A shell variable in the query (`${a}tation`) can make a mutation the text does not show.
+    if (typeof texts === 'string') return null;
+    const hidden = api.fields.some((f) => f.name === 'query' && f.file === undefined && shellVariable(f.value));
+    if (!hidden && !texts.some((t) => /\bmutation\b/.test(t))) return null;
     const flagged = repoFlag ?? env.GH_REPO;
     const named = texts.flatMap((t) => graphqlStrings([t], 'repositoryNameWithOwner')).map((r) => repoOf(r));
     const project = [flagged ? repoOf(flagged) : undefined, ...named].map((r) => limitedProject(cwd, deps, r)).find(Boolean);
-    return project ? limitReason('gh api graphql mutation', project) : null;
+    return project ? limitReason(hidden ? 'gh api graphql with a shell variable in the query' : 'gh api graphql mutation', project) : null;
   }
   if (verb === 'GET' || verb === 'HEAD') return null;
   const path = apiPath(endpoint, repoFlag, env, cwd, deps);
@@ -1153,7 +1178,11 @@ function checkLimitedPush(args, env, cwd, deps) {
   const { sub, rest, dir } = parseGit(args, gitDirOf(env, cwd));
   if (sub !== 'push') return null;
   const project = limitedProject(dir, deps);
-  return project && forcesPush(rest, dir, deps) ? limitReason('git push --force or --delete', project) : null;
+  if (!project) return null;
+  const globals = args.slice(0, args.length - rest.length - 1);
+  if (env.GIT_CONFIG_COUNT !== undefined || env.GIT_CONFIG_PARAMETERS !== undefined || globals.some((a) => a.startsWith('--config-env')))
+    return limitReason('git push with GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS or --config-env', project);
+  return forcesPush(rest, dir, deps) ? limitReason('git push --force or --delete', project) : null;
 }
 
 // ---- gh pr / gh repo ----
@@ -1163,7 +1192,10 @@ const REPO_FREE = new Set(['create', 'new', 'list', 'ls', 'clone', 'fork', 'giti
 const MERGE_VALUE = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo']);
 const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
 // gh reads the repo of a PR or issue URL argument on any github.com host form, and it wins over -R.
-const GITHUB_URL = /^(?:https?:\/\/)?(?:www\.)?github\.com\//i;
+const SELECTOR_URL = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+\/[^/\s]+)\/(?:pull|issues)\/\d+(?:[/?#]\S*)?$/i;
+const TEXT_VALUE = new Set(['-b', '--body', '-t', '--title', '--subject']);
+/** The arguments that can select a PR or issue: not the text of a body, title or subject. */
+const selectors = (args) => args.filter((a, j) => !TEXT_VALUE.has(args[j - 1]));
 
 /** Takes -R/--repo out of the arguments wherever it sits (gh accepts it before the subcommand too). */
 function takeRepoFlag(args) {
@@ -1184,25 +1216,52 @@ function checkGh(all, env, cwd, deps, command) {
   const api = parseGhApi(takeRepoFlag(all).rest);
   const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, takeRepoFlag(all).repo, env, cwd, deps, command) ?? ghApiLimited(api, takeRepoFlag(all).repo, env, cwd, deps, command));
   if (refused) return refused;
-  const { repo: flagged, rest: args } = takeRepoFlag(all);
+  const { repo: flagged, rest } = takeRepoFlag(all);
+  for (const args of ghReadings(rest)) {
+    const reason = checkGhCommand(args, flagged, env, cwd, deps);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+/**
+ * Finds gh's command words two ways, since flags can come before them: as gh does, where a flag with no `=` takes the
+ * next word as its value (`gh pr --body view merge 7` merges), and as the first two words that are not flags.
+ * @returns {string[][]} each reading as [command, subcommand, ...the other arguments]
+ */
+function ghReadings(args) {
+  const plain = args.flatMap((a, j) => (a.startsWith('-') ? [] : [j])).slice(0, 2);
+  const cobra = [];
+  for (let j = 0; j < args.length && cobra.length < 2 && args[j] !== '--'; j++) {
+    const a = args[j];
+    if (!a.startsWith('-')) cobra.push(j);
+    else if (!a.includes('=') && (a.startsWith('--') || a.length === 2) && !/^(-h|--help|--version)$/.test(a)) j++;
+  }
+  const readings = String(plain) === String(cobra) ? [plain] : [plain, cobra];
+  return readings.filter((at) => at.length).map((at) => [...at.map((j) => args[j]), ...args.filter((_, j) => !at.includes(j))]);
+}
+
+/** @returns {string | null} why one reading of a gh command is blocked, or null */
+function checkGhCommand(args, flagged, env, cwd, deps) {
   const [group, sub] = args;
-  if (!['pr', 'repo', 'issue', 'workflow', 'run'].includes(group)) return null;
   const help = (a) => a === '--help' || a === '-h';
-  if (!sub || sub.startsWith('-') || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) return null;
-  const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
+  if (GH_COMMANDS.has(group) && (!sub || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-')))) return null;
+  const rest = args.slice(2);
+  // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
+  // must be the origin, since an option value (`--source x/y`) can name a repo too.
+  const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
+  const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, rest);
   if (act) {
-    const repos = [flagged ?? env.GH_REPO, ...args.filter((a) => GITHUB_URL.test(a))].filter((r) => r != null);
-    const project = repos.length ? repos.map((r) => limitedProject(cwd, deps, repoOf(r))).find(Boolean) : limitedProject(cwd, deps);
+    // -R or an inline GH_REPO names the repo, else the folder does. A URL selector and a `gh repo` argument add theirs.
+    const certain = flagged ?? env.GH_REPO;
+    const repos = [certain === undefined ? undefined : repoOf(certain), ...repoArgs.map(repoOf), ...selectors(rest).flatMap((a) => (SELECTOR_URL.test(a) ? [repoOf(a)] : []))];
+    const project = repos.map((r) => limitedProject(cwd, deps, r)).find(Boolean);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
-  const rest = args.slice(2);
-  // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
-  // must be the origin, since an option value (`--source x/y`) can name a repo too.
-  const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
-  const url = rest.map((a) => a.match(PR_URL)).find(Boolean);
+  const url = selectors(rest).map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.
   const origin = cwd === null ? repoOf(named) : repoOf(deps.originUrl(cwd));
@@ -1497,6 +1556,12 @@ const unescaped = (t) =>
     const code = o === undefined ? parseInt(x ?? u ?? U, 16) : parseInt(o, 8);
     return code <= 0x10ffff ? String.fromCodePoint(code) : m;
   });
+
+/**
+ * True when a query holds a shell variable: `${a}`, `$1`, or a `$name` the query does not declare (`$name: Type`). Quotes
+ * are gone by now, so a GraphQL variable looks the same as a shell one; only an undeclared name can't be GraphQL.
+ */
+const shellVariable = (q) => /\$(?![A-Za-z_])/.test(q) || [...q.matchAll(/\$([A-Za-z_]\w*)/g)].some(([, n]) => !new RegExp(`\\$${n}\\s*:`).test(q));
 
 /**
  * Everything a `gh api graphql` call may send: its arguments, the whole line (the query can come from a variable or a
@@ -1994,9 +2059,12 @@ function assignsNameOf(word, command) {
 /**
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
+ * @param {Record<string, string>} inherited the variables set inline on the command that runs this one
+ * @param {Record<string, string[]>} carried every TARGET_VAR value set earlier on the line. It is never dropped at a `)`,
+ *   since PowerShell parentheses (`($env:GH_REPO = 'x')`) come here as a subshell.
  * @returns {string | null} why it is blocked, or null to let it run
  */
-export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
+export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, carried = {}) {
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -2019,7 +2087,6 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   let unlinked = false;
   const saved = [];
   const heads = new Map();
-  const targets = {};
   const inputs = [];
   const commands = splitCommands(command, inputs);
   for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
@@ -2034,13 +2101,15 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (raw[0] === 'command' && /^-[vV]$/.test(raw[1] ?? '')) continue;
     const unwrapped = unwrap(raw);
-    const env = { ...inherited, ...targets, ...unwrapped.env };
+    const env = { ...inherited, ...unwrapped.env };
+    // The steward and own-repo checks run with `env`, then once more for each carried value the command does not set inline.
+    const envs = [env, ...Object.entries(carried).filter(([k]) => !Object.hasOwn(unwrapped.env, k)).flatMap(([k, values]) => values.map((v) => ({ ...env, [k]: v })))];
     const words = unwrapped.words;
-    Object.assign(targets, setsTarget(words, unwrapped.env));
+    for (const [k, v] of Object.entries(setsTarget(words, unwrapped.env))) carried = { ...carried, [k]: [...(carried[k] ?? []), v] };
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
     const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
     if (unwrapped.inner && depth < 3) {
-      const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
+      const nested = decide(unwrapped.inner, here, deps, depth + 1, env, carried);
       if (nested) return nested;
     }
     const stdin = inputs.filter((s) => s.words === raw);
@@ -2048,7 +2117,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
     if (/\s/.test(words[0]) && depth < 3) {
-      const nested = decide(words.join(' '), here, deps, depth + 1, env);
+      const nested = decide(words.join(' '), here, deps, depth + 1, env, carried);
       if (nested) return nested;
       if (/\s/.test(commandName(words[0]))) continue;
     }
@@ -2067,7 +2136,9 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         dir = null;
         continue;
       }
-      const t = /^(\$\(pwd\)|`pwd`|\$\{?PWD\}?)$/.test(target ?? '') ? '.' : hostPath(target ?? '~');
+      // `cd $PWD` stays in the folder, unless the line sets PWD or defines a pwd function or alias.
+      const samePlace = /^(\$\(pwd\)|`pwd`|\$\{?PWD\}?)$/.test(target ?? '') && !/(^|[^\w${])PWD\b|\bpwd\s*\(\s*\)|\b(function|alias)\s+pwd\b/.test(lineText);
+      const t = samePlace ? '.' : hostPath(target ?? '~');
       // A folder named by a variable or command can't be known here; checks that need it are skipped.
       dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
       continue;
@@ -2080,13 +2151,13 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
           continue;
         }
         scriptLevel++;
-        const inner = decide(run.text, run.dir, deps, depth + 1, env);
+        const inner = decide(run.text, run.dir, deps, depth + 1, env, carried);
         scriptLevel--;
         if (inner) return inner;
       }
     }
     if (name === 'eval' && depth < 3) {
-      const inner = decide(args.join(' '), dir, deps, depth + 1, env);
+      const inner = decide(args.join(' '), dir, deps, depth + 1, env, carried);
       if (inner) return inner;
       continue;
     }
@@ -2095,12 +2166,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const flagC = c >= 0 ? c : args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const at = args[flagC + 1] === '--' ? flagC + 2 : flagC + 1;
       if (flagC >= 0 && args[at] != null) {
-        const inner = decide(args[at], here, deps, depth + 1, env);
+        const inner = decide(args[at], here, deps, depth + 1, env, carried);
         if (inner) return inner;
       } else if (args.every((a) => a.startsWith('-'))) {
         // With no -c and no script file, the shell runs what it reads on stdin.
         for (const text of stdin.map(stdinText)) {
-          const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env);
+          const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env, carried);
           if (inner) return inner;
         }
       }
@@ -2110,7 +2181,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       // `cmd /c text` runs the rest of the line; Git Bash writes the switch as //c.
       const c = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a));
       if (c >= 0 && c + 1 < args.length && depth < 3) {
-        const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env);
+        const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       continue;
@@ -2119,7 +2190,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const ps = psCommandText(name, args);
       if (ps?.refuse) return ps.refuse;
       if (ps && depth < 3) {
-        const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env);
+        const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       continue;
@@ -2135,7 +2206,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         return /\s/.test(a) ? [a] : [];
       });
       for (const line of lines) {
-        const nested = decide(line, here, deps, depth + 1, env);
+        const nested = decide(line, here, deps, depth + 1, env, carried);
         if (nested) return nested;
       }
     }
@@ -2143,7 +2214,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const e = args.findIndex((a) => a === '-exec' || a === '-execdir' || a === '-ok');
       if (e >= 0) {
         const end = args.findIndex((a, j) => j > e && (a === ';' || a === '+'));
-        const inner = decide(args.slice(e + 1, end < 0 ? undefined : end).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), here, deps, depth + 1, env);
+        const inner = decide(args.slice(e + 1, end < 0 ? undefined : end).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
     }
@@ -2153,7 +2224,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!vercelArgs && VERCEL_RUNNERS.has(name)) {
       const call = args.findIndex((a) => a === '-c' || a === '--call');
       if (call >= 0 && args[call + 1] != null) {
-        const inner = decide(args[call + 1], here, deps, depth + 1, env);
+        const inner = decide(args[call + 1], here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       const at = args.findIndex((a) => !a.startsWith('-') && isVercelBin(a));
@@ -2178,21 +2249,23 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const parsed = parseVercel(vercelArgs);
       const dashes = vercelArgs.indexOf('--');
       if (dashes >= 0 && parsed.positionals[0] === 'env' && parsed.positionals[1] === 'run' && depth < 3) {
-        const inner = decide(vercelArgs.slice(dashes + 1).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), vdir, deps, depth + 1, env);
+        const inner = decide(vercelArgs.slice(dashes + 1).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), vdir, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       continue;
     }
     if (name === 'gh') {
       if (unwrapped.xargs && takeRepoFlag(args).rest[0] === 'api') return '`xargs gh api` adds arguments the wall can\'t see, so it may merge or write a public branch. Run `gh api` with its arguments written out.';
-      const reason = checkGh(args, env, gitDirOf(env, here), deps, command);
-      if (reason) return reason;
+      for (const e of envs) {
+        const reason = checkGh(args, e, gitDirOf(e, here), deps, command);
+        if (reason) return reason;
+      }
     }
     if (name !== 'git') continue;
     const alias = expandAlias(args, here ?? cwd, deps);
     if (alias.refuse) return alias.refuse;
     if (alias.shell !== undefined) {
-      const nested = depth < 3 ? decide(alias.shell, here, deps, depth + 1, env) : 'these git aliases nest too deep for the wall to read. Run the git command they stand for.';
+      const nested = depth < 3 ? decide(alias.shell, here, deps, depth + 1, env, carried) : 'these git aliases nest too deep for the wall to read. Run the git command they stand for.';
       if (nested) return nested;
       continue;
     }
@@ -2201,7 +2274,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
     lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, XARGS_INPUT] : rest, gitDir, deps);
-    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? checkLimitedPush(gitArgs, env, here, deps) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
+    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? envs.map((e) => checkLimitedPush(gitArgs, e, here, deps)).find(Boolean) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
   }
