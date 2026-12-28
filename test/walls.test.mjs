@@ -2084,11 +2084,11 @@ describe('steward limits', () => {
     ]) assert.equal(why(cmd), null, `a GraphQL variable is not a shell variable: ${cmd}`);
   });
 
-  // Built by running every walls form of the PR #2 review rounds 1 to 3, steward-wall-proofs.txt and probe-fixC-final.tsv
-  // through decide() at 80119a8 (fixD-probe.mjs). Each row is a form 80119a8 refuses and the wall that refused it. The same
-  // wall must refuse it now, or the steward limit, which only the owner's yes passes. With that yes, the same wall must still
-  // refuse it.
-  test('every form refused at 80119a8 is still refused by the same wall', () => {
+  // Built by running every walls form of the PR #2 review rounds 1 to 4, steward-wall-proofs.txt and probe-fixC-final.tsv
+  // through decide() at 80119a8 and 2d174ca (fixD-probe.mjs, fixF-probe.mjs). Each row is a form 80119a8 or 2d174ca refuses
+  // and the wall that refused it. The same wall must refuse it now, or the steward limit, which only the owner's yes passes.
+  // With that yes, the same wall must still refuse it.
+  test('every form refused at 80119a8 or 2d174ca is still refused by the same wall', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
     const WALLS = {
@@ -2161,6 +2161,29 @@ describe('steward limits', () => {
       ["/tool", "git push -f https://github.com/org/app.git task", "push URL"],
       ["/tool", "git push -f git@github.com:ORG/APP.git task", "push URL"],
       ["/tool", "gh issue comment 7 -R ORG/App -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/app -b hi", "steward"],
+      ["/tool", "gh -Rorg/app issue comment 7 -b hi", "steward"],
+      ["/tool", "gh issue close 7 -Rorg/app -c done", "steward"],
+      ["/tool", "gh issue create -Rorg/app -t x -b y", "steward"],
+      ["/tool", "gh issue comment 7 -R org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -R org/a$\"\"pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 --repo=org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 --repo org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -R'org/app' -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -R github.com/org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment https://github.com/org/a$''pp/issues/7 -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/app -b hi; cd /tool", "steward"],
+      ["/tool", "bash -c 'gh issue comment 7 -Rorg/app -b hi'", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/app -b hi", "steward", 'ps'],
+      ["/tool", "gh api graphql -f query='mutation { x }' -Rorg/app", "steward"],
+      // Refused at 2d174ca, not at 80119a8.
+      ["/tool", "gh run cancel 5 -Rorg/app", "steward"],
+      ["/tool", "gh run cancel 5 -R org/a$''pp", "steward"],
+      ["/tool", "sh -c \"gh run cancel 5 -R org/a\\$''pp\"", "steward"],
+      ["/tool", "gh run delete 5 -Rorg/app", "steward"],
+      ["/tool", "gh workflow disable codeql.yml -Rorg/app", "steward"],
+      ["/tool", "gh workflow run ci.yml -Rorg/app", "steward"],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
@@ -2202,6 +2225,7 @@ describe('steward limits', () => {
       'gh issue comment https://github.com:443/org/app/issues/7 -b hi', 'gh issue comment 7 -R ORG/App -b hi', "gh issue comment 7 -R $'org/\\x61pp' -b hi",
       'gh pr comment 7 -R acme/tool -b "see org/app#5"', "gh issue comment 7 -R 'org'/'app' -b hi", 'gh_repo=org/app gh issue comment 7 -b hi',
       'x=GH_REPO=org/app; export $x; gh issue comment 7 -b hi', 'X=GH_; export ${X}REPO=org/app; gh issue comment 7 -b hi',
+      'gh run rerun 5 -dRorg/app', "gh run rerun 5 -dR org/a$''pp", "gh run rerun 5 -dRorg/a$''pp", "gh pr comment 7 -R acme/tool -b 'see org/a$''pp'",
     ]) assert.match(why(cmd, '/tool') ?? `allowed: ${cmd}`, LIMIT, cmd);
     for (const u of urls) assert.match(decide(fromPowerShell(`gh issue close ${u} --comment done`), '/tool', deps()) ?? `allowed: ${u}`, LIMIT, `PS> ${u}`);
     const named = deps({ registry: () => [{ ...project(false), checkouts: ['C:\\Code\\Aker-App'] }] });
@@ -2239,6 +2263,7 @@ describe('steward limits', () => {
       'gh pr comment 2 -R acme/tool -b "$(cat notes.md)"', 'gh pr comment 2 -R acme/tool --body="export GH_REPO first, then set GIT_DIR"',
       'git commit -m "read GIT_DIR=x and GH_REPO=y" && git push -f origin task', 'echo $GH_REPO; gh issue comment 7 -b x',
       'GIT_EDITOR=true git rebase --continue && git push --force-with-lease origin task', 'GIT_TERMINAL_PROMPT=0 git push -f origin task',
+      'gh issue comment 7 -Racme/tool -b hi', 'gh run cancel 5 -Racme/tool', 'gh pr comment 7 -Racme/tool -b hi',
     ]) assert.equal(why(cmd, '/tool'), null, cmd);
     assert.equal(why('git push origin task'), null, 'a plain push in Aker');
   });
