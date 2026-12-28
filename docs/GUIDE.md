@@ -524,3 +524,150 @@ No code checks that a worker followed poteto-mode.
 - It merges after both Opus reviews and the scope review pass and their findings are fixed.
 - Then it runs `install.sh`. It publishes nothing to the starter.
 
+## 7. Phone control and work that starts itself
+
+### My view, in short
+
+This part is an opinion, not a fact from the docs.
+
+- Your plan is sound. A plugged-in laptop that never sleeps is enough.
+- First: merge PR #2, keep the laptop awake, then turn on Remote Control and push notifications.
+- Automate the restart, not the sends.
+- Use Duet as your front door, not as the engine. The work stays on the PC, where walls and the gate guard it.
+
+### Claude Duet
+
+- An Anthropic app on iPhone, Android, Mac and the web, on Pro, Max, Ultra and Team plans.
+- It runs on its own cloud computer and keeps working after you close it.
+- It can start a Claude Code session and send a message to one. It asks first, unless you allow it always.
+- For a session on your computer, it may ask you to limit the chat to trusted devices.
+- It asks before important actions, such as sending email.
+- Its morning brief and check-ins count to your weekly limit, not the 5-hour one.
+- An owner of your Claude org must have it on: Organization settings, Products, Claude Duet.
+
+Source: [Get started with Claude Duet](https://support.claude.com/en/articles/17631495-get-started-with-claude-duet).
+
+**Duet and Microsoft 365:**
+
+- Duet can use your Microsoft 365 connector, because it checks your connected apps ([article](https://support.claude.com/en/articles/15183774-connect-to-microsoft-365)).
+- Today that means reading Outlook mail, calendar and Teams.
+- The Duet article does not name Microsoft 365 for sending.
+- Teams sending from Duet is not confirmed.
+
+### Duet and the hub: the 10-minute test
+
+You want Duet to send messages back and forth with the hub, so the hub does the work. This looks possible.
+
+1. Turn on Remote Control for the hub chat (`/remote-control`).
+2. From Duet on your phone, ask it to send the hub a harmless question, such as "what PRs are open?".
+3. Check that the hub answers and that Duet shows the reply.
+
+**Not confirmed:**
+
+- That replies come back into Duet.
+- The exact path. A guess: Remote Control.
+- That Duet can reach a chat that is already running.
+
+If the test fails, message the hub from the Claude app (Code, then Devices).
+
+### Ways to work from the phone
+
+- **Remote Control**: drive or start a session on your PC from the Claude app or claude.ai/code. The PC must be awake and the app running ([doc](https://code.claude.com/docs/en/remote-control)).
+- **Push notifications**: a push when a task finishes or needs a decision.
+- **Approve from the phone**: answer permission prompts. There is no Bypass mode ([doc](https://code.claude.com/docs/en/mobile)).
+- **Cloud sessions**: run with the PC off, on a GitHub clone ([doc](https://code.claude.com/docs/en/claude-code-on-the-web)).
+- **GitHub app**: read and review PRs. **A merge you make there skips walls and the `pr-check` merge wall.**
+
+### Set up Remote Control
+
+1. **Org switch, once.** A Team Owner turns on Remote Control at <https://claude.ai/admin-settings/claude-code>. If your org needs Trusted Devices, enroll the phone and the PC.
+2. **Desktop app.** Settings, Code, "Use Remote Control from your phone and other devices": pick **Continue and start new sessions**.
+3. **Folders.** Add the Aker repo, `aker-work` and the harness to the Folders list.
+4. **Current chat.** In the hub chat, type `/remote-control`.
+5. **Phone.** Install the Claude app with the same account and org. Allow notifications. Go to Code, Devices, your PC.
+6. **Push.** Turn on "Push when actions required" and "Push when Claude decides". The settings keys are `inputNeededNotifEnabled` and `agentPushNotifEnabled`.
+7. **PC awake.** Plug it in. Set the lid on power to "Do nothing". Keep the app open with "Keep computer awake" on.
+
+Missing chats on the phone are expected. A local chat shows only while Remote Control is connected for it. Cloud chats and local chats are separate lists.
+
+Docs: [Remote Control](https://code.claude.com/docs/en/remote-control), [desktop app](https://code.claude.com/docs/en/desktop). You said you will come back to this.
+
+### Email and Teams
+
+- Your Microsoft 365 connector has read scopes only (checked 2026-12-28).
+- It has no `Mail.Send` and no `ChatMessage.Send`.
+- So today Claude drafts, and you send.
+- No scheduled task of yours sends.
+- Some scheduled tasks can send without asking. That is a general warning from the connector article.
+
+To allow sends, Aker IT must turn on write tools:
+
+1. A Claude org Owner turns on the connector's write tools.
+2. An Entra Global Admin consents to the extra permissions.
+3. Teams write tools get unblocked, if they are off.
+
+Write tools cannot attach files.
+
+Your rule stays: two explicit yeses before any email or message.
+
+### Start work when the usage window resets
+
+**Layer 1, built in: auto-continue** ([doc](https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset))
+
+- On by default. Your version has it.
+- It does not start on its own in Remote Control or teammate sessions.
+- Not offered for background sessions or `-p` runs.
+- Not automatic when the reset is more than 24 hours away.
+- It stops after three continuations.
+- After more than 30 minutes of sleep, it waits for Enter.
+- Observation: the doc does not say whether desktop app chats auto-continue.
+
+**Layer 2: resume-paused.** See [Limits and usage resume](#limits-and-usage-resume-not-installed).
+
+**Layer 3: new work at reset. Not built.**
+
+- Suggestion: a queue of tasks you approved, plus a job that starts the next one.
+- This needs your go.
+
+### What 24/7 needs
+
+- **Power.** Keep it plugged in. On AC, sleep and hibernate are off. On battery it sleeps after 30 minutes.
+- **Lid.** Your lid sleeps the PC today. Set lid close on AC to "Do nothing", or keep it open.
+- **Keep-awake.** Turn on "Keep computer awake" in the desktop app.
+- **App open.** Local tasks run only while the app runs and the PC is awake.
+- **Restarts.** Your active hours are 9:00 to 3:00. Updates can restart the PC outside them ([doc](https://learn.microsoft.com/en-us/windows/deployment/update/waas-restart)). Add the app to startup apps.
+- **Network.** `claude remote-control` server mode exits after about 10 minutes offline.
+- **Docker.** Docker Desktop must run for the Aker backend tests.
+
+### Risks and guard rails
+
+- **A tap on your phone is an approval.** Keep walls and the deny rules on. Never use Bypass mode.
+- **A send goes out without you.** Never pick "Always allow" on a send tool. Keep the two-yes rule.
+- **Someone else steers your sessions.** Turn on Require trusted devices.
+- **Transcripts leave the PC.** With Remote Control on, Anthropic servers store the transcript. Keep secrets out of chats.
+- **Usage runs out overnight.** Five workers used 49% of a 5-hour window in about an hour. Start one job at a time.
+- **A merge you did not see.** The steward must never merge. That code change is not built yet. A GitHub app merge skips walls.
+- **An open laptop.** Lock the screen with Win+L. Tasks keep running.
+
+Keep these on:
+
+- `walls.mjs` and the deny rules.
+- The `pr-check` merge wall.
+- Your yes for anything public.
+- Two yeses for email and messages.
+- No PR reviewer without your yes.
+
+### The plan, in order
+
+Effort and risk are estimates.
+
+1. **Finish PR #2.** In progress in the harness session. Effort medium, risk medium.
+2. **Golden tests.** `setx` is done. Restart the app. The two code changes are requested. Effort small, risk low.
+3. **Keep the laptop awake.** Effort small, risk low.
+4. **Control from the phone.** See [Set up Remote Control](#set-up-remote-control). Effort small, risk medium.
+5. **Auto-resume.** Create `resume-paused-sessions` after step 1. The limits plan suggests hourly on Haiku, after a test. Effort small, risk low.
+6. **Email and Teams.** Ask your Microsoft 365 admin about write tools. Try Duet on read-only work first. Effort small plus IT time, risk high.
+7. **The other jobs, one at a time.** Daily review, then cleanup, then the steward. Effort small each, risk medium.
+8. **New work at reset.** Build the task queue as a harness PR. It needs your go. Effort medium, risk medium.
+
+You said "let's get this done" on this list. The harness session has steps 1 and 2.
