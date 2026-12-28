@@ -86,6 +86,12 @@ describe('worktrees --remove and compact status', () => {
     for (const keep of ['squashed', 'fresh', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
   });
 
+  test('--remove refuses a --now that is not a time', () => {
+    const r = cos(['worktrees', '--remove', '--now', 'later', '--processes', noProcesses], registry);
+    assert.equal(r.status, 2);
+    for (const keep of ['squashed', 'fresh']) assert.ok(existsSync(join(tmp, keep)), keep);
+  });
+
   test('--remove deletes the stale ones and leaves the rest', () => {
     const r = cos(['worktrees', '--remove', '--now', LATER, '--processes', noProcesses], registry);
     assert.match(r.stdout, /Removed 2 of 2/);

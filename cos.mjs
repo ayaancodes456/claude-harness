@@ -611,6 +611,7 @@ function cmdStatus(projects, flags, _positional, registryFile) {
 
 function cmdWorktrees(projects, flags, positional) {
   const now = flags.now ? Date.parse(flags.now) : Date.now();
+  if (!Number.isFinite(now)) return refuse('worktrees: --now needs an ISO time');
   const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
   const states = worktreeStates(projects, { now, processes: listProcesses() });
   const stale = states.filter((w) => w.state === 'stale');
