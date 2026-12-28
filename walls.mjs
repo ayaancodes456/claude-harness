@@ -1093,9 +1093,10 @@ function projectNames(p, deps) {
  * The limited project that a limited action may act on, or null. One rule, which only refuses more. The action may act on
  * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) any word on the line,
  * inside quotes too, names one: its repo on any host, in any case, or its folder; or (3) the line can change the target
- * in a way the wall can't read: `blind` says how for this command, lineBlind for an earlier one.
+ * in a way the wall can't read: `blind` says how for this command, lineBlind for an earlier one. `named` holds the repos
+ * the command names: a limited project that lists no repos may own any of them but the origin of `dir`.
  */
-function stewardTarget(dir, deps, blind = null) {
+function stewardTarget(dir, deps, blind = null, named = []) {
   let projects;
   try {
     projects = deps.registry();
@@ -1121,7 +1122,8 @@ function stewardTarget(dir, deps, blind = null) {
       lineBlind ??
       (folders.includes(null) ? 'a folder named by a variable, a command or `cd -`' : null) ??
       (/env:|setenvironmentvariable/i.test(text) ? 'a PowerShell env: write' : null) ??
-      (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null));
+      (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null) ??
+      (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(deps.originUrl(dir))) ? 'a repo that a limited project with no repos listed may own' : null));
   if (!hit.length && !why) return null;
   const ps = hit.length ? hit : limited;
   return { name: ps.map((p) => p.name).join(' or '), stewardLimits: { post: ps.every((p) => p.stewardLimits.post) }, blind: why };
@@ -1187,7 +1189,7 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
     const hidden = api.fields.some((f) => f.name === 'query' && f.file === undefined && shellVariable(f.value));
     if (!hidden && !texts.some((t) => /\bmutation\b/.test(t))) return null;
     lineTexts.push(...texts);
-    const project = stewardTarget(cwd, deps, unreadRepo);
+    const project = stewardTarget(cwd, deps, unreadRepo, [repoOf(named)].filter(Boolean));
     return project ? limitReason(hidden ? 'gh api graphql with a shell variable in the query' : 'gh api graphql mutation', project) : null;
   }
   if (verb === 'GET' || verb === 'HEAD') return null;
@@ -1196,7 +1198,7 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   if (!m && !/^(repositories\/|[$`])/i.test(path)) return null;
   lineTexts.push(path);
   const blind = !m || /[$`]/.test(m[1]) ? 'an API path with a repo number or a variable' : unreadRepo;
-  const project = stewardTarget(cwd, deps, blind);
+  const project = stewardTarget(cwd, deps, blind, m ? [m[1].toLowerCase()] : []);
   if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
   return limitReason(`gh api ${verb} ${endpoint}`, project);
 }
@@ -1322,7 +1324,8 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   if (act) {
     const repos = [flagged, env.GH_REPO].filter((r) => r != null);
     const unread = [...repos, ...selectors(rest)].some((w) => UNREAD.test(w)) ? 'a repo, PR or issue named by a variable or a brace' : repos.some((r) => !repoOf(r)) ? 'a repo name the wall cannot read' : null;
-    const project = stewardTarget(cwd, deps, act.blind ?? unread);
+    const namedRepos = [...repos, ...selectors(rest).filter((w) => /github\.com[:/]/i.test(w))].map(repoOf).filter(Boolean);
+    const project = stewardTarget(cwd, deps, act.blind ?? unread, namedRepos);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;

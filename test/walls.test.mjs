@@ -2049,11 +2049,13 @@ describe('steward limits', () => {
     assert.equal(why(`${mirror} git commit -m x`), null, 'not a push');
   });
 
-  test('a limited project with no repos is read by the origin of its checkouts, and is unknown when none can be read', () => {
+  test('a limited project with no repos is read by its checkouts, and may own any other named repo', () => {
     const bare = deps({ registry: () => [{ ...project(false), repos: [], checkouts: ['/aker'] }] });
     assert.match(why('gh pr merge 7 -R org/app --squash', '/aker', bare) ?? 'allowed', LIMIT, 'the folder is a checkout of the project');
     for (const cmd of ['gh pr comment 7 -R org/app -b x', 'gh api repos/org/app/issues/7/comments -f body=x']) assert.match(why(cmd, '/tool', bare) ?? 'allowed', LIMIT, `/tool: ${cmd}`);
     assert.equal(why('gh issue comment 7 -R acme/tool -b x', '/tool', bare), null, 'the origin of a folder in no limited project');
+    for (const cmd of ['gh api repos/some/other/issues/7/comments -f body=x', 'gh issue comment https://github.com/some/other/issues/7 -b x', 'GH_REPO=some/other gh pr merge 7 --squash'])
+      assert.match(why(cmd, '/tool', bare) ?? 'allowed', TARGET, `a repo the project may own: ${cmd}`);
     const blank = { ...bare, originUrl: (dir) => (dir === '/tool' ? 'https://github.com/acme/tool.git' : null) };
     assert.match(why('gh issue comment 7 -R acme/tool -b x', '/tool', blank) ?? 'allowed', TARGET, 'a checkout with no origin');
   });
