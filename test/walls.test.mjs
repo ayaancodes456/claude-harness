@@ -2013,6 +2013,34 @@ describe('steward limits', () => {
     assert.equal(why('cd "$X" && gh pr merge 7 -R acme/tool --squash', '/tool'), null, 'in an unknown folder -R is trusted');
   });
 
+  test('every probe form refused at 80119a8 is still refused', () => {
+    const input = join(tmp, 'auto-merge.json');
+    writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
+    const aker = [
+      'gh pr merge 538 -R org/app --squash', 'gh pr merge 538 -R org/app --auto --squash', 'gh pr ready 538 -R org/app',
+      'gh pr comment 538 -R org/app --body x', 'gh pr review 538 -R org/app --approve', 'gh pr edit 538 -R org/app --add-reviewer aker-moe',
+      'gh pr create -R org/app --reviewer aker-moe', 'gh api repos/org/app/issues/538/comments -f body=x',
+      'gh api repos/org/app/pulls/538/reviews -f event=APPROVE', 'gh api repos/org/app/pulls/538/merge -X PUT',
+      'git push --force origin x', 'git push --force-with-lease origin x', 'git push -f origin x', 'git push origin +x',
+      'gh pr close 7 -dc done', 'gh pr comment 7 -b x', 'gh pr create --draft --fill', 'gh pr edit 7 --body x', `gh api graphql --input ${input}`,
+      'HARNESS_OWNER_PR=0 gh pr ready 7 -R org/app', 'HARNESS_OWNER_PR=yes gh pr ready 7 -R org/app',
+      'GIT_DIR=/tool/.git; git push -f origin task', 'GH_REPO=acme/tool; gh issue comment 7 -b hi',
+      'gh issue comment 7 -b "github.com/acme/tool has the same bug"', 'GH_REPO=acme/tool; gh pr ready 7',
+      '(export GH_REPO=acme/tool); gh issue comment 7 -b hi', 'GIT_DIR=/tool/.git; gh pr comment 7 -b hi', 'gh pr update-branch 7 --rebase=true',
+    ];
+    const tool = [
+      'gh pr ready https://www.github.com/org/app/pull/7', 'GH_REPO=acme/tool; gh pr comment 5 -b hi', 'GH_REPO=acme/tool; gh pr merge 5 --squash',
+      '(export GH_REPO=acme/tool); gh pr comment 5 -b hi', 'GIT_DIR=/tool/.git; gh pr comment 5 -b hi', 'PWD=/aker; cd $PWD && git push -f origin task',
+    ];
+    for (const cmd of aker) assert.ok(why(cmd), `/aker: ${cmd}`);
+    for (const cmd of tool) assert.ok(why(cmd, '/tool'), `/tool: ${cmd}`);
+    for (const cmd of ['gh pr ready 538 -R org/app', 'git push --force origin x']) assert.match(decide(fromPowerShell(cmd), '/aker', deps()) ?? 'allowed', LIMIT, `PS /aker: ${cmd}`);
+    // These are refused by the own-repo rule alone. With -R org/app the steward limit must refuse them too.
+    for (const cmd of tool.slice(1, 5)) assert.match(why(`${cmd} -R org/app`, '/tool') ?? 'allowed', LIMIT, `/tool: ${cmd} -R org/app`);
+    // The one form allowed on purpose: `cd "$(pwd)"` stays in /tool, a folder with no limits.
+    assert.equal(why('cd "$(pwd)" && git push --force-with-lease origin feat', '/tool'), null);
+  });
+
   test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
     for (const cmd of ['cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat', 'cd `pwd` && gh pr close 7 -R acme/tool'])
       assert.equal(why(cmd, '/tool'), null, cmd);
