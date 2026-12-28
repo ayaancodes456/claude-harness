@@ -74,25 +74,44 @@ function changes(cwd) {
 }
 
 /**
- * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null}}
- * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's.
+ * Changed files that git status hides: skip-worktree (tag S) and assume-unchanged (lowercase tag) files whose content
+ * differs from the index. `git worktree remove` deletes them too. Null when git could not compare them.
+ */
+function hiddenChanges(cwd) {
+  const r = git(cwd, 'ls-files', '-v', '-s', '-z');
+  if (!r.ok) return null;
+  const flagged = r.out.split('\0').flatMap((entry) => {
+    const m = entry.match(/^(\S) \d+ (\w+) \d\t(.+)$/s);
+    return m && (m[1] === 'S' || /[a-z]/.test(m[1])) && existsSync(join(cwd, m[3])) ? [{ blob: m[2], path: m[3] }] : [];
+  });
+  if (!flagged.length) return [];
+  const h = git(cwd, 'hash-object', '--', ...flagged.map((f) => f.path));
+  if (!h.ok) return null;
+  const blobs = h.out.split('\n');
+  return flagged.filter((f, i) => blobs[i] !== f.blob).map((f) => f.path);
+}
+
+/**
+ * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null}}
+ * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
+ * `hidden` the changed files that git status hides.
  */
 export function inspectWorktree(wt, baseRef, now = Date.now()) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [] };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [] };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
-  return { ...base, ...changes(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)) };
+  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)) };
 }
 
-const ownerFiles = ({ ignored }) => {
-  if (!ignored) return 'git could not list its ignored files';
-  const shown = ignored.slice(0, 3).join(', ') + (ignored.length > 3 ? ', ...' : '');
-  return ignored.length > 0 && `${ignored.length} ignored files git would delete (${shown})`;
-};
+const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
+const ownerFiles = ({ ignored, hidden }) => [
+  !ignored ? 'git could not list its ignored files' : ignored.length > 0 && `${ignored.length} ignored files git would delete (${named(ignored)})`,
+  !hidden ? 'git could not compare its skip-worktree files' : hidden.length > 0 && `${hidden.length} changed files that git status hides (${named(hidden)})`,
+];
 
 /**
  * The state of one inspected worktree. 'work': a removal would lose something. 'stale': nothing would be lost, it is
@@ -101,7 +120,7 @@ const ownerFiles = ({ ignored }) => {
  * @returns {{state: 'work' | 'stale' | 'keep', why: string}}
  */
 export function worktreeState(w, holds = []) {
-  const work = [w.dirty > 0 && `${w.dirty} uncommitted`, !w.merged && w.ahead > 0 && `${w.ahead} unmerged`, ownerFiles(w)].filter(Boolean);
+  const work = [w.dirty > 0 && `${w.dirty} uncommitted`, !w.merged && w.ahead > 0 && `${w.ahead} unmerged`, ...ownerFiles(w)].filter(Boolean);
   if (work.length) return { state: 'work', why: work.join(', ') };
   const keep = [...holds, w.missing && 'missing', w.locked && 'locked', w.ageDays < 1 && 'less than a day old', !w.merged && 'not merged'].filter(Boolean);
   if (keep.length) return { state: 'keep', why: keep.join(', ') };

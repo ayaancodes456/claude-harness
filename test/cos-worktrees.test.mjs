@@ -184,12 +184,15 @@ describe('owner files', () => {
     mkdirSync(join(own, 'build'));
     writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\n');
     writeFileSync(join(own, 'build', 'keep.txt'), 'k');
-    git(own, 'add', '-f', '.gitignore', 'build/keep.txt');
+    writeFileSync(join(own, 'a.txt'), 'a');
+    writeFileSync(join(own, 'b.txt'), 'b');
+    git(own, 'add', '-f', '.gitignore', 'build/keep.txt', 'a.txt', 'b.txt');
     git(own, 'commit', '-m', 'init');
   });
-  const stateWith = (name, files) => {
+  const stateWith = (name, files, flags = {}) => {
     const path = join(tmp, name);
     git(own, 'worktree', 'add', '-b', name, path);
+    for (const [file, flag] of Object.entries(flags)) git(path, 'update-index', flag, file);
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(join(path, file, '..'), { recursive: true });
       writeFileSync(join(path, file), text);
@@ -208,6 +211,13 @@ describe('owner files', () => {
     const w = stateWith('creds-in-build', { 'build/creds.json': '{}' });
     assert.equal(w.state, 'work');
     assert.match(w.why, /build\/creds\.json/);
+  });
+
+  test('a changed file that git status hides is the owner\'s', () => {
+    const w = stateWith('hidden', { 'a.txt': 'mine', 'b.txt': 'mine' }, { 'a.txt': '--skip-worktree', 'b.txt': '--assume-unchanged' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /2 changed files that git status hides \(a\.txt, b\.txt\)/);
+    assert.equal(stateWith('hidden-same', {}, { 'a.txt': '--skip-worktree' }).state, 'stale');
   });
 
   test('a folder that git ignores as a whole and an install makes again is not', () => {
