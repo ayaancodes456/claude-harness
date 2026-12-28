@@ -1106,7 +1106,10 @@ function limitedGhAct(group, sub, rest) {
     if (sub === 'edit' && has(/^--add-reviewer(=|$)/)) return { what: `${cmd} --add-reviewer` };
     if (sub === 'update-branch' && has(/^--rebase(=|$)/)) return { what: `${cmd} --rebase` };
   }
-  if (group === 'repo') return sub === 'sync' && has(/^--force(=|$)/) ? { what: `${cmd} --force` } : null;
+  if (group === 'repo') {
+    if (['delete', 'archive', 'rename', 'edit'].includes(sub)) return { what: cmd };
+    return sub === 'sync' && has(/^--force(=|$)/) ? { what: `${cmd} --force` } : null;
+  }
   if (group === 'issue' && ['comment', 'create', 'new'].includes(sub)) return { what: cmd, post: true };
   if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-[a-zA-Z]*c)/)) return { what: `${cmd} --comment`, post: true };
   return null;
@@ -1228,21 +1231,21 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   const [group, sub] = args;
   const help = (a) => a === '--help' || a === '-h';
   if (GH_COMMANDS.has(group) && (!sub || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-')))) return null;
-  const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
+  const rest = args.slice(2);
+  // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
+  // must be the origin, since an option value (`--source x/y`) can name a repo too.
+  const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
+  const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, rest);
   if (act) {
-    // -R or an inline GH_REPO names the repo, else the folder does. A URL selector adds its repo.
+    // -R or an inline GH_REPO names the repo, else the folder does. A URL selector and a `gh repo` argument add theirs.
     const certain = flagged ?? env.GH_REPO;
-    const repos = [certain === undefined ? undefined : repoOf(certain), ...selectors(args).flatMap((a) => (SELECTOR_URL.test(a) ? [repoOf(a)] : []))];
+    const repos = [certain === undefined ? undefined : repoOf(certain), ...repoArgs.map(repoOf), ...selectors(rest).flatMap((a) => (SELECTOR_URL.test(a) ? [repoOf(a)] : []))];
     const project = repos.map((r) => limitedProject(cwd, deps, r)).find(Boolean);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
-  const rest = args.slice(2);
-  // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
-  // must be the origin, since an option value (`--source x/y`) can name a repo too.
-  const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
   const url = selectors(rest).map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.

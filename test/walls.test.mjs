@@ -2028,6 +2028,14 @@ describe('steward limits', () => {
       assert.equal(why(cmd), null, `reads stay allowed: ${cmd}`);
   });
 
+  test('refuses gh repo delete, archive, rename and edit in the limited repo', () => {
+    for (const cmd of ['gh repo delete org/app --yes', 'gh repo archive org/app --yes', 'gh repo rename app2', 'gh repo edit --enable-auto-merge', 'gh repo edit org/app --visibility public'])
+      assert.match(why(cmd) ?? 'allowed', LIMIT, `/aker: ${cmd}`);
+    assert.match(why('gh repo delete org/app --yes', '/tool') ?? 'allowed', LIMIT, 'the repo argument names the limited repo');
+    for (const cmd of ['gh repo view org/app', 'gh repo clone org/app']) assert.equal(why(cmd), null, cmd);
+    assert.equal(why('gh repo edit acme/tool --description x', '/tool'), null, 'a repo with no limits');
+  });
+
   test('every probe form refused at 80119a8 is still refused', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
