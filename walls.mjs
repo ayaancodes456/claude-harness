@@ -2077,7 +2077,9 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {},
         dir = null;
         continue;
       }
-      const t = /^(\$\(pwd\)|`pwd`|\$\{?PWD\}?)$/.test(target ?? '') ? '.' : hostPath(target ?? '~');
+      // `cd $PWD` stays in the folder, unless the line sets PWD or defines a pwd function or alias.
+      const samePlace = /^(\$\(pwd\)|`pwd`|\$\{?PWD\}?)$/.test(target ?? '') && !/(^|[^\w${])PWD\b|\bpwd\s*\(\s*\)|\b(function|alias)\s+pwd\b/.test(lineText);
+      const t = samePlace ? '.' : hostPath(target ?? '~');
       // A folder named by a variable or command can't be known here; checks that need it are skipped.
       dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
       continue;

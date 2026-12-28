@@ -2016,6 +2016,8 @@ describe('steward limits', () => {
   test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
     for (const cmd of ['cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat', 'cd `pwd` && gh pr close 7 -R acme/tool'])
       assert.equal(why(cmd, '/tool'), null, cmd);
+    for (const cmd of ['PWD=/aker; cd $PWD && git push -f origin task', 'export PWD=/aker; cd "${PWD}" && git push -f origin task', 'pwd() { echo /aker; }; cd "$(pwd)" && git push -f origin task', 'function pwd { echo /aker; }; cd `pwd` && git push -f origin task'])
+      assert.ok(why(cmd, '/tool'), `a line that sets PWD or defines pwd makes the folder unknown: ${cmd}`);
     const unknown = why('cd $X && git push -f origin task', '/tool');
     assert.match(unknown, /can't read the folder or repo, and it may be Aker/);
     assert.doesNotMatch(unknown, /not allowed in Aker/);
