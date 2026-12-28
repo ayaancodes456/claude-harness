@@ -1164,7 +1164,10 @@ const REPO_FREE = new Set(['create', 'new', 'list', 'ls', 'clone', 'fork', 'giti
 const MERGE_VALUE = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo']);
 const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
 // gh reads the repo of a PR or issue URL argument on any github.com host form, and it wins over -R.
-const GITHUB_URL = /^(?:https?:\/\/)?(?:www\.)?github\.com\//i;
+const SELECTOR_URL = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+\/[^/\s]+)\/(?:pull|issues)\/\d+(?:[/?#]\S*)?$/i;
+const TEXT_VALUE = new Set(['-b', '--body', '-t', '--title', '--subject']);
+/** The arguments that can select a PR or issue: not the text of a body, title or subject. */
+const selectors = (args) => args.filter((a, j) => !TEXT_VALUE.has(args[j - 1]));
 
 /** Takes -R/--repo out of the arguments wherever it sits (gh accepts it before the subcommand too). */
 function takeRepoFlag(args) {
@@ -1192,8 +1195,10 @@ function checkGh(all, env, cwd, deps, command) {
   if (!sub || sub.startsWith('-') || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) return null;
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, args.slice(2));
   if (act) {
-    const repos = [flagged ?? env.GH_REPO, ...args.filter((a) => GITHUB_URL.test(a))].filter((r) => r != null);
-    const project = repos.length ? repos.map((r) => limitedProject(cwd, deps, repoOf(r))).find(Boolean) : limitedProject(cwd, deps);
+    // -R or an inline GH_REPO names the repo, else the folder does. A URL selector adds its repo.
+    const certain = flagged ?? env.GH_REPO;
+    const repos = [certain === undefined ? undefined : repoOf(certain), ...selectors(args).flatMap((a) => (SELECTOR_URL.test(a) ? [repoOf(a)] : []))];
+    const project = repos.map((r) => limitedProject(cwd, deps, r)).find(Boolean);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;
@@ -1203,7 +1208,7 @@ function checkGh(all, env, cwd, deps, command) {
   // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
   // must be the origin, since an option value (`--source x/y`) can name a repo too.
   const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
-  const url = rest.map((a) => a.match(PR_URL)).find(Boolean);
+  const url = selectors(rest).map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.
   const origin = cwd === null ? repoOf(named) : repoOf(deps.originUrl(cwd));

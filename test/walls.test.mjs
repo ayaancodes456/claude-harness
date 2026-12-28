@@ -1999,6 +1999,20 @@ describe('steward limits', () => {
     assert.match(decide(fromPowerShell("($env:GH_REPO = 'org/app'); gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell parentheses are not a subshell');
   });
 
+  test('a github.com word in a text value is not a target; a PR or issue URL adds one and the folder still counts', () => {
+    for (const cmd of [
+      'gh issue comment 7 -b "github.com/acme/tool has the same bug"',
+      'gh issue comment 7 -b "https://github.com/acme/tool/issues/3 has the same bug"',
+      'gh issue comment 7 --body https://github.com/acme/tool/issues/3',
+      'gh issue create -t https://github.com/acme/tool/issues/3 -b x',
+      'gh issue comment https://github.com/acme/tool/issues/3 -b hi',
+      'gh workflow disable https://github.com/acme/tool/pull/3',
+    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/aker: ${cmd}`);
+    assert.equal(why('gh issue comment 7 -b "see https://github.com/org/app/issues/3"', '/tool'), null, 'a URL in the body text is not a target');
+    assert.match(why('gh pr comment 7 -b https://github.com/acme/tool/pull/3', '/tool') ?? 'allowed', /names no repo/, 'a URL in the body does not name the repo');
+    assert.equal(why('cd "$X" && gh pr merge 7 -R acme/tool --squash', '/tool'), null, 'in an unknown folder -R is trusted');
+  });
+
   test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
     for (const cmd of ['cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat', 'cd `pwd` && gh pr close 7 -R acme/tool'])
       assert.equal(why(cmd, '/tool'), null, cmd);
