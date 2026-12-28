@@ -208,6 +208,21 @@ describe('removeWorktree', () => {
     assert.ok(existsSync(join(late, '.env.local')));
   });
 
+  test('names a worktree that git leaves on disk with no error as half removed', { skip: process.platform !== 'win32' && 'git for Windows only' }, () => {
+    const left = join(tmp, 'left');
+    git(repo, 'worktree', 'add', '-b', 'left', left);
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env*\nnode_modules/\n');
+    const outside = join(tmp, 'left-outside');
+    mkdirSync(outside);
+    mkdirSync(join(left, 'node_modules'));
+    symlinkSync(outside, join(left, 'node_modules', 'link'), 'junction');
+    const r = removeWorktree(repo, left, { projects: [{ id: 'p', checkouts: [repo] }], now: Date.parse(LATER), listProcesses: () => [] });
+    assert.ok(existsSync(left));
+    assert.equal(r.ok, false);
+    assert.equal(r.half, true, r.out);
+    assert.match(r.out, /git reported no error\. Left: the folder/);
+  });
+
   test('names a half-removed worktree, what git said and what is left, and gives no delete command', { skip: process.platform !== 'win32' && process.getuid() === 0 && 'root deletes any file' }, async () => {
     const half = join(tmp, 'half');
     git(repo, 'worktree', 'add', '-b', 'half', half);
