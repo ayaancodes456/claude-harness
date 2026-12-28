@@ -612,6 +612,8 @@ function cmdStatus(projects, flags, _positional, registryFile) {
 function cmdWorktrees(projects, flags, positional) {
   const now = flags.now ? Date.parse(flags.now) : Date.now();
   if (!Number.isFinite(now)) return refuse('worktrees: --now needs an ISO time');
+  // node --test sets NODE_TEST_CONTEXT. A fake process list or time would skip the checks of a real removal.
+  if (flags.remove && (flags.processes || flags.now) && !process.env.NODE_TEST_CONTEXT) return refuse('worktrees: --remove takes no --processes or --now: --processes and --now are for tests only');
   const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
   const states = worktreeStates(projects, { now, processes: listProcesses() });
   const stale = states.filter((w) => w.state === 'stale');

@@ -92,6 +92,16 @@ describe('worktrees --remove and compact status', () => {
     for (const keep of ['squashed', 'fresh']) assert.ok(existsSync(join(tmp, keep)), keep);
   });
 
+  test('--remove refuses the test flags --processes and --now outside a test run', () => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT'));
+    for (const extra of [['--now', LATER], ['--processes', noProcesses], ['--now', LATER, '--processes', noProcesses]]) {
+      const r = spawnSync(process.execPath, [COS, 'worktrees', '--remove', join(tmp, 'fresh'), ...extra, '--registry', registry], { encoding: 'utf8', env: { ...env, COS_UPTIME_SEC: '0' } });
+      assert.equal(r.status, 2, extra.join(' '));
+      assert.match(r.stderr, /--processes and --now are for tests only/);
+      assert.ok(existsSync(join(tmp, 'fresh')), extra.join(' '));
+    }
+  });
+
   test('--remove deletes the stale ones and leaves the rest', () => {
     const r = cos(['worktrees', '--remove', '--now', LATER, '--processes', noProcesses], registry);
     assert.match(r.stdout, /Removed 2 of 2/);
