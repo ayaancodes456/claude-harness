@@ -346,6 +346,7 @@ describe('key-scan on a real repo', () => {
     const own = push(first);
     assert.equal(own.code, 1, 'the entry is in the pushed commits');
     assert.match(own.text, /a new entry in this change does not count/);
+    assert.match(own.text, /add its file to \.key-scan-allow on the base branch first/, 'the hint names the base-only rule');
     git(dir, 'update-ref', 'refs/remotes/origin/main', listed);
     assert.equal(push(zero).code, 0, 'a new branch: the list of the remote commit it starts from counts');
     git(dir, 'update-ref', 'refs/remotes/origin/main', first);
