@@ -17,7 +17,7 @@ const git = (cwd, ...a) => {
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
 };
-const cos = (args, registry) => spawnSync('node', [COS, ...args, '--registry', registry], { encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0' } });
+const cos = (args, registry) => spawnSync('node', [COS, ...args, '--registry', registry], { encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0', COS_TEST_FLAGS: '1' } });
 
 let tmp, repo, registry, noProcesses;
 before(() => {
@@ -141,10 +141,9 @@ describe('worktrees --remove and compact status', () => {
     for (const keep of ['squashed', 'fresh']) assert.ok(existsSync(join(tmp, keep)), keep);
   });
 
-  test('--remove refuses the test flags --processes and --now outside a test run', () => {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT'));
+  test('--remove refuses the test flags --processes and --now outside a test run, also under node --test', () => {
     for (const extra of [['--now', LATER], ['--processes', noProcesses], ['--now', LATER, '--processes', noProcesses]]) {
-      const r = spawnSync(process.execPath, [COS, 'worktrees', '--remove', join(tmp, 'fresh'), ...extra, '--registry', registry], { encoding: 'utf8', env: { ...env, COS_UPTIME_SEC: '0' } });
+      const r = spawnSync(process.execPath, [COS, 'worktrees', '--remove', join(tmp, 'fresh'), ...extra, '--registry', registry], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8', COS_UPTIME_SEC: '0' } });
       assert.equal(r.status, 2, extra.join(' '));
       assert.match(r.stderr, /--processes and --now are for tests only/);
       assert.ok(existsSync(join(tmp, 'fresh')), extra.join(' '));
@@ -176,7 +175,7 @@ describe('worktrees --remove reads the process list', () => {
     writeFileSync(fake, FAKE_PROCESSES);
     chmodSync(fake, 0o755);
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
-    return spawnSync(process.execPath, [COS, 'worktrees', '--remove', path, '--now', LATER, '--registry', registry], { encoding: 'utf8', env: { ...env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_PROCESSES: mode, COS_UPTIME_SEC: '0' } });
+    return spawnSync(process.execPath, [COS, 'worktrees', '--remove', path, '--now', LATER, '--registry', registry], { encoding: 'utf8', env: { ...env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_PROCESSES: mode, COS_UPTIME_SEC: '0', COS_TEST_FLAGS: '1' } });
   };
 
   test('removes nothing when the list is empty, has errors or lacks this process', () => {
