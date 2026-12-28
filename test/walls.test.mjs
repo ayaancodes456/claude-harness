@@ -2109,6 +2109,12 @@ describe('steward limits', () => {
     assert.equal(why('cd "$(pwd)" && git push --force-with-lease origin feat', '/tool'), null);
   });
 
+  test('-R, an inline GH_REPO or an inline GIT_DIR adds a repo and never drops the known folder', () => {
+    for (const cmd of ['gh issue comment 7 -R acme/tool -b hi', 'GH_REPO=acme/tool gh issue comment 7 -b hi', 'gh workflow disable codeql.yml -R acme/tool', 'GIT_DIR=/tool/.git git push -f origin task', 'GIT_DIR=/tool/.git gh issue comment 7 -b hi'])
+      assert.match(why(cmd) ?? `allowed: ${cmd}`, LIMIT, cmd);
+    assert.equal(why('cd $X && gh issue comment 7 -R acme/tool -b hi', '/tool'), null, 'an unknown folder trusts the repo written out, as at 80119a8');
+  });
+
   test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
     for (const cmd of ['cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat', 'cd `pwd` && gh pr close 7 -R acme/tool'])
       assert.equal(why(cmd, '/tool'), null, cmd);

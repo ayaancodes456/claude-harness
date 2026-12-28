@@ -1252,9 +1252,12 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, rest);
   if (act) {
-    // -R or an inline GH_REPO names the repo, else the folder does. A URL selector and a `gh repo` argument add theirs.
+    // The known folder's repo is always checked (`undefined`). -R or an inline GH_REPO, a URL selector and a `gh repo`
+    // argument add theirs. An unknown folder trusts -R or GH_REPO, as gh does.
     const certain = flagged ?? env.GH_REPO;
-    const repos = [certain === undefined ? undefined : repoOf(certain), ...repoArgs.map(repoOf), ...selectors(rest).flatMap((a) => (SELECTOR_URL.test(a) ? [repoOf(a)] : []))];
+    const named = certain === undefined ? [] : [repoOf(certain)];
+    const folder = certain === undefined || cwd !== null ? [undefined] : [];
+    const repos = [...folder, ...named, ...repoArgs.map(repoOf), ...selectors(rest).flatMap((a) => (SELECTOR_URL.test(a) ? [repoOf(a)] : []))];
     const project = repos.map((r) => limitedProject(cwd, deps, r)).find(Boolean);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
@@ -2103,7 +2106,9 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {},
     const unwrapped = unwrap(raw);
     const env = { ...inherited, ...unwrapped.env };
     // The steward and own-repo checks run with `env`, then once more for each carried value the command does not set inline.
+    // A GIT_DIR adds a repo and never drops the folder's own, so they run without it too.
     const envs = [env, ...Object.entries(carried).filter(([k]) => !Object.hasOwn(unwrapped.env, k)).flatMap(([k, values]) => values.map((v) => ({ ...env, [k]: v })))];
+    if (env.GIT_DIR !== undefined) envs.push({ ...env, GIT_DIR: undefined });
     const words = unwrapped.words;
     for (const [k, v] of Object.entries(setsTarget(words, unwrapped.env))) carried = { ...carried, [k]: [...(carried[k] ?? []), v] };
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
