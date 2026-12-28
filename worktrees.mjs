@@ -1,7 +1,7 @@
-// Worktree state for status and the stale-worktree cleanup. Git reads only, except `removeWorktree`.
-import { spawnSync } from 'node:child_process';
-import { realpathSync, renameSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+// Worktree state for `cos status`, `cos cleanup` and `cos worktrees`. Git reads only, except `removeWorktree`.
+import { existsSync, realpathSync, renameSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { spawnSync } from './run.mjs';
 
 const DAY_MS = 86_400_000;
 
@@ -13,6 +13,10 @@ function git(cwd, ...args) {
 }
 
 const canon = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+
+/** Paths compare without case and with one kind of slash, as Windows treats them. */
+export const plain = (p) => (process.platform === 'win32' ? p.replace(/\\/g, '/').toLowerCase() : p);
+export const inside = (child, parent) => plain(child) === plain(parent) || plain(child).startsWith(`${plain(parent)}/`);
 
 /** The ref worktree branches are compared with: origin/<default> when present, else the local default. */
 export function baseRefOf(repo) {
@@ -38,12 +42,6 @@ function addsNothing(cwd, baseRef) {
   const merged = git(cwd, 'merge-tree', '--write-tree', baseRef, 'HEAD');
   const base = git(cwd, 'rev-parse', `${baseRef}^{tree}`);
   return merged.ok && base.ok && merged.out.split('\n')[0] === base.out;
-}
-
-/** Does the branch's upstream no longer exist on the remote (as of the last fetch)? */
-function upstreamGone(repo, branch) {
-  const r = git(repo, 'for-each-ref', '--format=%(upstream:track)', `refs/heads/${branch}`);
-  return r.ok && r.out.includes('gone');
 }
 
 // Ignored folders that an install, a build or a test run makes again. A .env file is never one of them.
@@ -76,33 +74,96 @@ function changes(cwd) {
 }
 
 /**
- * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, gone: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null}}
+ * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's.
  */
-export function inspectWorktree(repo, wt, baseRef, now = Date.now()) {
+export function inspectWorktree(wt, baseRef, now = Date.now()) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, gone: false, ignored: [] };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [] };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
-  return { ...base, ...changes(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), gone: wt.branch ? upstreamGone(repo, wt.branch) : false };
+  return { ...base, ...changes(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)) };
 }
 
-/** Work that is not safe to forget: commits not in the base, or uncommitted files. */
-export const hasOpenWork = (w) => w.dirty > 0 || (!w.merged && (w.ahead ?? 0) > 0);
+const ownerFiles = ({ ignored }) => {
+  if (!ignored) return 'git could not list its ignored files';
+  const shown = ignored.slice(0, 3).join(', ') + (ignored.length > 3 ? ', ...' : '');
+  return ignored.length > 0 && `${ignored.length} ignored files git would delete (${shown})`;
+};
 
 /**
- * A worktree is stale when nothing in it would be lost: no uncommitted files, no ignored file of the owner's, not
- * locked, older than a day (a fresh one may belong to a session just starting), and its work is in the base branch
- * or its remote branch is gone.
+ * The state of one inspected worktree. 'work': a removal would lose something. 'stale': nothing would be lost, it is
+ * merged and older than a day (a fresh one may belong to a session just starting), so the owner may say yes to its
+ * removal. 'keep': neither. `holds` are the caller's reasons to keep it, such as a process that uses it.
+ * @returns {{state: 'work' | 'stale' | 'keep', why: string}}
  */
-export function staleReason(w) {
-  if (w.missing || w.locked || w.dirty > 0 || w.ignored?.length !== 0 || w.ageDays < 1) return null;
-  if (w.merged) return w.branch ? `branch ${w.branch} is merged` : 'detached HEAD is merged';
-  if (w.gone && w.ahead === 0) return `branch ${w.branch} is gone from the remote`;
-  return null;
+export function worktreeState(w, holds = []) {
+  const work = [w.dirty > 0 && `${w.dirty} uncommitted`, !w.merged && w.ahead > 0 && `${w.ahead} unmerged`, ownerFiles(w)].filter(Boolean);
+  if (work.length) return { state: 'work', why: work.join(', ') };
+  const keep = [...holds, w.missing && 'missing', w.locked && 'locked', w.ageDays < 1 && 'less than a day old', !w.merged && 'not merged'].filter(Boolean);
+  if (keep.length) return { state: 'keep', why: keep.join(', ') };
+  return { state: 'stale', why: w.branch ? `branch ${w.branch} is merged` : 'detached HEAD is merged' };
+}
+
+const PS_PROCESSES = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ports = @{}
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $ports[[int]$_.OwningProcess] += @([int]$_.LocalPort) }
+$rows = Get-CimInstance Win32_Process | ForEach-Object {
+  $started = $null
+  if ($_.CreationDate) { $started = $_.CreationDate.ToUniversalTime().ToString('o') }
+  @{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; command = $_.CommandLine; started = $started; ports = @($ports[[int]$_.ProcessId] | Sort-Object -Unique) }
+}
+ConvertTo-Json -InputObject @($rows) -Compress -Depth 3
+`;
+
+/** @returns {{pid, ppid, name, command, started, ports}[] | null} null when the system gave no list. */
+export function systemProcesses() {
+  const opts = { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 };
+  if (process.platform === 'win32') {
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', PS_PROCESSES], opts);
+    try {
+      return JSON.parse(r.stdout);
+    } catch {
+      return null;
+    }
+  }
+  const r = spawnSync('ps', ['-axo', 'pid=,ppid=,lstart=,command='], { ...opts, env: { ...process.env, LC_ALL: 'C' } });
+  if (r.status !== 0) return null;
+  return r.stdout.split('\n').flatMap((line) => {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$/);
+    if (!m) return [];
+    const [, pid, ppid, started, command] = m;
+    return [{ pid: Number(pid), ppid: Number(ppid), name: command.split(' ')[0].split('/').pop(), command, started: new Date(started).toISOString(), ports: [] }];
+  });
+}
+
+/**
+ * Every linked worktree of the projects' checkouts, once each, with its state. `processes` is the process list, or
+ * null when it failed: then no worktree is stale. `cos cleanup` and `cos worktrees` list from here, so they agree.
+ * @returns {{project: string, repo: string, path: string, branch: string|null, state: string, why: string}[]}
+ */
+export function worktreeStates(projects, { now = Date.now(), cwd = process.cwd(), processes }) {
+  const checkouts = new Set(projects.flatMap((p) => p.checkouts.map((c) => plain(canon(c)))));
+  const commands = processes?.map((p) => plain(p.command ?? '')) ?? null;
+  const holds = (path) => [
+    checkouts.has(plain(path)) && 'a project checkout',
+    inside(canon(cwd), path) && 'this command runs in it',
+    !commands ? 'the process list failed' : commands.some((c) => c.includes(`${plain(path)}/`)) && 'a process runs from it',
+  ].filter(Boolean);
+  const seen = new Set();
+  return projects.flatMap((p) => p.checkouts.filter((c) => existsSync(join(c, '.git'))).flatMap((repo) => {
+    const baseRef = baseRefOf(repo);
+    return linkedWorktrees(repo).flatMap((wt) => {
+      const path = canon(wt.path);
+      if (seen.has(plain(path)) || !existsSync(path)) return [];
+      seen.add(plain(path));
+      return [{ project: p.id, repo, path, branch: wt.branch, ...worktreeState(inspectWorktree(wt, baseRef, now), holds(path)) }];
+    });
+  }));
 }
 
 /**

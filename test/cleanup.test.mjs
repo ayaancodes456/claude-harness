@@ -144,6 +144,17 @@ describe('cleanup', () => {
     assert.ok(existsSync(join(tmp, 'done')) && existsSync(join(home, 'drafts', 'old.md')));
   });
 
+  test('cos worktrees and cos status agree with the cleanup report', () => {
+    const states = Object.fromEntries(cleanup().checkouts[0].worktrees.map((w) => [w.branch, w.state]));
+    const cos = (...args) => spawnSync(process.execPath, [COS, ...args, '--registry', registry], { cwd: tmp, encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0' } });
+    const listed = JSON.parse(cos('worktrees', '--json', '--now', NOW, '--processes', processes).stdout);
+    assert.deepEqual(listed.stale.map((w) => w.branch).sort(), ['done', 'held']);
+    assert.deepEqual(Object.keys(states).filter((b) => states[b] === 'stale').sort(), ['done', 'held']);
+    const status = cos('status', '--no-gh').stdout;
+    assert.match(status, /worktrees: 6, 3 with open work \(/);
+    assert.ok(status.includes('notes 2 ignored files git would delete (.env, plan.local.md)'), status);
+  });
+
   test('when the process list fails, no worktree is marked for removal', () => {
     const failed = join(tmp, 'no-processes.json');
     writeFileSync(failed, 'null');

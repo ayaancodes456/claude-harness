@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
+const LATER = new Date(Date.now() + 3 * 86_400_000).toISOString();
 
 const git = (cwd, ...a) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' });
@@ -16,7 +17,7 @@ const git = (cwd, ...a) => {
 };
 const cos = (args, registry) => spawnSync('node', [COS, ...args, '--registry', registry], { encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0' } });
 
-let tmp, repo, registry;
+let tmp, repo, registry, noProcesses;
 before(() => {
   tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'wt-')));
   repo = join(tmp, 'repo');
@@ -40,9 +41,9 @@ before(() => {
   add('squashed', true);
   git(repo, 'merge', '--squash', 'squashed');
   git(repo, 'commit', '-m', 'squash squashed');
-  const old = new Date(Date.now() - 3 * 86_400_000);
-  for (const n of ['merged-clean', 'merged-dirty', 'has-work', 'squashed']) utimesSync(join(tmp, n), old, old);
   registry = join(tmp, 'projects.json');
+  noProcesses = join(tmp, 'processes.json');
+  writeFileSync(noProcesses, '[]');
   writeFileSync(registry, JSON.stringify({ projects: [{ id: 'p', name: 'P', what: 'x', checkouts: [repo] }] }));
 });
 after(() => {
@@ -51,12 +52,16 @@ after(() => {
 });
 
 describe('worktrees', () => {
-  test('lists only merged, clean worktrees and removes nothing without --remove', { skip: process.platform !== 'darwin' && "macOS only: worktrees.mjs reads the folder age from birthtime, which utimes can lower on macOS but not on Linux" }, () => {
-    const r = cos(['worktrees', '--json'], registry);
-    assert.equal(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
+  test('lists only merged, clean worktrees older than a day and removes nothing without --remove', () => {
+    const listed = (...args) => {
+      const r = cos(['worktrees', '--json', '--processes', noProcesses, ...args], registry);
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    assert.deepEqual(listed().stale, []);
+    const out = listed('--now', LATER);
     assert.equal(out.total, 5);
-    assert.deepEqual(out.stale.map((w) => w.branch).sort(), ['merged-clean', 'squashed']);
+    assert.deepEqual(out.stale.map((w) => w.branch).sort(), ['fresh', 'merged-clean', 'squashed']);
     assert.ok(existsSync(join(tmp, 'merged-clean')));
   });
 });
@@ -70,11 +75,10 @@ describe('worktrees --remove and compact status', () => {
     assert.ok(full.includes('merged-clean') && full.includes('fresh'));
   });
 
-  test('--remove deletes the stale ones and leaves the rest', { skip: process.platform !== 'darwin' && "macOS only: worktrees.mjs reads the folder age from birthtime, which utimes can lower on macOS but not on Linux" }, () => {
-    const r = cos(['worktrees', '--remove'], registry);
-    assert.match(r.stdout, /Removed 2 of 2/);
-    assert.ok(!existsSync(join(tmp, 'merged-clean')));
-    assert.ok(!existsSync(join(tmp, 'squashed')));
-    for (const keep of ['merged-dirty', 'has-work', 'fresh']) assert.ok(existsSync(join(tmp, keep)), keep);
+  test('--remove deletes the stale ones and leaves the rest', () => {
+    const r = cos(['worktrees', '--remove', '--now', LATER, '--processes', noProcesses], registry);
+    assert.match(r.stdout, /Removed 3 of 3/);
+    for (const gone of ['merged-clean', 'squashed', 'fresh']) assert.ok(!existsSync(join(tmp, gone)), gone);
+    for (const keep of ['merged-dirty', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
   });
 });
