@@ -189,7 +189,11 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
   } else if (argv.includes('--push')) {
     // git's pre-push lines: "<local ref> <local sha> <remote ref> <remote sha>". The local ref can hold spaces, so read from the right.
     const name = argv[argv.indexOf('--push') + 1];
-    const remotes = name && !name.startsWith('--') ? `--remotes=${name}` : '--remotes';
+    const named = name && !name.startsWith('--');
+    const remotes = named ? `--remotes=${name}` : '--remotes';
+    // The default branch of the remote (of every remote when none is named). A merge of it brings its commits into a
+    // push of a known branch, so its list counts too. It is what the remote has: an entry the push adds still does not count.
+    const homes = git(root, ['for-each-ref', '--format=%(refname)', `refs/remotes/${named ? name : '*'}/HEAD`]).stdout.split('\n').filter(Boolean);
     let count = 0;
     for (const l of String(stdin ?? readFileSync(0, 'utf8')).split('\n').map((x) => x.trim()).filter(Boolean)) {
       const m = /^(.*) ([0-9a-f]{40,64}) (\S+) ([0-9a-f]{40,64})$/.exec(l);
@@ -201,7 +205,7 @@ export function main(argv, { cwd = process.cwd(), out = console.log, err = conso
       // A branch the remote has: its new commits, on the remote's commit. A new branch: every commit this remote does not
       // have yet, on the remote commits it starts from (none for a history the remote has nothing of).
       const known = !/^0+$/.test(remote) && git(root, ['cat-file', '-e', `${remote}^{commit}`]).status === 0;
-      if (known) jobs.push({ runs: [...logRuns([`${remote}..${local}`]), ...diffRuns([`${remote}...${local}`])], bases: [remote] });
+      if (known) jobs.push({ runs: [...logRuns([`${remote}..${local}`]), ...diffRuns([`${remote}...${local}`])], bases: [remote, ...homes] });
       else {
         const edge = git(root, ['rev-list', '--boundary', local, '--not', remotes]);
         if (edge.status !== 0) return fail(edge);

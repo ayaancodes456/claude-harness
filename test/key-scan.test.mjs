@@ -351,6 +351,32 @@ describe('key-scan on a real repo', () => {
     git(dir, 'update-ref', 'refs/remotes/origin/main', first);
     assert.equal(push(zero).code, 1, 'a new branch whose own commits add the entry');
   });
+  test('--push of a known branch after a merge of main reads the list of the remote default branch too', () => {
+    const dir = newRepo('push-merged');
+    git(dir, 'switch', '-q', '-c', 'task/m');
+    writeFileSync(join(dir, 'ok.js'), 'export const a = 1;\n');
+    commitAll(dir, 'branch work');
+    const pushed = sha(dir);
+    git(dir, 'switch', '-q', 'main');
+    writeFileSync(join(dir, 'sample.js'), `const t = "${GH_OAUTH}";\n`);
+    writeFileSync(join(dir, '.key-scan-allow'), 'sample.js\n');
+    commitAll(dir, 'a sample and its entry');
+    git(dir, 'update-ref', 'refs/remotes/origin/main', sha(dir));
+    git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    git(dir, 'switch', '-q', 'task/m');
+    assert.equal(git(dir, 'merge', '-q', '--no-edit', 'main').status, 0);
+    const push = () => run(dir, ['--push', 'origin'], `refs/heads/task/m ${sha(dir)} refs/heads/task/m ${pushed}\n`);
+    const merged = push();
+    assert.equal(merged.code, 0, merged.text);
+    assert.match(merged.text, /skipped by \.key-scan-allow: sample\.js \(\d+\)/);
+
+    writeFileSync(join(dir, 'k.js'), `const t = "${GH_OAUTH}";\n`);
+    writeFileSync(join(dir, '.key-scan-allow'), 'sample.js\nk.js\n');
+    commitAll(dir, 'own key and own entry');
+    const own = push();
+    assert.equal(own.code, 1, 'an entry that the push adds still does not count');
+    assert.match(own.text, /k\.js:1: github token/);
+  });
   test('could not run is exit 2, never a pass, and every result starts with "key-scan: "', () => {
     const plain = join(tmp, 'plain');
     mkdirSync(plain);
