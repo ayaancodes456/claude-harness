@@ -88,3 +88,245 @@ Source: the hooks section of `~/.claude/settings.json`.
 - **Why is PR #2 not merged?** Your rule needs an independent review first.
 - **Why skip golden tests?** There is no reason. The folder is now set, and a skip will fail the gate (requested).
 
+## 2. Each part
+
+### Hub (live)
+
+- Files: [`cos.mjs`](../cos.mjs) and [`skills/cos/`](../skills/cos/).
+- The hub reads `projects.json`, starts worker sessions and tracks them.
+- Its hook adds a wrong-folder note and a chat-size warning ([`size-guard.mjs`](../size-guard.mjs)).
+- The hub is the session started in the harness folder itself (`cos.mjs:1141`).
+- Your Chief of Staff chat runs in the Aker repo. So it gets the worker warning at 80k tokens of growth, not the hub warning at 40k.
+- To make a chat the hub by code, start it in `~/Projects/claude-harness` and type `/cos`.
+- PR #2 makes `/aker-cos` an alias of `cos` with an Aker profile.
+
+### Walls (live)
+
+[`walls.mjs`](../walls.mjs) converts a PowerShell command to shell syntax first. So both shells meet the same checks.
+
+The main rules:
+
+1. `git push` goes only to `origin`.
+2. `gh pr` and `gh repo` name the repo with `-R`, and it matches the folder's origin.
+3. `gh pr merge` runs only when `cos.mjs pr-check` passes.
+
+Some actions need a flag on that one command, set after your yes:
+
+- `HARNESS_OWNER_GO_LIVE=1` for production.
+- `HARNESS_OWNER_SPEND=1` for paid resources.
+- `HARNESS_OWNER_PUSH=1` for a public branch.
+
+**PR #2** adds steward limits on Aker. Walls then refuses merge, ready, comment, review, adding reviewers, `gh api` writes and force pushes there. The flag `HARNESS_OWNER_PR=1` allows one.
+
+**Known gap.** Walls cannot see `curl`, a browser or a script that calls GitHub.
+
+- So the steward limits are a guard rail, not a hard lock.
+- A worker could merge or comment on Aker that way without the owner flag.
+- The real fixes are branch protection on GitHub and a narrower token.
+- Your call: this is fine for now.
+
+### Gate and /until-ready (live, Aker gate in PR #2)
+
+- Files: [`gate/qa-gate.mjs`](../gate/qa-gate.mjs) and [`skills/until-ready/`](../skills/until-ready/).
+- `/until-ready` turns the gate on for one session.
+- Each time Claude tries to stop, the hook runs the checks.
+- On a failure, it sends Claude back with the output.
+- A last step, "pstack evidence", checks that deslop and no-comments ran on the final diff.
+- On `main`, the gate reads `.claude/gate.json` in the project. The Aker repo has none. So today `/until-ready` runs no Aker checks.
+- PR #2 adds `gate/gate-config.mjs`. It falls back to `gates/<project-id>.json` in the harness. The Aker repo never carries gate files.
+
+#### When the gate runs
+
+- It is not on a timer.
+- It runs only when a worker with `/until-ready` on tries to stop.
+- It gives at most 5 tries.
+- It caches the base result once per base commit.
+- A machine-wide queue runs one heavy job at a time.
+- The costly part is the Opus security audit. The PR #2 design runs it on every try.
+
+**Your choice ("Go with 2"), not built yet:**
+
+- Early tries run only lint, build and the leak scan.
+- The full backend tests and the Opus audit run once, when the PR is ready.
+- This was sent to the harness session as a separate small PR after PR #2 merges.
+
+#### What a failure looks like
+
+These are made-up examples, not real runs. The checks exist only on PR #2.
+
+- **Backend tests.** A change to a date helper breaks a test that passes on `origin/main`. Claude gets the test id and the output.
+- **Frontend lint.** An unused import. Claude gets the lint lines.
+- **Frontend build.** A type error. Claude gets the build error.
+- **Leak scan.** An API key ends up in `.next/static`. Claude gets the file and the key shape.
+- **Security audit.** A new endpoint skips the auth check, confirmed at high. Claude gets the finding.
+- **pstack evidence.** Claude edited after deslop ran. Claude gets a note to run both skills again.
+
+After 5 failed tries, the gate stops sending Claude back.
+
+#### How to make the list better
+
+1. Make a skipped golden test fail (requested).
+2. Fix the masked-id compare (requested).
+3. Later, consider a fail on medium security findings in risky paths.
+
+### PR steward (not installed)
+
+- Files: [`pr-sweep.mjs`](../pr-sweep.mjs), [`pr-policy.mjs`](../pr-policy.mjs), [`scheduled/pr-steward.md`](../scheduled/pr-steward.md).
+- It is not a skill. A scheduled task runs the prompt.
+- `pr-sweep` plans each open PR: review, fix, merge, owner, flag, wait or skip.
+- The code today also merges a PR whose `pr-check` says "auto-merge: pass", through walls.
+
+**Your rule (2026-12-28): look-ahead only.**
+
+- The steward never merges anywhere.
+- It tells you which PRs are ready for your yes.
+- It runs at most twice a day: 9:00 and 15:00 on weekdays (`0 9,15 * * 1-5`).
+
+**Requested for PR #2, not in it yet:**
+
+- The steward reports "ready to merge: link, why" and does not merge.
+- The steward exception leaves the Merges rule in `CLAUDE.md` and the `cos` skill.
+- Walls block `cos.mjs pr-automerge`.
+- The prompt file gets the 9:00 and 15:00 schedule.
+
+Do not install the steward before these land.
+
+### Wiki (live)
+
+- Files: [`wiki.mjs`](../wiki.mjs) and [`skills/wiki/`](../skills/wiki/).
+- It lives at `~/Projects/claude-harness/wiki` and holds 14 files.
+- **No backup.** `.gitignore` lists `/wiki/`, and git tracks no wiki file.
+- **Bug on `main`.** From a worktree, the path points at the wrong wiki. PR #2 fixes it.
+- PR #2 gives each store one job. The wiki holds decisions and open work. Auto-memory holds how you work. The chief-of-staff folder holds raw inputs.
+
+#### Are we following best practice?
+
+**Verdict: mostly yes.**
+
+- The design follows Karpathy's LLM-wiki pattern: raw sources, pages, a schema (`WIKI.md`), an index, a log and a lint.
+- Facts carry dates and sources.
+- The wiki is not loaded at startup.
+- The lint ran clean on `main` on 2026-12-28.
+- The weak points: no backup, and most token savings are outside the wiki.
+
+#### Seven improvements, best first
+
+Token numbers are rough estimates (characters ÷ 4). None of these is done.
+
+1. **Back up the wiki.** Run `git init` inside `wiki/` and add its own private remote. Effort: 30 min.
+2. **Merge PR #2.** It fixes the worktree path bug.
+3. **Slim the Aker `MEMORY.md`.** It loads about 1,600 tokens in every Aker session. Move about 8 to 10 project entries to the wiki. Saves about 500 tokens. Effort: 1 h.
+4. **Cut the skill list.** Run `/skill-doctor`, then turn off unused skills with `/plugin`. Saves about 1,000 to 3,000 tokens (a guess). Effort: 30 min.
+5. **Slim the always-loaded rules.** Move hub, merge and release rules into the `cos` skill. Move the timezone section into a path-scoped rule. Keep the safety rules. Saves about 600 to 900 tokens. Effort: 1 to 2 h.
+6. **Make the lint stricter.** Add a page-size warning, a secret scan and a stale check for topic pages. Run an LLM pass monthly. Effort: 1 to 2 h.
+7. **Keep big files short.** Two raw sources are about 4,200 and 8,400 tokens. The chief-of-staff board and reminders are about 5,700 and 6,800. Keep a "current" section at the top and archive closed items. Effort: 1 h.
+
+The pick: do 1 and 2 first for safety. Then do 3 to 5 for the token savings.
+
+Sources:
+
+- [Karpathy's LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
+- [Claude Code memory](https://code.claude.com/docs/en/memory)
+- [Claude Code skills](https://code.claude.com/docs/en/skills)
+- [Context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
+- [Skill best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices)
+
+### Upkeep jobs (not installed)
+
+The files in [`scheduled/`](../scheduled/) are prompts for desktop scheduled tasks. You create each task. No session creates one on its own.
+
+- `daily-review.md`: daily 7:30 (`30 7 * * *`).
+- `morning-brief.md`: weekdays 8:00 (`0 8 * * 1-5`).
+- `pr-steward.md`: weekdays 9:00 and 15:00 (`0 9,15 * * 1-5`). The file in PR #2 still says every 2 hours.
+- `resume-paused.md`: every 30 min (`*/30 * * * *`).
+- `cleanup.md` (PR #2): 1st and 15th, 9:00 (`0 9 1,15 * *`).
+
+Installed today instead:
+
+- "Aker: morning brief at 9am", weekdays 09:06.
+- "Aker: Fireflies sync after standup", weekdays 11:32.
+
+You said these two are good.
+
+#### Daily review and morning brief
+
+**Daily review: "What did the agents do wrong yesterday?"**
+
+- The harness checks itself.
+- It reads the last 24 hours of sessions and follows [`REVIEW.md`](../REVIEW.md).
+- It fixes repeated mistakes with a hook, rule or check.
+- It runs the leak scan on your sites.
+- It writes `reports/<date>.md` and commits it.
+- You read it only when it flags something.
+
+**Morning brief: "What needs you today?"**
+
+- It is for you, and it changes no project.
+- It runs `cos.mjs status` and lists open sessions.
+- It reads the daily review, so the review runs first.
+- It lints the wiki.
+- It writes `reports/cos-<date>.md` for the hub to read to you.
+
+**Open choice.** "Aker: morning brief" already runs, so the harness brief would be a second brief.
+
+- (a) Keep only the harness brief, with Aker folded in.
+- (b) Keep the Aker brief and skip the harness one.
+- The lean is (a). It is your call.
+
+### Limits and usage resume (not installed)
+
+- Files: [`limits.mjs`](../limits.mjs) and [`scheduled/resume-paused.md`](../scheduled/resume-paused.md).
+- It finds chats that stopped at a usage limit.
+- It takes the reset time from the record, else from the message text, else it assumes 5 hours.
+- The job sends each due chat one fixed "continue" message.
+- It marks the chat so it is not woken twice.
+
+#### Does it work end to end?
+
+**Not proven.**
+
+- ✅ Your real 5-hour and weekly limit records parse.
+- ✅ Detect, list and mark pass on a fake paused session. PR #2's 3 path tests pass.
+- ⚠ On `main`, it looks for desktop chats in the Mac folder. PR #2 finds your 167 chats.
+- ⚠ "Out of credits" and "spend limit" count as pauses. A 5-hour reset does not clear them.
+- ❌ The scheduled task is not installed.
+- ❓ Not tested: permission prompts with nobody watching.
+- ❓ Not tested: waking a chat after an app restart.
+
+#### Windows limits
+
+- **Closing the lid sleeps the PC today.** This is the biggest risk.
+- Tasks run only with the app open and the PC awake. On wake you get one catch-up run ([doc](https://code.claude.com/docs/en/desktop-scheduled-tasks)).
+- Windows Update can restart the PC. It is not checked whether the app reopens.
+- Closing the app takes Remote Control offline.
+- Time zones are fine, because reset times are absolute.
+- Usage credits are on. At a limit, work may spend credits instead of pausing.
+
+#### The 8-step plan
+
+Times are estimates. Steps 1 to 3 need your yes or your hands.
+
+1. **Laptop, 20 min.** Plug in. Set the lid on power to "Do nothing". Set update active hours. Test: close the lid for 10 min, then message the PC from your phone.
+2. **Remote Control, 15 min.** Set the desktop dropdown to "Continue and start new sessions". Test on cellular.
+3. **Credits, 5 min.** Your call: keep them on, or stop at the plan limit.
+4. **Windows fix.** Merge PR #2.
+5. **Credit and spend pauses, 1 to 2 h.** Report them instead of resuming. Test with fake records.
+6. **End-to-end test, 30 min.** Point a manual run at a fake pause tied to a scratch chat. Repeat after an app restart.
+7. **Install the task, 15 min.** Run it hourly on Haiku, not every 30 min. Click "Run now" once and approve its prompts.
+8. **Restart recovery, 1 h.** Make the app open at sign-in, then test with a reboot.
+
+After steps 1 and 2, you can steer sessions from your phone. After step 7, work starts again on its own at a reset.
+
+### Worktrees and cleanup (command live, cleanup in PR #2)
+
+- [`worktrees.mjs`](../worktrees.mjs) lists each linked worktree. `cos.mjs worktrees` shows them.
+- PR #2 adds `cleanup.mjs`: disk use, stale worktrees, idle sessions and old files.
+- `--apply` archives old files. It removes no worktree without your yes.
+
+### Test queue (live)
+
+- [`gate/queue.mjs`](../gate/queue.mjs) is one queue for the whole machine.
+- The default is 1 slot.
+- It ignores a slot that a run holds too long, so one hung run cannot block every gate.
+- The `test-runner` agent runs every command through it.
+
