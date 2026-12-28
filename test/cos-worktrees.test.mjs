@@ -174,3 +174,33 @@ describe('removeWorktree', () => {
     }
   });
 });
+
+describe('owner files', () => {
+  // A repo whose build/ folder is ignored but holds a tracked file, so git lists the ignored files in it one by one.
+  let own;
+  before(() => {
+    own = join(tmp, 'own');
+    git(tmp, 'init', '-b', 'main', own);
+    mkdirSync(join(own, 'build'));
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\n');
+    writeFileSync(join(own, 'build', 'keep.txt'), 'k');
+    git(own, 'add', '-f', '.gitignore', 'build/keep.txt');
+    git(own, 'commit', '-m', 'init');
+  });
+  const stateWith = (name, files) => {
+    const path = join(tmp, name);
+    git(own, 'worktree', 'add', '-b', name, path);
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(join(path, file, '..'), { recursive: true });
+      writeFileSync(join(path, file), text);
+    }
+    const [w] = worktreeStates([{ id: 'o', checkouts: [own] }], { now: Date.parse(LATER), processes: [] }).filter((x) => x.branch === name);
+    return w;
+  };
+
+  test('a .env file in a build folder is the owner\'s', () => {
+    const w = stateWith('env-in-build', { 'build/.env': 'KEY=1' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /build\/\.env/);
+  });
+});
