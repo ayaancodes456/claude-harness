@@ -75,10 +75,19 @@ describe('worktrees --remove and compact status', () => {
     assert.ok(full.includes('merged-clean') && full.includes('fresh'));
   });
 
+  test('--remove with paths removes only those, and only when stale', () => {
+    const r = cos(['worktrees', '--remove', join(tmp, 'merged-clean'), join(tmp, 'has-work'), join(tmp, 'nowhere'), '--now', LATER, '--processes', noProcesses], registry);
+    assert.match(r.stdout, /Removed 1 of 3/);
+    assert.match(r.stdout, /not removed: .*has-work \(1 unmerged\)/);
+    assert.match(r.stdout, /not removed: .*nowhere \(not a linked worktree of a project\)/);
+    assert.ok(!existsSync(join(tmp, 'merged-clean')));
+    for (const keep of ['squashed', 'fresh', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
+  });
+
   test('--remove deletes the stale ones and leaves the rest', () => {
     const r = cos(['worktrees', '--remove', '--now', LATER, '--processes', noProcesses], registry);
-    assert.match(r.stdout, /Removed 3 of 3/);
-    for (const gone of ['merged-clean', 'squashed', 'fresh']) assert.ok(!existsSync(join(tmp, gone)), gone);
+    assert.match(r.stdout, /Removed 2 of 2/);
+    for (const gone of ['squashed', 'fresh']) assert.ok(!existsSync(join(tmp, gone)), gone);
     for (const keep of ['merged-dirty', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
   });
 });

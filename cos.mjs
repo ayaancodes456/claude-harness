@@ -15,7 +15,7 @@ import { findGate } from './gate/gate-config.mjs';
 import { runReviewRecord } from './review-record.mjs';
 import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
-import { baseRefOf, inspectWorktree, removeWorktree, systemProcesses, worktreeState, worktreeStates } from './worktrees.mjs';
+import { baseRefOf, inspectWorktree, plain, removeWorktree, systemProcesses, worktreeState, worktreeStates } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
 import { parseProtectedPaths } from './permissions.mjs';
 import { resolveProjectPr } from './pr-policy.mjs';
@@ -609,7 +609,7 @@ function cmdStatus(projects, flags, _positional, registryFile) {
   }
 }
 
-function cmdWorktrees(projects, flags) {
+function cmdWorktrees(projects, flags, positional) {
   const now = flags.now ? Date.parse(flags.now) : Date.now();
   const processes = flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses();
   const states = worktreeStates(projects, { now, processes });
@@ -620,18 +620,18 @@ function cmdWorktrees(projects, flags) {
   }
   console.log(`${stale.length} of ${states.length} linked worktrees are stale (merged, nothing to lose, older than a day, no process seen in them).`);
   for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.why})`);
-  if (!stale.length) return;
   if (!flags.remove) {
-    console.log('Nothing removed. Rerun with --remove to remove them (git refuses any that gained changes).');
+    if (stale.length) console.log('Nothing removed. Rerun with --remove to remove them (git refuses any that gained changes).');
     return;
   }
+  const targets = positional.length ? positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p }) : stale;
   let removed = 0;
-  for (const w of stale) {
-    const r = removeWorktree(w.repo, w.path);
+  for (const w of targets) {
+    const r = !w.repo ? { ok: false, out: 'not a linked worktree of a project' } : w.state !== 'stale' ? { ok: false, out: w.why } : removeWorktree(w.repo, w.path);
     if (r.ok) removed++;
-    else console.log(`- not removed: ${tilde(w.path)}`);
+    else console.log(`- not removed: ${tilde(w.path)} (${r.out || 'git refused'})`);
   }
-  console.log(`Removed ${removed} of ${stale.length}.`);
+  console.log(`Removed ${removed} of ${targets.length}.`);
 }
 
 function cmdSecrets(projects, flags, _positional, registryFile) {
