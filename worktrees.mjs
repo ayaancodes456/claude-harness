@@ -17,8 +17,6 @@ const canon = (p) => { try { return realpathSync(p); } catch { return resolve(p)
 /** Paths compare without case and with one kind of slash, as Windows treats them. */
 export const plain = (p) => (process.platform === 'win32' ? p.replace(/\\/g, '/').toLowerCase() : p);
 export const inside = (child, parent) => plain(child) === plain(parent) || plain(child).startsWith(`${plain(parent)}/`);
-// Single quotes and forward slashes read the same in Git Bash and in PowerShell.
-export const quoted = (p) => `'${process.platform === 'win32' ? p.replace(/\\/g, '/') : p}'`;
 
 /** The ref worktree branches are compared with: origin/<default> when present, else the local default. */
 export function baseRefOf(repo) {
@@ -243,10 +241,9 @@ export function removeWorktree(repo, path, { projects, now = Date.now(), cwd = p
     ok: false,
     half: true,
     out: [
-      `git deleted part of it${listed ? '' : ' and no longer lists it as a worktree'}. The branch stays.`,
+      `git deleted part of it${listed ? '' : ' and no longer lists it as a worktree'}.`,
       r.timedOut ? 'git did not end in time.' : `git said: "${r.err}".`,
-      'Close each shell, editor, dev server and file watcher that uses a file in it.',
-      `Then run: rm -rf ${quoted(path)} && git -C ${quoted(repo)} worktree prune`,
+      `Left: the folder with the files git did not delete${listed ? ', its worktree entry' : ''} and the branch.`,
     ].join(' '),
   };
 }

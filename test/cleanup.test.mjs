@@ -190,3 +190,43 @@ describe('cleanup', () => {
     assert.equal(cleanup('--apply').done.moved.length, 0);
   });
 });
+
+describe('the remove command', () => {
+  // A quote ends a single-quoted word in Git Bash, and PowerShell also reads ‘ as a quote.
+  const names = ['plain', "wt'; echo PWNED; echo '", 'it‘s'];
+  let q, folders;
+  before(() => {
+    q = join(tmp, 'quotes');
+    git(tmp, 'init', '-q', '-b', 'main', q);
+    writeFileSync(join(q, 'a.txt'), 'a');
+    git(q, 'add', '-A');
+    git(q, 'commit', '-q', '-m', 'init');
+    folders = names.map((name) => join(tmp, 'quote-wt', name));
+    folders.forEach((path, i) => git(q, 'worktree', 'add', '-q', '-b', `q${i}`, path));
+  });
+  const report = (registryDir) => {
+    mkdirSync(registryDir, { recursive: true });
+    const file = join(registryDir, 'projects.json');
+    writeFileSync(file, JSON.stringify({ projects: [{ id: 'q', name: 'Q', what: 'x', checkouts: [q] }] }));
+    const run = (...args) => spawnSync(process.execPath, [COS, 'cleanup', '--now', NOW, '--registry', file, '--processes', processes, ...args], { cwd: tmp, encoding: 'utf8', env: { ...process.env, LOCALAPPDATA: appData } });
+    const [json, text] = [run('--json'), run()];
+    assert.equal(json.status, 0, json.stderr);
+    return { file, ...JSON.parse(json.stdout), text: text.stdout };
+  };
+
+  test('names only the paths that hold no quote, and lists the others with no command', () => {
+    const { file, removeCommand, noCommand, text } = report(join(tmp, 'registry-plain'));
+    const slashed = (p) => p.replace(/\\/g, '/');
+    assert.equal(removeCommand, `node '${slashed(COS)}' worktrees --registry '${slashed(file)}' --remove '${slashed(folders[0])}'`);
+    assert.deepEqual(noCommand.sort(), folders.slice(1).sort());
+    assert.ok(text.includes(removeCommand), text);
+    assert.match(text, /PWNED[^\n]*: no command, the path holds a quote or a control character/);
+  });
+
+  test('prints no command when the registry path holds a quote', () => {
+    const { removeCommand, noCommand, text } = report(join(tmp, "registry's"));
+    assert.equal(removeCommand, null);
+    assert.deepEqual(noCommand.sort(), [...folders].sort());
+    assert.doesNotMatch(text, /--remove/);
+  });
+});

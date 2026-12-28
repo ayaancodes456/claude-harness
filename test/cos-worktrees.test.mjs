@@ -159,7 +159,7 @@ describe('removeWorktree', () => {
     assert.ok(existsSync(join(late, '.env.local')));
   });
 
-  test('names a half-removed worktree, what git said and what to run', { skip: process.platform !== 'win32' && process.getuid() === 0 && 'root deletes any file' }, async () => {
+  test('names a half-removed worktree, what git said and what is left, and gives no delete command', { skip: process.platform !== 'win32' && process.getuid() === 0 && 'root deletes any file' }, async () => {
     const half = join(tmp, 'half');
     git(repo, 'worktree', 'add', '-b', 'half', half);
     writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env*\nnode_modules/\n');
@@ -180,7 +180,8 @@ describe('removeWorktree', () => {
       assert.equal(r.ok, false);
       assert.equal(r.half, true, r.out);
       assert.match(r.out, /failed to delete/);
-      assert.ok(r.out.includes(`rm -rf '${half.replace(/\\/g, '/')}'`), r.out);
+      assert.match(r.out, /Left: the folder with the files git did not delete(, its worktree entry)? and the branch\.$/);
+      assert.doesNotMatch(r.out, /rm -rf|Remove-Item|worktree prune/);
       git(repo, 'rev-parse', '--verify', 'refs/heads/half');
     } finally {
       if (holder) {

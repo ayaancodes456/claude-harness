@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRegistry } from './cos.mjs';
-import { canon, inside, linkedWorktrees, plain, quoted, systemProcesses, worktreeStates } from './worktrees.mjs';
+import { canon, inside, linkedWorktrees, plain, systemProcesses, worktreeStates } from './worktrees.mjs';
 
 const SELF = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REGISTRY = join(SELF, 'projects.json');
@@ -165,12 +165,21 @@ function archive({ home, path }, day) {
   return target;
 }
 
-/** The command that removes the stale worktrees after the owner's yes, or null when none is stale. */
+// Single quotes and forward slashes read the same in Git Bash and in PowerShell 5.1. A quote (PowerShell also reads
+// ‘ ’ ‚ ‛ as one) or a control character can end the word or the line, so such a path gets no quoted form.
+const quoted = (p) => (/[\x00-\x1f\x7f'‘’‚‛]/.test(p) ? null : `'${process.platform === 'win32' ? p.replace(/\\/g, '/') : p}'`);
+
+/**
+ * The command that removes the stale worktrees after the owner's yes (null when it names none), and the stale paths
+ * it leaves out because no quoted form of the path, of cos.mjs or of the registry is safe.
+ */
 function removeCommand(checkouts, registryFile) {
-  const stale = checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale').map((w) => quoted(w.path)));
-  if (!stale.length) return null;
-  const registry = plain(resolve(registryFile)) === plain(DEFAULT_REGISTRY) ? '' : ` --registry ${quoted(resolve(registryFile))}`;
-  return `node ${quoted(join(SELF, 'cos.mjs'))} worktrees${registry} --remove ${stale.join(' ')}`;
+  const stale = checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale').map((w) => w.path));
+  const registry = plain(resolve(registryFile)) === plain(DEFAULT_REGISTRY) ? '' : quoted(resolve(registryFile));
+  const cos = quoted(join(SELF, 'cos.mjs'));
+  const named = cos && registry !== null ? stale.filter(quoted) : [];
+  const command = named.length ? `node ${cos} worktrees${registry ? ` --registry ${registry}` : ''} --remove ${named.map(quoted).join(' ')}` : null;
+  return { command, left: stale.filter((p) => !named.includes(p)) };
 }
 
 export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, cwd = process.cwd(), processes = systemProcesses(), localAppData = process.env.LOCALAPPDATA } = {}) {
@@ -180,11 +189,13 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
   const checkouts = collectCheckouts(projects, { now, cwd, processes });
   const roots = [...projects.flatMap((p) => p.checkouts), ...homes, SELF, join(homedir(), 'Projects')];
   const totalBytes = checkouts.reduce((sum, c) => sum + c.bytes + [...c.worktrees, ...c.untracked].reduce((a, w) => a + w.bytes, 0), 0);
+  const remove = removeCommand(checkouts, registryFile);
   return {
     days,
     totalBytes,
     checkouts,
-    removeCommand: removeCommand(checkouts, registryFile),
+    removeCommand: remove.command,
+    noCommand: remove.left,
     oldFiles: homes.flatMap((home) => oldHomeFiles(home, { now, days })),
     aside: { archive: localAppData ? join(localAppData, 'docker-stale-archive') : null, folders: asideFolders(localAppData, now) },
     reports: homes.map((home) => ({ path: join(home, 'reports'), bytes: sizeOf(join(home, 'reports')) })),
@@ -237,11 +248,12 @@ export function render(report) {
     for (const f of done.notMoved) lines.push(`- not moved: ${short(f.from)} (${f.error})`);
   }
   const stale = report.checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale'));
+  if (stale.length) lines.push('', `## Stale worktrees: ${stale.length} (${size(stale.reduce((a, w) => a + w.bytes, 0))})`);
   if (report.removeCommand) {
-    lines.push('', `## Stale worktrees: ${stale.length} (${size(stale.reduce((a, w) => a + w.bytes, 0))})`);
     lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. Then run:');
     lines.push(report.removeCommand);
   }
+  for (const path of report.noCommand) lines.push(`- ${short(path)}: no command, the path holds a quote or a control character`);
   return lines.join('\n');
 }
 
