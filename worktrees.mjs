@@ -147,18 +147,26 @@ export function systemProcesses() {
 }
 
 /**
- * Every linked worktree of the projects' checkouts, once each, with its state. `processes` is the process list, or
- * null when it failed: then no worktree is stale. `cos cleanup` and `cos worktrees` list from here, so they agree.
- * @returns {{project: string, repo: string, path: string, branch: string|null, state: string, why: string}[]}
+ * The state of the worktree `wt` now. `processes` is the process list, or null when it failed: then it is not stale.
+ * A project checkout, the folder this command runs in and a folder that a command line names are not stale either.
  */
-export function worktreeStates(projects, { now = Date.now(), cwd = process.cwd(), processes }) {
-  const checkouts = new Set(projects.flatMap((p) => p.checkouts.map((c) => plain(canon(c)))));
+function stateNow(wt, baseRef, { projects, now = Date.now(), cwd = process.cwd(), processes }) {
+  const path = canon(wt.path);
   const commands = processes?.map((p) => plain(p.command ?? '')) ?? null;
-  const holds = (path) => [
-    checkouts.has(plain(path)) && 'a project checkout',
+  const holds = [
+    projects.some((p) => p.checkouts.some((c) => plain(canon(c)) === plain(path))) && 'a project checkout',
     inside(canon(cwd), path) && 'this command runs in it',
     !commands ? 'the process list failed' : commands.some((c) => c.includes(`${plain(path)}/`)) && 'a process runs from it',
   ].filter(Boolean);
+  return worktreeState(inspectWorktree(wt, baseRef, now), holds);
+}
+
+/**
+ * Every linked worktree of the projects' checkouts, once each, with its state. `cos cleanup` and `cos worktrees` list
+ * from here, so they agree.
+ * @returns {{project: string, repo: string, path: string, branch: string|null, state: string, why: string}[]}
+ */
+export function worktreeStates(projects, opts) {
   const seen = new Set();
   return projects.flatMap((p) => p.checkouts.filter((c) => existsSync(join(c, '.git'))).flatMap((repo) => {
     const baseRef = baseRefOf(repo);
@@ -166,7 +174,7 @@ export function worktreeStates(projects, { now = Date.now(), cwd = process.cwd()
       const path = canon(wt.path);
       if (seen.has(plain(path)) || !existsSync(path)) return [];
       seen.add(plain(path));
-      return [{ project: p.id, repo, path, branch: wt.branch, ...worktreeState(inspectWorktree(wt, baseRef, now), holds(path)) }];
+      return [{ project: p.id, repo, path, branch: wt.branch, ...stateNow(wt, baseRef, { ...opts, projects }) }];
     });
   }));
 }
@@ -196,8 +204,15 @@ function usedBy(path) {
   return pids.length ? `a process uses it (pid ${pids.join(', ')})` : null;
 }
 
-/** `out` says why when the worktree stays. */
-export function removeWorktree(repo, path) {
+/**
+ * Removes the worktree at `path` after the owner's yes, only when it is stale right now: it reads the process list and
+ * inspects the worktree again first, since an earlier list may be hours old. `out` says why when the worktree stays.
+ */
+export function removeWorktree(repo, path, { projects, now = Date.now(), cwd = process.cwd(), listProcesses = systemProcesses }) {
+  const wt = linkedWorktrees(repo).find((w) => plain(canon(w.path)) === plain(canon(path)));
+  if (!wt) return { ok: false, out: 'not a linked worktree of a project' };
+  const { state, why } = stateNow(wt, baseRefOf(repo), { projects, now, cwd, processes: listProcesses() });
+  if (state !== 'stale') return { ok: false, out: why };
   const used = usedBy(path);
   return used ? { ok: false, out: used } : git(repo, 'worktree', 'remove', path);
 }

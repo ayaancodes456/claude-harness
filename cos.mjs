@@ -611,8 +611,8 @@ function cmdStatus(projects, flags, _positional, registryFile) {
 
 function cmdWorktrees(projects, flags, positional) {
   const now = flags.now ? Date.parse(flags.now) : Date.now();
-  const processes = flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses();
-  const states = worktreeStates(projects, { now, processes });
+  const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
+  const states = worktreeStates(projects, { now, processes: listProcesses() });
   const stale = states.filter((w) => w.state === 'stale');
   if (flags.json && !flags.remove) {
     console.log(JSON.stringify({ total: states.length, stale }, null, 2));
@@ -627,7 +627,7 @@ function cmdWorktrees(projects, flags, positional) {
   const targets = positional.length ? positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p }) : stale;
   let removed = 0;
   for (const w of targets) {
-    const r = !w.repo ? { ok: false, out: 'not a linked worktree of a project' } : w.state !== 'stale' ? { ok: false, out: w.why } : removeWorktree(w.repo, w.path);
+    const r = w.repo ? removeWorktree(w.repo, w.path, { projects, now, listProcesses }) : { ok: false, out: 'not a linked worktree of a project' };
     if (r.ok) removed++;
     else console.log(`- not removed: ${tilde(w.path)} (${r.out || 'git refused'})`);
   }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { removeWorktree, worktreeStates } from '../worktrees.mjs';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
@@ -122,5 +123,22 @@ describe('worktrees --remove reads the process list', () => {
     }
     assert.match(removeWith('good', idle).stdout, /Removed 1 of 1/);
     assert.ok(!existsSync(idle));
+  });
+});
+
+describe('removeWorktree', () => {
+  test('inspects the worktree again right before it removes it', () => {
+    const projects = [{ id: 'p', checkouts: [repo] }];
+    const opts = { projects, now: Date.parse(LATER), listProcesses: () => [] };
+    const late = join(tmp, 'late');
+    git(repo, 'worktree', 'add', '-b', 'late', late);
+    const listed = worktreeStates(projects, { ...opts, processes: [] }).find((w) => w.branch === 'late');
+    assert.equal(listed.state, 'stale');
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env*\n');
+    writeFileSync(join(late, '.env.local'), 'KEY=1');
+    const r = removeWorktree(repo, listed.path, opts);
+    assert.equal(r.ok, false);
+    assert.match(r.out, /1 ignored files git would delete \(\.env\.local\)/);
+    assert.ok(existsSync(join(late, '.env.local')));
   });
 });
