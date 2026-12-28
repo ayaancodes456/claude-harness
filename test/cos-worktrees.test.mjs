@@ -151,11 +151,11 @@ describe('worktrees --remove and compact status', () => {
     }
   });
 
-  test('--remove deletes the stale ones and leaves the rest', () => {
+  test('--remove with no paths removes nothing: the owner names the paths', () => {
     const r = cos(['worktrees', '--remove', '--now', LATER, '--processes', noProcesses], registry);
-    assert.match(r.stdout, /Removed 2 of 2/);
-    for (const gone of ['squashed', 'fresh']) assert.ok(!existsSync(join(tmp, gone)), gone);
-    for (const keep of ['merged-dirty', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--remove needs the paths of the worktrees that the owner said yes to/);
+    for (const keep of ['squashed', 'fresh', 'merged-dirty', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
   });
 });
 

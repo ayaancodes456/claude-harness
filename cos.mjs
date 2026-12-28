@@ -614,6 +614,8 @@ function cmdWorktrees(projects, flags, positional) {
   if (!Number.isFinite(now)) return refuse('worktrees: --now needs an ISO time');
   // node --test sets NODE_TEST_CONTEXT. A fake process list or time would skip the checks of a real removal.
   if (flags.remove && (flags.processes || flags.now) && !process.env.NODE_TEST_CONTEXT) return refuse('worktrees: --remove takes no --processes or --now: --processes and --now are for tests only');
+  // The owner says yes to a list of paths. A worktree that becomes stale after that yes is not on it.
+  if (flags.remove && !positional.length) return refuse('worktrees: --remove needs the paths of the worktrees that the owner said yes to');
   const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
   const processes = listProcesses();
   const states = worktreeStates(projects, { now, processes });
@@ -630,7 +632,7 @@ function cmdWorktrees(projects, flags, positional) {
     if (stale.length) console.log('Nothing removed. Remove a worktree only after the owner says yes. First close each shell, editor, dev server and file watcher that uses it: the checks do not see all of them. Then run this command again with --remove and the paths. It inspects each worktree again just before its removal.');
     return;
   }
-  const targets = positional.length ? positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p }) : stale;
+  const targets = positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p });
   let removed = 0;
   for (const w of targets) {
     const r = w.repo ? removeWorktree(w.repo, w.path, { projects, now, listProcesses }) : { ok: false, out: 'not a linked worktree of a project' };
@@ -1267,7 +1269,7 @@ function main() {
 
   const commands = { status: cmdStatus, worktrees: cmdWorktrees, route: cmdRoute, ready: cmdReady, secrets: cmdSecrets, paused: cmdPaused, ff: cmdFf };
   if (!commands[command]) {
-    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove [<path> ...]] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
+    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove <path> ...] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
     process.exitCode = 2;
     return;
   }
