@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -140,5 +141,36 @@ describe('removeWorktree', () => {
     assert.equal(r.ok, false);
     assert.match(r.out, /1 ignored files git would delete \(\.env\.local\)/);
     assert.ok(existsSync(join(late, '.env.local')));
+  });
+
+  test('names a half-removed worktree, what git said and what to run', { skip: process.platform !== 'win32' && process.getuid() === 0 && 'root deletes any file' }, async () => {
+    const half = join(tmp, 'half');
+    git(repo, 'worktree', 'add', '-b', 'half', half);
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env*\nnode_modules/\n');
+    const bin = join(half, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    let holder;
+    if (process.platform === 'win32') {
+      // Windows renames the folder of a running program, but deletes none of its files.
+      copyFileSync(process.execPath, join(bin, 'tool.exe'));
+      holder = spawn(join(bin, 'tool.exe'), ['-e', 'setInterval(() => {}, 1000)'], { cwd: tmp, stdio: 'ignore' });
+      await once(holder, 'spawn');
+    } else {
+      writeFileSync(join(bin, 'tool'), '');
+      chmodSync(bin, 0o555);
+    }
+    try {
+      const r = removeWorktree(repo, half, { projects: [{ id: 'p', checkouts: [repo] }], now: Date.parse(LATER), listProcesses: () => [] });
+      assert.equal(r.ok, false);
+      assert.equal(r.half, true, r.out);
+      assert.match(r.out, /failed to delete/);
+      assert.ok(r.out.includes(`rm -rf '${half.replace(/\\/g, '/')}'`), r.out);
+      git(repo, 'rev-parse', '--verify', 'refs/heads/half');
+    } finally {
+      if (holder) {
+        holder.kill();
+        await once(holder, 'close');
+      } else chmodSync(bin, 0o755);
+    }
   });
 });

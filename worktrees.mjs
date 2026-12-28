@@ -9,7 +9,7 @@ function git(cwd, ...args) {
   // A removal of a worktree with node_modules takes minutes on Windows, and a kill would leave half of it.
   const timeout = args[1] === 'remove' ? 600_000 : 10_000;
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
-  return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd() };
+  return { ok: r.status === 0, out: (r.stdout ?? '').trimEnd(), err: (r.stderr ?? '').trim(), timedOut: r.error?.code === 'ETIMEDOUT' };
 }
 
 const canon = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
@@ -17,6 +17,8 @@ const canon = (p) => { try { return realpathSync(p); } catch { return resolve(p)
 /** Paths compare without case and with one kind of slash, as Windows treats them. */
 export const plain = (p) => (process.platform === 'win32' ? p.replace(/\\/g, '/').toLowerCase() : p);
 export const inside = (child, parent) => plain(child) === plain(parent) || plain(child).startsWith(`${plain(parent)}/`);
+// Single quotes and forward slashes read the same in Git Bash and in PowerShell.
+export const quoted = (p) => `'${process.platform === 'win32' ? p.replace(/\\/g, '/') : p}'`;
 
 /** The ref worktree branches are compared with: origin/<default> when present, else the local default. */
 export function baseRefOf(repo) {
@@ -214,7 +216,22 @@ export function removeWorktree(repo, path, { projects, now = Date.now(), cwd = p
   const { state, why } = stateNow(wt, baseRefOf(repo), { projects, now, cwd, processes: listProcesses() });
   if (state !== 'stale') return { ok: false, out: why };
   const used = usedBy(path);
-  return used ? { ok: false, out: used } : git(repo, 'worktree', 'remove', path);
+  if (used) return { ok: false, out: used };
+  const r = git(repo, 'worktree', 'remove', path);
+  if (r.ok) return { ok: true, out: '' };
+  // After its checks git deletes the files, then drops the worktree from its list even when a file stays.
+  const listed = linkedWorktrees(repo).some((w) => plain(canon(w.path)) === plain(canon(path)));
+  if (listed && existsSync(join(path, '.git')) && !r.timedOut) return { ok: false, out: `git refused: "${r.err}"` };
+  return {
+    ok: false,
+    half: true,
+    out: [
+      `git deleted part of it${listed ? '' : ' and no longer lists it as a worktree'}. The branch stays.`,
+      r.timedOut ? 'git did not end in time.' : `git said: "${r.err}".`,
+      'Close each shell, editor, dev server and file watcher that uses a file in it.',
+      `Then run: rm -rf ${quoted(path)} && git -C ${quoted(repo)} worktree prune`,
+    ].join(' '),
+  };
 }
 
 export { canon };

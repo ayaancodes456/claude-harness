@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRegistry } from './cos.mjs';
-import { canon, inside, linkedWorktrees, plain, systemProcesses, worktreeStates } from './worktrees.mjs';
+import { canon, inside, linkedWorktrees, plain, quoted, systemProcesses, worktreeStates } from './worktrees.mjs';
 
 const SELF = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REGISTRY = join(SELF, 'projects.json');
@@ -160,9 +160,6 @@ function archive({ home, path }, day) {
   renameSync(path, target);
   return target;
 }
-
-// Single quotes and forward slashes read the same in Git Bash and in PowerShell.
-const quoted = (p) => `'${process.platform === 'win32' ? p.replace(/\\/g, '/') : p}'`;
 
 /** The command that removes the stale worktrees after the owner's yes, or null when none is stale. */
 function removeCommand(checkouts, registryFile) {

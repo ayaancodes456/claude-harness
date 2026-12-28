@@ -629,7 +629,7 @@ function cmdWorktrees(projects, flags, positional) {
   for (const w of targets) {
     const r = w.repo ? removeWorktree(w.repo, w.path, { projects, now, listProcesses }) : { ok: false, out: 'not a linked worktree of a project' };
     if (r.ok) removed++;
-    else console.log(`- not removed: ${tilde(w.path)} (${r.out || 'git refused'})`);
+    else console.log(`- ${r.half ? 'half removed' : 'not removed'}: ${tilde(w.path)} (${r.out})`);
   }
   console.log(`Removed ${removed} of ${targets.length}.`);
 }
