@@ -108,9 +108,12 @@ function pytest() {
   if (added.length) {
     // A new failure counts when it comes back. Each shard with one runs again as it ran:
     // the same files in the same order. A failure that passes on the rerun is a flake.
+    // With no shard named, the container runs every shard, so a failure with no shard does not run again.
     const again = rerunShards(added, shards);
-    console.log(`${added.length} new failing ids in ${again.length} shards. Those shards run again.`);
-    ({ added, flaky } = splitFlaky(added, shards, failures(root, image, goldenArgs, again).failed));
+    if (again.length) {
+      console.log(`${added.length} new failing ids in ${again.length} shards. Those shards run again.`);
+      ({ added, flaky } = splitFlaky(added, shards, failures(root, image, goldenArgs, again).failed));
+    }
   }
   console.log(report(base, head, added, flaky));
   if (added.length) process.exit(1);

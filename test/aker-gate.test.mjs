@@ -190,6 +190,14 @@ test('pytest runs again only the shards of new failures: one that comes back fai
   assert.match(flaky.out, /Failing test ids: base 1, head 3, new 0, fixed 0\./);
 });
 
+test('pytest runs nothing again when no new failure has a shard, and the failure counts', (t) => {
+  const { gate } = akerRepo(t, 'aker-noshard-');
+  const r = gate({ FAKE_PYTEST: JSON.stringify({ head: ['shard 1 tests/test_a.py', 'ERROR tests/test_c.py - collection failed'] }) });
+  assert.equal(r.status, 1, r.out + r.err);
+  assert.equal(r.runs.length, 2, 'the base and the head, and no rerun of every shard');
+  assert.match(r.out, /^FAILED tests\/test_c\.py\nFailing test ids: base 0, head 1, new 1, fixed 0\.$/m);
+});
+
 test('the leak scan step scans the shipped frontend build, and the security audit runs last', (t) => {
   const steps = JSON.parse(readFileSync(new URL('../gates/aker-ai-platform.json', import.meta.url), 'utf8')).steps;
   assert.deepEqual(steps.slice(-3).map((s) => s.name), ['frontend build', 'frontend leak scan', 'security audit']);
