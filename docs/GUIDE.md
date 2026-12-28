@@ -139,10 +139,10 @@ Some actions need a flag on that one command, set after your yes:
 
 - It is not on a timer.
 - It runs only when a worker with `/until-ready` on tries to stop.
-- It gives at most 5 tries.
+- It stops after 5 failed tries, or after the same failure twice in a row.
 - It caches the base result once per base commit.
 - A machine-wide queue runs one heavy job at a time.
-- The costly part is the Opus security audit. The PR #2 design runs it on every try.
+- The costly part is the Opus security audit. It runs on each try where all the earlier steps pass.
 
 **Your choice ("Go with 2"), not built yet:**
 
@@ -178,9 +178,9 @@ After 5 failed tries, the gate stops sending Claude back.
 
 **Your rule (2026-12-28): look-ahead only.**
 
-- The steward never merges anywhere.
-- It tells you which PRs are ready for your yes.
-- It runs at most twice a day: 9:00 and 15:00 on weekdays (`0 9,15 * * 1-5`).
+- The steward must never merge.
+- It must tell you which PRs are ready for your yes.
+- It must run at most twice a day: 9:00 and 15:00 on weekdays (`0 9,15 * * 1-5`). Today the code still merges, the prompt still says every 2 hours, and the steward is not installed.
 
 **Requested for PR #2, not in it yet:**
 
@@ -353,7 +353,7 @@ The gate lives in the harness, never in the Aker repo. It exists only on PR #2: 
 
 ### Hole 1: golden tests skip quietly
 
-- Today, when `NOI_GOLDEN_DIR` names a folder, the gate mounts it read-only at `/golden`.
+- On PR #2, when `NOI_GOLDEN_DIR` names a folder, the gate mounts it read-only at `/golden`.
 - Otherwise the gate prints one line and goes on. The test file skips too.
 - You ran the `setx` line on 2026-12-28, and it worked.
 - Only new processes see the value. Fully quit and reopen the Claude app.
@@ -598,7 +598,7 @@ Docs: [Remote Control](https://code.claude.com/docs/en/remote-control), [desktop
 - It has no `Mail.Send` and no `ChatMessage.Send`.
 - So today Claude drafts, and you send.
 - No scheduled task of yours sends.
-- Some scheduled tasks can send without asking. That is a general warning from the connector article.
+- The connector article warns that a scheduled task can send without asking when its send tools are set to "allow without asking". None of yours are.
 
 To allow sends, Aker IT must turn on write tools:
 
@@ -619,7 +619,7 @@ Your rule stays: two explicit yeses before any email or message.
 - Not offered for background sessions or `-p` runs.
 - Not automatic when the reset is more than 24 hours away.
 - It stops after three continuations.
-- After more than 30 minutes of sleep, it waits for Enter.
+- If the limit reset while the PC slept for more than 30 minutes, it waits for Enter.
 - Observation: the doc does not say whether desktop app chats auto-continue.
 
 **Layer 2: resume-paused.** See [Limits and usage resume](#limits-and-usage-resume-not-installed).
