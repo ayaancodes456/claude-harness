@@ -2177,6 +2177,15 @@ describe('steward limits', () => {
       ["/tool", "bash -c 'gh issue comment 7 -Rorg/app -b hi'", "steward"],
       ["/tool", "gh issue comment 7 -Rorg/app -b hi", "steward", 'ps'],
       ["/tool", "gh api graphql -f query='mutation { x }' -Rorg/app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -R org/$''app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi --repo=org/$''app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -Rorg/$''app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -R org/$\"\"app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -R org/\\\napp", "steward"],
+      ["/tool", "gh -R org/$''app issue comment 7 -b hi", "steward"],
+      ["/tool", "gh issue create -R org/$''app -t x -b y", "steward"],
+      ["/tool", "gh issue close 7 -R org/$''app -c done", "steward"],
+      ["/tool", "gh issue comment https://github.com/org/$''app/issues/7 -b hi", "steward"],
       // Refused at 2d174ca, not at 80119a8.
       ["/tool", "gh run cancel 5 -Rorg/app", "steward"],
       ["/tool", "gh run cancel 5 -R org/a$''pp", "steward"],
@@ -2184,6 +2193,8 @@ describe('steward limits', () => {
       ["/tool", "gh run delete 5 -Rorg/app", "steward"],
       ["/tool", "gh workflow disable codeql.yml -Rorg/app", "steward"],
       ["/tool", "gh workflow run ci.yml -Rorg/app", "steward"],
+      ["/tool", "gh workflow disable codeql.yml -R org/$''app", "steward"],
+      ["/tool", "gh run cancel 5 -R org/$''app", "steward"],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
