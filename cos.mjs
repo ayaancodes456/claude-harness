@@ -15,7 +15,7 @@ import { findGate } from './gate/gate-config.mjs';
 import { runReviewRecord } from './review-record.mjs';
 import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
-import { baseRefOf, inspectWorktree, plain, removeWorktree, systemProcesses, worktreeState, worktreeStates } from './worktrees.mjs';
+import { baseRefOf, inspectWorktree, plain, removeWorktree, systemProcesses, unreadShells, worktreeState, worktreeStates } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
 import { parseProtectedPaths } from './permissions.mjs';
 import { resolveProjectPr } from './pr-policy.mjs';
@@ -360,7 +360,7 @@ function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
 
   s.worktrees = listWorktrees(path);
   const baseRef = baseRefOf(path);
-  for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef));
+  for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef, { checkout: path }));
   s.hasGate = findGate(path, { id }) !== null;
   try {
     s.activeGates = readdirSync(join(path, '.claude', 'loop')).filter((f) => f.endsWith('.json')).length;
@@ -612,15 +612,20 @@ function cmdStatus(projects, flags, _positional, registryFile) {
 function cmdWorktrees(projects, flags, positional) {
   const now = flags.now ? Date.parse(flags.now) : Date.now();
   if (!Number.isFinite(now)) return refuse('worktrees: --now needs an ISO time');
+  // node --test sets NODE_TEST_CONTEXT. A fake process list or time would skip the checks of a real removal.
+  if (flags.remove && (flags.processes || flags.now) && !process.env.NODE_TEST_CONTEXT) return refuse('worktrees: --remove takes no --processes or --now: --processes and --now are for tests only');
   const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
-  const states = worktreeStates(projects, { now, processes: listProcesses() });
+  const processes = listProcesses();
+  const states = worktreeStates(projects, { now, processes });
   const stale = states.filter((w) => w.state === 'stale');
+  const shells = unreadShells(processes);
   if (flags.json && !flags.remove) {
-    console.log(JSON.stringify({ total: states.length, stale }, null, 2));
+    console.log(JSON.stringify({ total: states.length, stale, unreadShells: shells }, null, 2));
     return;
   }
   console.log(`${stale.length} of ${states.length} linked worktrees are stale (merged, no file of the owner's that git would delete, more than a day old, no process seen in them).`);
   for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.why})`);
+  if (stale.length && shells) console.log(shells);
   if (!flags.remove) {
     if (stale.length) console.log('Nothing removed. Remove a worktree only after the owner says yes. First close each shell, editor, dev server and file watcher that uses it: the checks do not see all of them. Then run this command again with --remove and the paths. It inspects each worktree again just before its removal.');
     return;

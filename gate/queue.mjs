@@ -3,7 +3,8 @@
 // files in <stateDir>/wait, served oldest first. Each job's file name is unique
 // and never reused, so removing a dead job's file can't hit another job.
 //
-// A live holder keeps its slot, however long it runs. When no start time tells
+// A live holder keeps its slot, however long it runs. A failed read of its
+// start time never frees the slot. When its record has no start time to tell
 // it from a later process with its pid, it keeps the slot for HOLD_LIMIT_MS
 // only. Status and the waiting
 // line show its pid. If a `run` job is stuck, `kill <pid>` stops its command and
@@ -66,15 +67,12 @@ const startOf = (pid, fresh = false) => (process.platform === "win32" ? winStart
 function alive(rec, holdLimitMs = Infinity) {
   if (!rec || !rec.pid) return false;
   try { process.kill(rec.pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
-  if (rec.start) {
-    const first = startOf(rec.pid);
-    if (first === rec.start) return true;
-    // A read can fail (a CIM call can time out), and the cache can hold the start of an older process with this pid.
-    // So the start is read once more, past the cache, before the job counts as gone.
-    const now = startOf(rec.pid, true) || first;
-    if (now) return now === rec.start;
-  }
-  return !(Date.now() - rec.at >= holdLimitMs);
+  if (!rec.start) return !(Date.now() - rec.at >= holdLimitMs);
+  if (startOf(rec.pid) === rec.start) return true;
+  // A read can fail (a CIM call can time out), and the cache can hold the start of an older process with this pid.
+  // Only a fresh read that gives another start ends the job: a live pid whose start cannot be read keeps its slot.
+  const now = startOf(rec.pid, true);
+  return !now || now === rec.start;
 }
 
 function treeOf(isRoot) {

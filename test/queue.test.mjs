@@ -331,9 +331,17 @@ test("a live holder older than 90 minutes keeps its slot when one read of its st
   assert.deepEqual(await holderAndWaiter(t, { start: "S", starts: ["", "S"], heldMin: 100 }), { waiterRan: false, slotKept: true });
 });
 
+test("a live holder older than 90 minutes keeps its slot when every read of its start fails", async (t) => {
+  assert.deepEqual(await holderAndWaiter(t, { start: "S", starts: [""], heldMin: 100 }), { waiterRan: false, slotKept: true });
+});
+
 // On Windows the first read stays in the start cache for a minute, so the second read must go past the cache.
 test("a job keeps its place when a read gives the start of an older process with its pid, and a fresh read gives its own", async (t) => {
   assert.deepEqual(await holderAndWaiter(t, { start: "NEW", starts: ["OLD", "NEW"] }), { waiterRan: false, slotKept: true });
+});
+
+test("a job keeps its place when a read gives the start of an older process with its pid, and the fresh read fails", async (t) => {
+  assert.deepEqual(await holderAndWaiter(t, { start: "NEW", starts: ["OLD", ""], heldMin: 100 }), { waiterRan: false, slotKept: true });
 });
 
 test("a waiter whose ticket another process removed writes it again, and gets the slot", async () => {
