@@ -715,7 +715,7 @@ describe('risk test and senior review', () => {
     for (const f of ['app/api/test/login/route.ts', 'src/specs/payment.ts', 'supabase/tests/delete_all_users.sql', 'src/shared/GamePassSpec.luau', 'lib/user_roles.ts', 'lib/mfa_setup.ts', 'db/rls_helpers.ts', 'scripts/migrate.ts', 'app/admin/users/route.ts'])
       assert.notEqual(riskOf({}, [f]), null, f);
     for (const f of ['src/auth.test.ts', 'e2e/login.spec.ts', 'e2e/login.ts', '__tests__/delete-account.js', 'tests/test_billing.py', 'src/shared/GamePass.spec.luau']) assert.equal(riskOf({}, [f]), null, f);
-    for (const f of ['ready.mjs', 'coord.mjs', 'claim.mjs', 'projects.json', 'gate/queue.mjs', 'test/ready.test.mjs', 'AGENTS.override.md', 'gates/aker-ai-platform.json', 'test/cleanup.test.mjs'])
+    for (const f of ['ready.mjs', 'coord.mjs', 'claim.mjs', 'projects.json', 'gate/queue.mjs', 'test/ready.test.mjs', 'AGENTS.override.md', 'gates/aker-ai-platform.json', 'test/cleanup.test.mjs', 'required-checks.mjs', 'test/required-checks.test.mjs', 'run.mjs', 'test/run.test.mjs'])
       assert.match(riskOf({}, [f]) ?? '', /^row 6 the checks themselves/, f);
     for (const f of ['cleanup.mjs', 'tools/docker-unstick.ps1'])
       assert.deepEqual(riskRows([f]).map((r) => r.row), [3, 6], `${f} removes or moves folders and is the harness's own tool`);
