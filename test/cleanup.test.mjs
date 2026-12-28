@@ -74,11 +74,12 @@ before(() => {
 
   home = join(tmp, 'home');
   for (const dir of ['drafts', 'status', 'reports']) mkdirSync(join(home, dir), { recursive: true });
-  file(join(home, 'board.md'), 'see drafts/named.md, [plan](drafts/my%20plan.md) and drafts/Q1-PLAN.md', 90);
+  file(join(home, 'board.md'), 'see drafts/named.md, [plan](drafts/my%20plan.md), drafts/Q1-PLAN.md and drafts/Q4%20plan.md', 90);
   file(join(home, 'drafts', 'old.md'), 'old', 30);
   file(join(home, 'drafts', 'named.md'), 'named', 30);
   file(join(home, 'drafts', 'my plan.md'), 'linked', 30);
   file(join(home, 'drafts', 'Q1-Plan.md'), 'other capitals', 30);
+  file(join(home, 'drafts', 'Q4%20plan.md'), 'a name with %20 in it', 30);
   file(join(home, 'drafts', 'new.md'), 'new', 2);
   file(join(home, 'status', 'old.md'), 'old status', 30);
   file(join(home, 'reports', 'old.md'), 'old report', 30);
@@ -122,7 +123,9 @@ describe('cleanup', () => {
     const out = cleanup();
     const [c] = out.checkouts;
     const states = Object.fromEntries(c.worktrees.map((w) => [w.branch, w.state]));
-    assert.deepEqual(states, { done: 'remove', served: 'keep', dirty: 'work', ahead: 'work', held: 'remove', notes: 'work' });
+    assert.deepEqual(states, { done: 'stale', served: 'keep', dirty: 'work', ahead: 'work', held: 'stale', notes: 'work' });
+    const quoted = (p) => `'${p.replace(/\\/g, '/')}'`;
+    assert.equal(out.removeCommand, `node ${quoted(COS)} worktrees --registry ${quoted(registry)} --remove ${quoted(join(tmp, 'done'))} ${quoted(join(tmp, 'held'))}`);
     assert.equal(c.worktrees.find((w) => w.branch === 'notes').why, '2 ignored files git would delete (.env, plan.local.md)');
     assert.match(c.worktrees.find((w) => w.branch === 'served').why, /a process runs from it/);
     assert.equal(c.untracked[0].bytes, 100);
@@ -142,6 +145,17 @@ describe('cleanup', () => {
     assert.ok(existsSync(join(tmp, 'done')) && existsSync(join(home, 'drafts', 'old.md')));
   });
 
+  test('cos worktrees and cos status agree with the cleanup report', () => {
+    const states = Object.fromEntries(cleanup().checkouts[0].worktrees.map((w) => [w.branch, w.state]));
+    const cos = (...args) => spawnSync(process.execPath, [COS, ...args, '--registry', registry], { cwd: tmp, encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0' } });
+    const listed = JSON.parse(cos('worktrees', '--json', '--now', NOW, '--processes', processes).stdout);
+    assert.deepEqual(listed.stale.map((w) => w.branch).sort(), ['done', 'held']);
+    assert.deepEqual(Object.keys(states).filter((b) => states[b] === 'stale').sort(), ['done', 'held']);
+    const status = cos('status', '--no-gh').stdout;
+    assert.match(status, /worktrees: 6, 3 with open work \(/);
+    assert.ok(status.includes('notes 2 ignored files git would delete (.env, plan.local.md)'), status);
+  });
+
   test('when the process list fails, no worktree is marked for removal', () => {
     const failed = join(tmp, 'no-processes.json');
     writeFileSync(failed, 'null');
@@ -151,23 +165,22 @@ describe('cleanup', () => {
     assert.match(done.why, /the process list failed/);
   });
 
-  test('--apply removes only merged, idle worktrees and moves old files without overwriting', () => {
+  test('--apply removes no worktree and moves old files without overwriting', () => {
     const day = new Date(Date.parse(NOW)).toLocaleDateString('sv');
     const archive = join(home, 'archive', day, 'drafts');
     mkdirSync(archive, { recursive: true });
     writeFileSync(join(archive, 'old.md'), 'earlier');
     const aside = join(appData, 'docker-stale-archive');
     mkdirSync(join(aside, 'run.stale-20260101'), { recursive: true });
-    const out = cleanup('--apply');
-    assert.equal(out.done.removed.length, 1);
-    assert.ok(!existsSync(join(tmp, 'done')));
-    for (const keep of ['served', 'dirty', 'ahead', 'held', 'notes']) assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
-    assert.deepEqual(out.done.notRemoved.map((w) => w.path), [join(tmp, 'held')]);
-    assert.match(out.done.notRemoved[0].why, /a process uses it/);
-    assert.match(spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout, /held +\w+ \[held\]/);
+    cleanup('--apply');
+    const listed = spawnSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).stdout;
+    for (const keep of ['done', 'served', 'dirty', 'ahead', 'held', 'notes']) {
+      assert.ok(existsSync(join(tmp, keep, 'a.txt')), keep);
+      assert.match(listed, new RegExp(`${keep} +\\w+ \\[${keep}\\]`));
+    }
     assert.equal(readFileSync(join(archive, 'old.md'), 'utf8'), 'earlier');
     assert.equal(readFileSync(join(archive, 'old-2.md'), 'utf8'), 'old');
-    for (const named of ['named.md', 'my plan.md', 'Q1-Plan.md']) assert.ok(existsSync(join(home, 'drafts', named)), named);
+    for (const named of ['named.md', 'my plan.md', 'Q1-Plan.md', 'Q4%20plan.md']) assert.ok(existsSync(join(home, 'drafts', named)), named);
     assert.ok(existsSync(join(home, 'reports', 'old.md')));
     assert.deepEqual(readdirSync(aside).sort(), ['docker-secrets-engine.stale-20260101', 'run.broken-20260101b', 'run.stale-20260101', 'run.stale-20260101-2']);
     assert.ok(existsSync(join(aside, 'run.stale-20260101-2', 'engine.sock')));

@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { removeWorktree, worktreeStates } from '../worktrees.mjs';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
+const LATER = new Date(Date.now() + 3 * 86_400_000).toISOString();
 
 const git = (cwd, ...a) => {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' });
@@ -16,7 +19,7 @@ const git = (cwd, ...a) => {
 };
 const cos = (args, registry) => spawnSync('node', [COS, ...args, '--registry', registry], { encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0' } });
 
-let tmp, repo, registry;
+let tmp, repo, registry, noProcesses;
 before(() => {
   tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'wt-')));
   repo = join(tmp, 'repo');
@@ -40,9 +43,9 @@ before(() => {
   add('squashed', true);
   git(repo, 'merge', '--squash', 'squashed');
   git(repo, 'commit', '-m', 'squash squashed');
-  const old = new Date(Date.now() - 3 * 86_400_000);
-  for (const n of ['merged-clean', 'merged-dirty', 'has-work', 'squashed']) utimesSync(join(tmp, n), old, old);
   registry = join(tmp, 'projects.json');
+  noProcesses = join(tmp, 'processes.json');
+  writeFileSync(noProcesses, '[]');
   writeFileSync(registry, JSON.stringify({ projects: [{ id: 'p', name: 'P', what: 'x', checkouts: [repo] }] }));
 });
 after(() => {
@@ -51,12 +54,16 @@ after(() => {
 });
 
 describe('worktrees', () => {
-  test('lists only merged, clean worktrees and removes nothing without --remove', { skip: process.platform !== 'darwin' && "macOS only: worktrees.mjs reads the folder age from birthtime, which utimes can lower on macOS but not on Linux" }, () => {
-    const r = cos(['worktrees', '--json'], registry);
-    assert.equal(r.status, 0, r.stderr);
-    const out = JSON.parse(r.stdout);
+  test('lists only merged, clean worktrees older than a day and removes nothing without --remove', () => {
+    const listed = (...args) => {
+      const r = cos(['worktrees', '--json', '--processes', noProcesses, ...args], registry);
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    };
+    assert.deepEqual(listed().stale, []);
+    const out = listed('--now', LATER);
     assert.equal(out.total, 5);
-    assert.deepEqual(out.stale.map((w) => w.branch).sort(), ['merged-clean', 'squashed']);
+    assert.deepEqual(out.stale.map((w) => w.branch).sort(), ['fresh', 'merged-clean', 'squashed']);
     assert.ok(existsSync(join(tmp, 'merged-clean')));
   });
 });
@@ -70,11 +77,156 @@ describe('worktrees --remove and compact status', () => {
     assert.ok(full.includes('merged-clean') && full.includes('fresh'));
   });
 
-  test('--remove deletes the stale ones and leaves the rest', { skip: process.platform !== 'darwin' && "macOS only: worktrees.mjs reads the folder age from birthtime, which utimes can lower on macOS but not on Linux" }, () => {
-    const r = cos(['worktrees', '--remove'], registry);
-    assert.match(r.stdout, /Removed 2 of 2/);
+  test('--remove with paths removes only those, and only when stale', () => {
+    const r = cos(['worktrees', '--remove', join(tmp, 'merged-clean'), join(tmp, 'has-work'), join(tmp, 'nowhere'), '--now', LATER, '--processes', noProcesses], registry);
+    assert.match(r.stdout, /Removed 1 of 3/);
+    assert.match(r.stdout, /not removed: .*has-work \(1 unmerged\)/);
+    assert.match(r.stdout, /not removed: .*nowhere \(not a linked worktree of a project\)/);
     assert.ok(!existsSync(join(tmp, 'merged-clean')));
-    assert.ok(!existsSync(join(tmp, 'squashed')));
-    for (const keep of ['merged-dirty', 'has-work', 'fresh']) assert.ok(existsSync(join(tmp, keep)), keep);
+    for (const keep of ['squashed', 'fresh', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
+  });
+
+  test('--remove refuses a --now that is not a time', () => {
+    const r = cos(['worktrees', '--remove', '--now', 'later', '--processes', noProcesses], registry);
+    assert.equal(r.status, 2);
+    for (const keep of ['squashed', 'fresh']) assert.ok(existsSync(join(tmp, keep)), keep);
+  });
+
+  test('--remove deletes the stale ones and leaves the rest', () => {
+    const r = cos(['worktrees', '--remove', '--now', LATER, '--processes', noProcesses], registry);
+    assert.match(r.stdout, /Removed 2 of 2/);
+    for (const gone of ['squashed', 'fresh']) assert.ok(!existsSync(join(tmp, gone)), gone);
+    for (const keep of ['merged-dirty', 'has-work']) assert.ok(existsSync(join(tmp, keep)), keep);
+  });
+});
+
+// Stands in for PowerShell's process list on Windows and for ps elsewhere. Its parent is the cos process.
+const FAKE_PROCESSES = `#!/usr/bin/env node
+const mode = process.env.FAKE_PROCESSES;
+const rows = mode === 'empty' ? [] : [{ pid: mode === 'stranger' ? 1 : process.ppid, ppid: 1, name: 'node', command: 'node cos.mjs worktrees' }];
+if (mode === 'stderr') process.stderr.write('Get-CimInstance : Invalid class\\n');
+if (process.argv[1].split(/[\\\\/]/).pop() === 'ps') for (const r of rows) console.log(\`\${r.pid} \${r.ppid} Mon Dec 28 10:00:00 2026 \${r.command}\`);
+else console.log(JSON.stringify(rows));
+`;
+
+describe('worktrees --remove reads the process list', () => {
+  const removeWith = (mode, path) => {
+    const bin = join(tmp, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const fake = join(bin, process.platform === 'win32' ? 'powershell' : 'ps');
+    writeFileSync(fake, FAKE_PROCESSES);
+    chmodSync(fake, 0o755);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+    return spawnSync(process.execPath, [COS, 'worktrees', '--remove', path, '--now', LATER, '--registry', registry], { encoding: 'utf8', env: { ...env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_PROCESSES: mode, COS_UPTIME_SEC: '0' } });
+  };
+
+  test('removes nothing when the list is empty, has errors or lacks this process', () => {
+    const idle = join(tmp, 'idle');
+    git(repo, 'worktree', 'add', '-b', 'idle', idle);
+    for (const mode of ['empty', 'stderr', 'stranger']) {
+      const r = removeWith(mode, idle);
+      assert.match(r.stdout, /not removed: .*idle \(the process list failed\)/, mode);
+      assert.ok(existsSync(join(idle, 'a.txt')), mode);
+    }
+    assert.match(removeWith('good', idle).stdout, /Removed 1 of 1/);
+    assert.ok(!existsSync(idle));
+  });
+});
+
+describe('removeWorktree', () => {
+  test('inspects the worktree again right before it removes it', () => {
+    const projects = [{ id: 'p', checkouts: [repo] }];
+    const opts = { projects, now: Date.parse(LATER), listProcesses: () => [] };
+    const late = join(tmp, 'late');
+    git(repo, 'worktree', 'add', '-b', 'late', late);
+    const listed = worktreeStates(projects, { ...opts, processes: [] }).find((w) => w.branch === 'late');
+    assert.equal(listed.state, 'stale');
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env*\n');
+    writeFileSync(join(late, '.env.local'), 'KEY=1');
+    const r = removeWorktree(repo, listed.path, opts);
+    assert.equal(r.ok, false);
+    assert.match(r.out, /1 ignored files git would delete \(\.env\.local\)/);
+    assert.ok(existsSync(join(late, '.env.local')));
+  });
+
+  test('names a half-removed worktree, what git said and what to run', { skip: process.platform !== 'win32' && process.getuid() === 0 && 'root deletes any file' }, async () => {
+    const half = join(tmp, 'half');
+    git(repo, 'worktree', 'add', '-b', 'half', half);
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '.env*\nnode_modules/\n');
+    const bin = join(half, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    let holder;
+    if (process.platform === 'win32') {
+      // Windows renames the folder of a running program, but deletes none of its files.
+      copyFileSync(process.execPath, join(bin, 'tool.exe'));
+      holder = spawn(join(bin, 'tool.exe'), ['-e', 'setInterval(() => {}, 1000)'], { cwd: tmp, stdio: 'ignore' });
+      await once(holder, 'spawn');
+    } else {
+      writeFileSync(join(bin, 'tool'), '');
+      chmodSync(bin, 0o555);
+    }
+    try {
+      const r = removeWorktree(repo, half, { projects: [{ id: 'p', checkouts: [repo] }], now: Date.parse(LATER), listProcesses: () => [] });
+      assert.equal(r.ok, false);
+      assert.equal(r.half, true, r.out);
+      assert.match(r.out, /failed to delete/);
+      assert.ok(r.out.includes(`rm -rf '${half.replace(/\\/g, '/')}'`), r.out);
+      git(repo, 'rev-parse', '--verify', 'refs/heads/half');
+    } finally {
+      if (holder) {
+        holder.kill();
+        await once(holder, 'close');
+      } else chmodSync(bin, 0o755);
+    }
+  });
+});
+
+describe('owner files', () => {
+  // A repo whose build/ folder is ignored but holds a tracked file, so git lists the ignored files in it one by one.
+  let own;
+  before(() => {
+    own = join(tmp, 'own');
+    git(tmp, 'init', '-b', 'main', own);
+    mkdirSync(join(own, 'build'));
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\n');
+    writeFileSync(join(own, 'build', 'keep.txt'), 'k');
+    writeFileSync(join(own, 'a.txt'), 'a');
+    writeFileSync(join(own, 'b.txt'), 'b');
+    git(own, 'add', '-f', '.gitignore', 'build/keep.txt', 'a.txt', 'b.txt');
+    git(own, 'commit', '-m', 'init');
+  });
+  const stateWith = (name, files, flags = {}) => {
+    const path = join(tmp, name);
+    git(own, 'worktree', 'add', '-b', name, path);
+    for (const [file, flag] of Object.entries(flags)) git(path, 'update-index', flag, file);
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(join(path, file, '..'), { recursive: true });
+      writeFileSync(join(path, file), text);
+    }
+    const [w] = worktreeStates([{ id: 'o', checkouts: [own] }], { now: Date.parse(LATER), processes: [] }).filter((x) => x.branch === name);
+    return w;
+  };
+
+  test('a .env file in a build folder is the owner\'s', () => {
+    const w = stateWith('env-in-build', { 'build/.env': 'KEY=1' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /build\/\.env/);
+  });
+
+  test('a file in a folder that git does not ignore as a whole is the owner\'s', () => {
+    const w = stateWith('creds-in-build', { 'build/creds.json': '{}' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /build\/creds\.json/);
+  });
+
+  test('a changed file that git status hides is the owner\'s', () => {
+    const w = stateWith('hidden', { 'a.txt': 'mine', 'b.txt': 'mine' }, { 'a.txt': '--skip-worktree', 'b.txt': '--assume-unchanged' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /2 changed files that git status hides \(a\.txt, b\.txt\)/);
+    assert.equal(stateWith('hidden-same', {}, { 'a.txt': '--skip-worktree' }).state, 'stale');
+  });
+
+  test('a folder that git ignores as a whole and an install makes again is not', () => {
+    assert.equal(stateWith('modules', { 'node_modules/x/index.js': 'x' }).state, 'stale');
   });
 });
