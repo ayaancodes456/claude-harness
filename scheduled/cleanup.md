@@ -27,6 +27,7 @@ Run each command with the Bash tool. PowerShell does not expand `~` for `node` o
    - What the run did: files and folders moved, total disk use.
    - Stale worktrees: path, size and why each is stale.
      Copy the one `cos.mjs worktrees --remove` command from the output.
+     Copy each stale path that has no command, and the note on shells it could not read.
    - Worktrees that stay: path, size and the reasons from the output.
    - Sessions to archive: title and age.
    - Processes to stop: pid, port, age and a short command.
