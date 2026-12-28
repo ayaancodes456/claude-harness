@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadRegistry } from './cos.mjs';
-import { canon, inside, linkedWorktrees, plain, systemProcesses, worktreeStates } from './worktrees.mjs';
+import { canon, inside, linkedWorktrees, plain, systemProcesses, unreadShells, worktreeStates } from './worktrees.mjs';
 
 const SELF = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REGISTRY = join(SELF, 'projects.json');
@@ -196,6 +196,7 @@ export function collect(registryFile, { now = Date.now(), days = DEFAULT_DAYS, c
     checkouts,
     removeCommand: remove.command,
     noCommand: remove.left,
+    unreadShells: unreadShells(processes),
     oldFiles: homes.flatMap((home) => oldHomeFiles(home, { now, days })),
     aside: { archive: localAppData ? join(localAppData, 'docker-stale-archive') : null, folders: asideFolders(localAppData, now) },
     reports: homes.map((home) => ({ path: join(home, 'reports'), bytes: sizeOf(join(home, 'reports')) })),
@@ -249,6 +250,7 @@ export function render(report) {
   }
   const stale = report.checkouts.flatMap((c) => c.worktrees.filter((w) => w.state === 'stale'));
   if (stale.length) lines.push('', `## Stale worktrees: ${stale.length} (${size(stale.reduce((a, w) => a + w.bytes, 0))})`);
+  if (stale.length && report.unreadShells) lines.push(report.unreadShells);
   if (report.removeCommand) {
     lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. Then run:');
     lines.push(report.removeCommand);

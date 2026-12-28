@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, sep } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { removeWorktree, worktreeStates } from '../worktrees.mjs';
@@ -65,6 +65,55 @@ describe('worktrees', () => {
     assert.equal(out.total, 5);
     assert.deepEqual(out.stale.map((w) => w.branch).sort(), ['fresh', 'merged-clean', 'squashed']);
     assert.ok(existsSync(join(tmp, 'merged-clean')));
+  });
+});
+
+describe('processes that use a worktree', () => {
+  const stateWith = (...processes) => worktreeStates([{ id: 'p', checkouts: [repo] }], { now: Date.parse(LATER), processes }).find((w) => w.branch === 'merged-clean');
+  const proc = (pid, more) => ({ pid, ppid: 1, name: 'x.exe', command: 'x', started: LATER, ports: [], ...more });
+
+  test('a process that works in a worktree, runs a program from it or names it on its command line holds it', () => {
+    const wt = join(tmp, 'merged-clean');
+    assert.equal(stateWith().state, 'stale');
+    for (const p of [
+      proc(21, { name: 'bash.exe', cwd: `${wt}${sep}` }),
+      proc(22, { exe: join(wt, 'node_modules', '.bin', 'tool.exe') }),
+      proc(23, { name: 'code.exe', command: `code ${wt}` }),
+      proc(24, { command: `cmd /c "cd /d ${wt}"` }),
+    ]) {
+      const w = stateWith(p);
+      assert.equal(w.state, 'keep');
+      assert.equal(w.why, `in use by ${p.name} pid ${p.pid}`);
+    }
+  });
+
+  test('a process that names another folder with the same start does not hold it', () => {
+    const wt = join(tmp, 'merged-clean');
+    assert.equal(stateWith(proc(25, { command: `code ${wt}-copy ${wt}.bak`, cwd: tmp })).state, 'stale');
+  });
+
+  test('this process and the shells that started it hold a worktree only with a path below it', () => {
+    const wt = join(tmp, 'merged-clean');
+    const self = proc(process.pid, { ppid: 40, command: `node cos.mjs worktrees --remove ${wt}`, started: '2026-01-02T00:00:00Z' });
+    const shell = proc(40, { name: 'bash.exe', command: `bash -c "node cos.mjs worktrees --remove ${wt}"`, started: '2026-01-01T00:00:00Z' });
+    assert.equal(stateWith(self, shell).state, 'stale');
+    assert.equal(stateWith(self, { ...shell, command: `node ${join(wt, 'x.mjs')}` }).why, 'in use by bash.exe pid 40');
+    // A process that started after this one is not its parent: the pid was used again.
+    assert.equal(stateWith(self, { ...shell, started: '2026-01-03T00:00:00Z' }).why, 'in use by bash.exe pid 40');
+  });
+
+  test('a command line that names the worktree in the Git Bash form holds it', { skip: process.platform !== 'win32' && 'Git Bash runs on Windows only' }, () => {
+    const msys = join(tmp, 'merged-clean').replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
+    assert.equal(stateWith(proc(26, { command: `bash -c 'cd ${msys}'` })).state, 'keep');
+  });
+
+  test('the list names each shell whose working folder could not be read', () => {
+    const list = join(tmp, 'unread.json');
+    writeFileSync(list, JSON.stringify([proc(27, { name: 'bash.exe', cwd: null }), proc(28, { name: 'pwsh.exe', cwd: null }), proc(29, { name: 'node.exe', cwd: null }), proc(30, { name: 'bash.exe' })]));
+    const note = 'The working folder of 2 shells could not be read (bash.exe pid 27, pwsh.exe pid 28). Close each one that sits in a worktree before a removal.';
+    assert.equal(JSON.parse(cos(['worktrees', '--json', '--now', LATER, '--processes', list], registry).stdout).unreadShells, note);
+    assert.ok(cos(['worktrees', '--now', LATER, '--processes', list], registry).stdout.includes(note));
+    assert.equal(JSON.parse(cos(['worktrees', '--json', '--now', LATER, '--processes', noProcesses], registry).stdout).unreadShells, null);
   });
 });
 

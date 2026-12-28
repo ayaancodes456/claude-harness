@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { redact } from '../cleanup.mjs';
+import { systemProcesses, worktreeStates } from '../worktrees.mjs';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const COS = join(ROOT, 'cos.mjs');
@@ -60,7 +61,7 @@ before(() => {
   }
   writeFileSync(join(tmp, 'notes', '.env'), 'KEY=1');
   writeFileSync(join(tmp, 'notes', 'plan.local.md'), 'plan');
-  // A process that works in a worktree. Its command line names no path, so only the folder shows it.
+  // A process that works in a worktree. Its command line names no path, so only its working folder shows it.
   user = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: join(tmp, 'held'), stdio: 'ignore' });
   writeFileSync(join(tmp, 'dirty', 'scratch.txt'), 'x'.repeat(5000));
   // Clean, with a commit that main lacks: git would remove it, so only the plan keeps it.
@@ -102,6 +103,7 @@ before(() => {
     proc(13, 'python.exe', 'python other.py'),
     proc(14, 'node.exe', 'node tool.js'),
     proc(15, 'chrome.exe', 'chrome'),
+    { ...proc(user.pid, 'node.exe', 'node -e "setInterval(() => {}, 1000)"'), cwd: join(tmp, 'held') },
   ]));
 });
 after(async () => {
@@ -123,11 +125,12 @@ describe('cleanup', () => {
     const out = cleanup();
     const [c] = out.checkouts;
     const states = Object.fromEntries(c.worktrees.map((w) => [w.branch, w.state]));
-    assert.deepEqual(states, { done: 'stale', served: 'keep', dirty: 'work', ahead: 'work', held: 'stale', notes: 'work' });
+    assert.deepEqual(states, { done: 'stale', served: 'keep', dirty: 'work', ahead: 'work', held: 'keep', notes: 'work' });
     const quoted = (p) => `'${p.replace(/\\/g, '/')}'`;
-    assert.equal(out.removeCommand, `node ${quoted(COS)} worktrees --registry ${quoted(registry)} --remove ${quoted(join(tmp, 'done'))} ${quoted(join(tmp, 'held'))}`);
+    assert.equal(out.removeCommand, `node ${quoted(COS)} worktrees --registry ${quoted(registry)} --remove ${quoted(join(tmp, 'done'))}`);
     assert.equal(c.worktrees.find((w) => w.branch === 'notes').why, '2 ignored files git would delete (.env, plan.local.md)');
-    assert.match(c.worktrees.find((w) => w.branch === 'served').why, /a process runs from it/);
+    assert.equal(c.worktrees.find((w) => w.branch === 'served').why, 'in use by node.exe pid 11');
+    assert.equal(c.worktrees.find((w) => w.branch === 'held').why, `in use by node.exe pid ${user.pid}`);
     assert.equal(c.untracked[0].bytes, 100);
     assert.ok(c.worktrees.find((w) => w.branch === 'dirty').bytes > 5000);
     assert.equal(out.totalBytes, c.bytes + [...c.worktrees, ...c.untracked].reduce((a, w) => a + w.bytes, 0));
@@ -141,7 +144,7 @@ describe('cleanup', () => {
     ]);
     assert.deepEqual(out.processes.list.map((p) => [p.pid, p.ports, p.ageHours]), [[11, [3001], 5], [12, [], 5]]);
     assert.ok(out.processes.list[1].command.endsWith('--api-key=***'));
-    assert.equal(out.processes.other, 1);
+    assert.equal(out.processes.other, 2);
     assert.ok(existsSync(join(tmp, 'done')) && existsSync(join(home, 'drafts', 'old.md')));
   });
 
@@ -149,11 +152,39 @@ describe('cleanup', () => {
     const states = Object.fromEntries(cleanup().checkouts[0].worktrees.map((w) => [w.branch, w.state]));
     const cos = (...args) => spawnSync(process.execPath, [COS, ...args, '--registry', registry], { cwd: tmp, encoding: 'utf8', env: { ...process.env, COS_UPTIME_SEC: '0' } });
     const listed = JSON.parse(cos('worktrees', '--json', '--now', NOW, '--processes', processes).stdout);
-    assert.deepEqual(listed.stale.map((w) => w.branch).sort(), ['done', 'held']);
-    assert.deepEqual(Object.keys(states).filter((b) => states[b] === 'stale').sort(), ['done', 'held']);
+    assert.deepEqual(listed.stale.map((w) => w.branch), ['done']);
+    assert.deepEqual(Object.keys(states).filter((b) => states[b] === 'stale'), ['done']);
     const status = cos('status', '--no-gh').stdout;
     assert.match(status, /worktrees: 6, 3 with open work \(/);
     assert.ok(status.includes('notes 2 ignored files git would delete (.env, plan.local.md)'), status);
+  });
+
+  const realState = (branch) => worktreeStates([{ id: 'p', checkouts: [repo] }], { now: Date.parse(NOW), processes: systemProcesses() }).find((w) => w.branch === branch);
+  const noFolders = process.platform === 'darwin' && 'macOS gives no working folder of a process';
+
+  test('the real process list shows a process that works in a worktree', { skip: noFolders }, () => {
+    const held = realState('held');
+    assert.equal(held.state, 'keep');
+    assert.match(held.why, new RegExp(`in use by node(\\.exe)? pid ${user.pid}`));
+  });
+
+  test('the real process list shows a Git Bash shell that changed into a worktree', { skip: noFolders }, async (t) => {
+    const bash = process.platform === 'win32' ? join(spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout.trim(), '..', '..', '..', 'usr', 'bin', 'bash.exe') : 'bash';
+    if (process.platform === 'win32' && !existsSync(bash)) return t.skip('no Git Bash');
+    // The path comes in an environment variable, so the command line does not name it.
+    const shell = spawn(bash, ['-c', 'cd "$WT" && echo in && read x'], { cwd: tmp, env: { ...process.env, WT: join(tmp, 'done') }, stdio: ['pipe', 'pipe', 'ignore'] });
+    try {
+      await new Promise((ok, fail) => {
+        shell.stdout.on('data', (d) => d.toString().includes('in') && ok());
+        shell.on('exit', () => fail(new Error('the shell ended')));
+      });
+      const done = realState('done');
+      assert.equal(done.state, 'keep');
+      assert.match(done.why, new RegExp(`in use by bash(\\.exe)? pid ${shell.pid}`));
+    } finally {
+      shell.stdin.end();
+      if (shell.exitCode === null) await new Promise((r) => shell.on('close', r));
+    }
   });
 
   test('when the process list fails, no worktree is marked for removal', () => {
