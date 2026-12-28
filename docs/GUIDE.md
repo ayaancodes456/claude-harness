@@ -443,3 +443,84 @@ In the starter, not in your `main`:
 
 Observation: the starter assumes a Mac. Most of your own changes are Windows fixes.
 
+## 5. pstack and poteto-mode
+
+### What pstack is
+
+- "pstack (Claude Code port)", version 0.9.186, MIT license.
+- Michael Denyer ported it from Lauren Tan's (poteto) pstack for Cursor.
+- It brings 69 skills, 4 agents and a SessionStart hook.
+- The starter has it too.
+
+### What poteto-mode does
+
+- **Non-negotiables.** Restate the goal. Name the data shape before code. Unslop all prose. Run deslop and no-comments. Prove it works.
+- **Playbooks.** 22 files in `skills/poteto-mode/playbooks/`.
+- **Autonomy.** It acts on reversible work. It always pauses before irreversible writes.
+- **Subagents.** It delegates to `pstack:poteto-agent`, with a model per role.
+
+Your models: feature and refactoring on Sonnet, bug-fix on Opus, judgment and prose on Opus at high effort.
+
+### Are the playbooks worth reading?
+
+Not all of them. Workers load poteto-mode and follow them. Two are worth a skim:
+
+- **autonomous-run**: what a worker does when you are not watching.
+- **pause-safely**: how a chat stops at a usage limit.
+
+This advice comes from their names only.
+
+### Where your harness uses it
+
+- `~/.claude/CLAUDE.md`: load poteto-mode for anything beyond a one-line change.
+- [`cos.mjs`](../cos.mjs): each new project's `CLAUDE.md` tells workers to use it.
+- [`gate/qa-gate.mjs`](../gate/qa-gate.mjs): deslop and no-comments drive the "pstack evidence" step.
+- [`cos-tools.mjs`](../cos-tools.mjs): `pr-check` needs a "## pstack checklist" with five ticked items.
+- [`review-record.mjs`](../review-record.mjs) (PR #2): thermos and interrogate for risky PRs.
+- [`install.sh`](../install.sh): links `global/pstack-models.md` into `~/.claude`.
+
+No code checks that a worker followed poteto-mode.
+
+## 6. Live and pending
+
+### Live today
+
+- `cos.mjs` hook.
+- `qa-gate.mjs`, only where a project has `.claude/gate.json`. Aker has none.
+- `walls.mjs` with its merge wall.
+- 20 deny rules in `~/.claude/settings.json`.
+- Skills `cos`, `until-ready`, `wiki`, `scope-review`, `security-audit`, `aker-verify`, `aker-cos`.
+- Agents `reader`, `history-reader`, `test-runner`.
+- pstack, the wiki and the test queue.
+- The two Aker tasks.
+
+### Pending
+
+**Merge PR #2 to get:**
+
+- The Aker gate.
+- The wiki fix for worktrees.
+- Steward limits and "no reviewer without your yes" on Aker.
+- The SessionStart coord hook and claims. Then run `sh install.sh --dry-run` and `sh install.sh`.
+- The Windows path in `limits.mjs`.
+- Cleanup and senior review.
+- Key-scan git hooks. You switch them on.
+
+**Also pending:**
+
+- Resume paused chats: no task yet.
+- Daily review, morning brief, steward, cleanup: no tasks yet.
+- Golden tests: restart the app. Fail-on-skip is requested.
+- Start new sessions from the phone: the desktop setting only continues existing sessions today.
+- Telegram alerts: **not needed**. You said you do not need them.
+
+### PR #2
+
+- State: open, merge state CLEAN.
+- Checks: `test` and `test-windows` pass.
+- Reviews: 0. Comments: 0.
+- You said "should be good to merge". The harness session has your words.
+- The session was fixing two walls regressions (round 3). This is its own report.
+- It merges after both Opus reviews and the scope review pass and their findings are fixed.
+- Then it runs `install.sh`. It publishes nothing to the starter.
+
