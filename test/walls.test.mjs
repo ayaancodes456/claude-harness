@@ -2225,7 +2225,7 @@ describe('steward limits', () => {
       'gh issue comment https://github.com:443/org/app/issues/7 -b hi', 'gh issue comment 7 -R ORG/App -b hi', "gh issue comment 7 -R $'org/\\x61pp' -b hi",
       'gh pr comment 7 -R acme/tool -b "see org/app#5"', "gh issue comment 7 -R 'org'/'app' -b hi", 'gh_repo=org/app gh issue comment 7 -b hi',
       'x=GH_REPO=org/app; export $x; gh issue comment 7 -b hi', 'X=GH_; export ${X}REPO=org/app; gh issue comment 7 -b hi',
-      'gh run rerun 5 -dRorg/app', "gh run rerun 5 -dR org/a$''pp", "gh run rerun 5 -dRorg/a$''pp", "gh pr comment 7 -R acme/tool -b 'see org/a$''pp'",
+      'gh run rerun 5 -dRorg/app', "gh run rerun 5 -dR org/a$''pp", "gh run rerun 5 -dRorg/a$''pp", "gh pr comment 7 -R acme/tool -b org/a$''pp",
     ]) assert.match(why(cmd, '/tool') ?? `allowed: ${cmd}`, LIMIT, cmd);
     for (const u of urls) assert.match(decide(fromPowerShell(`gh issue close ${u} --comment done`), '/tool', deps()) ?? `allowed: ${u}`, LIMIT, `PS> ${u}`);
     const named = deps({ registry: () => [{ ...project(false), checkouts: ['C:\\Code\\Aker-App'] }] });

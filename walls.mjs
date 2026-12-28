@@ -1091,10 +1091,11 @@ function projectNames(p, deps) {
 
 /**
  * The limited project that a limited action may act on, or null. One rule, which only refuses more. The action may act on
- * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) any word on the line,
- * inside quotes too, names one: its repo on any host, in any case, or its folder; or (3) the line can change the target
- * in a way the wall can't read: `blind` says how for this command, lineBlind for an earlier one. `named` holds the repos
- * the command names: a limited project that lists no repos may own any of them but the origin of `dir`.
+ * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) a repo the command names
+ * (`named`: -R, --repo, GH_REPO, a URL or an API path, as the parser reads them) is one of its repos, or any word on the
+ * line, raw or as the shell gives it, inside quotes too, names one: its repo on any host, in any case, or its folder; or
+ * (3) the line can change the target in a way the wall can't read: `blind` says how for this command, lineBlind for an
+ * earlier one. A limited project that lists no repos may own any named repo but the origin of `dir`.
  */
 function stewardTarget(dir, deps, blind = null, named = []) {
   let projects;
@@ -1112,8 +1113,10 @@ function stewardTarget(dir, deps, blind = null, named = []) {
   const names = limited.map((p) => ({ p, ...projectNames(p, deps) }));
   const hit = names
     .filter(({ p, repos, folders: forms }) =>
+      named.some((r) => repos.includes(r)) ||
       known.some((f) => repos.includes(f.origin) || f.dirs.some((d) => projectForFolder([{ checkouts: p.checkouts ?? [] }], d))) ||
-      texts.some((t) => repos.some((r) => new RegExp(`(?<![\\w.-])${reText(r)}(?![\\w-])`).test(t)) || forms.some((f) => new RegExp(`${reText(f)}(?![\\w.-])`).test(t))),
+      // A repo word may be glued to a short flag: `-Rorg/app`, `-dRorg/app`.
+      texts.some((t) => repos.some((r) => new RegExp(`(?:(?<![\\w.-])|(?<=(?:^|[^\\w.-])-[a-z]+))${reText(r)}(?![\\w-])`).test(t)) || forms.some((f) => new RegExp(`${reText(f)}(?![\\w.-])`).test(t))),
     )
     .map(({ p }) => p);
   const why = hit.length
@@ -2164,6 +2167,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const heads = new Map();
   const inputs = [];
   const commands = splitCommands(command, inputs);
+  // The words as the shell gives them to the program, too: `org/a$''pp` is org/app to gh.
+  lineTexts.push(...commands.map((words) => words.join(' ')));
   for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
