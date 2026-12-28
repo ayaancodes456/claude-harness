@@ -1,7 +1,8 @@
 # Cleanup every two weeks
 
 Prompt for a scheduled task that runs on the 1st and the 15th of each month. It
-frees disk space and tells the owner what needs a yes.
+moves old files into an archive, reports disk use and tells the owner what
+needs a yes. It removes no worktree.
 
 The owner creates the task; no session creates it on its own. Proposed
 schedule: 9:00 on the 1st and 15th (cron `0 9 1,15 * *`), task name
@@ -16,7 +17,7 @@ Run the cleanup of the chief of staff.
 Run each command with the Bash tool. PowerShell does not expand `~` for `node` or `python3`.
 
 1. Run `node ~/Projects/claude-harness/cos.mjs cleanup --apply` in the background.
-   Wait for it to end. It takes more than 5 minutes.
+   Wait for it to end. It can take several minutes.
    It moves old chief-of-staff files to the archive.
    It moves old Docker aside folders to `%LOCALAPPDATA%\docker-stale-archive`.
    It removes no worktree, deletes no file or branch and stops no process.
