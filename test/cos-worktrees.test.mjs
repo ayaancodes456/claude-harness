@@ -203,4 +203,14 @@ describe('owner files', () => {
     assert.equal(w.state, 'work');
     assert.match(w.why, /build\/\.env/);
   });
+
+  test('a file in a folder that git does not ignore as a whole is the owner\'s', () => {
+    const w = stateWith('creds-in-build', { 'build/creds.json': '{}' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /build\/creds\.json/);
+  });
+
+  test('a folder that git ignores as a whole and an install makes again is not', () => {
+    assert.equal(stateWith('modules', { 'node_modules/x/index.js': 'x' }).state, 'stale');
+  });
 });

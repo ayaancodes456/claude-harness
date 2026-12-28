@@ -46,12 +46,10 @@ function addsNothing(cwd, baseRef) {
   return merged.ok && base.ok && merged.out.split('\n')[0] === base.out;
 }
 
-// Ignored folders that an install, a build or a test run makes again. A .env file is never one of them.
+// Ignored folders that an install, a build or a test run makes again. Git names such a folder with a trailing slash
+// only when it ignores the folder as a whole: a file it lists one by one, as in a tracked build/ folder, is the owner's.
 const REBUILT = new Set(['node_modules', '.next', '__pycache__', '.pytest_cache', '.venv', 'dist', 'build', 'coverage']);
-const rebuilt = (path) => {
-  const parts = path.replace(/\/$/, '').split('/');
-  return !parts.at(-1).startsWith('.env') && (parts.some((p) => REBUILT.has(p)) || path.endsWith('.pyc'));
-};
+const rebuilt = (path) => (path.endsWith('/') && REBUILT.has(path.split('/').at(-2))) || path.endsWith('.pyc');
 
 /**
  * Changed and untracked files, and the ignored files that nothing makes again: `git worktree remove` deletes
