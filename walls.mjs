@@ -1069,7 +1069,8 @@ function limitedProject(dir, deps, repo) {
 // GH_REPO and GIT_DIR set earlier on the line may point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
 // `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. A bare one is not exported and may not run, so each value is one
 // more repo to check, never a replacement for the folder's. HARNESS_OWNER_PR counts only inline, on the one command.
-const TARGET_VAR = /^(GH_REPO|GIT_DIR)$/;
+// GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS carry git config the wall can't read, such as remote.origin.mirror.
+const TARGET_VAR = /^(GH_REPO|GIT_DIR|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS)$/;
 const SETS_VAR = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 function setsTarget(words, prefix) {
   let pairs = [];
@@ -1167,7 +1168,11 @@ function checkLimitedPush(args, env, cwd, deps) {
   const { sub, rest, dir } = parseGit(args, gitDirOf(env, cwd));
   if (sub !== 'push') return null;
   const project = limitedProject(dir, deps);
-  return project && forcesPush(rest, dir, deps) ? limitReason('git push --force or --delete', project) : null;
+  if (!project) return null;
+  const globals = args.slice(0, args.length - rest.length - 1);
+  if (env.GIT_CONFIG_COUNT !== undefined || env.GIT_CONFIG_PARAMETERS !== undefined || globals.some((a) => a.startsWith('--config-env')))
+    return limitReason('git push with GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS or --config-env', project);
+  return forcesPush(rest, dir, deps) ? limitReason('git push --force or --delete', project) : null;
 }
 
 // ---- gh pr / gh repo ----

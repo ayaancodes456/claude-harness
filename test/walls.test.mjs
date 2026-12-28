@@ -2036,6 +2036,17 @@ describe('steward limits', () => {
     assert.equal(why('gh repo edit acme/tool --description x', '/tool'), null, 'a repo with no limits');
   });
 
+  test('refuses a push in the limited repo with git config from the environment or --config-env', () => {
+    const mirror = 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true';
+    for (const cmd of [
+      `${mirror} git push origin`, `export ${mirror}; git push origin task`, `${mirror}; git push origin task`, `${mirror} sh -c 'git push origin task'`,
+      `GIT_CONFIG_PARAMETERS="'remote.origin.mirror'='true'" git push origin task`,
+      'M=true git --config-env=remote.origin.mirror=M push origin', 'M=true git --config-env remote.origin.mirror=M push origin task',
+    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/aker: ${cmd}`);
+    assert.equal(why(`${mirror} git push origin feat`, '/tool'), null, 'a folder with no limits');
+    assert.equal(why(`${mirror} git commit -m x`), null, 'not a push');
+  });
+
   test('every probe form refused at 80119a8 is still refused', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
