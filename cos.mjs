@@ -629,7 +629,7 @@ function cmdWorktrees(projects, flags, positional) {
   for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.why})`);
   if (stale.length && shells) console.log(shells);
   if (!flags.remove) {
-    if (stale.length) console.log('Nothing removed. Remove a worktree only after the owner says yes. First close each shell, editor, dev server and file watcher that uses it: the checks do not see all of them. Then run this command again with --remove and the paths. It inspects each worktree again just before its removal.');
+    if (stale.length) console.log('Nothing removed. Remove a worktree only after the owner says yes. First close each shell, editor, dev server and file watcher that uses it. The checks do not see all of them, for example a PowerShell 5.1 window that went into it with cd or Set-Location, or a file watcher. Then run this command again with --remove and the paths. It inspects each worktree again just before its removal.');
     return;
   }
   const targets = positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p });

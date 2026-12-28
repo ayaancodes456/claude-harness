@@ -252,7 +252,7 @@ export function render(report) {
   if (stale.length) lines.push('', `## Stale worktrees: ${stale.length} (${size(stale.reduce((a, w) => a + w.bytes, 0))})`);
   if (stale.length && report.unreadShells) lines.push(report.unreadShells);
   if (report.removeCommand) {
-    lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. Then run:');
+    lines.push('Only the owner says yes to their removal. First close each shell, editor, dev server and file watcher that uses one. The checks do not see all of them, for example a PowerShell 5.1 window that went into one with cd or Set-Location, or a file watcher. Then run:');
     lines.push(report.removeCommand);
   }
   for (const path of report.noCommand) lines.push(`- ${short(path)}: no command, the path holds a quote or a control character`);

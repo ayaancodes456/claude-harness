@@ -251,6 +251,7 @@ describe('the remove command', () => {
     assert.equal(removeCommand, `node '${slashed(COS)}' worktrees --registry '${slashed(file)}' --remove '${slashed(folders[0])}'`);
     assert.deepEqual(noCommand.sort(), folders.slice(1).sort());
     assert.ok(text.includes(removeCommand), text);
+    assert.match(text, /The checks do not see all of them, for example a PowerShell 5\.1 window/);
     assert.match(text, /PWNED[^\n]*: no command, the path holds a quote or a control character/);
   });
 

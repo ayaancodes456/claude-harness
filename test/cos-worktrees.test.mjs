@@ -112,7 +112,9 @@ describe('processes that use a worktree', () => {
     writeFileSync(list, JSON.stringify([proc(27, { name: 'bash.exe', cwd: null }), proc(28, { name: 'pwsh.exe', cwd: null }), proc(29, { name: 'node.exe', cwd: null }), proc(30, { name: 'bash.exe' })]));
     const note = 'The working folder of 2 shells could not be read (bash.exe pid 27, pwsh.exe pid 28). Close each one that sits in a worktree before a removal.';
     assert.equal(JSON.parse(cos(['worktrees', '--json', '--now', LATER, '--processes', list], registry).stdout).unreadShells, note);
-    assert.ok(cos(['worktrees', '--now', LATER, '--processes', list], registry).stdout.includes(note));
+    const text = cos(['worktrees', '--now', LATER, '--processes', list], registry).stdout;
+    assert.ok(text.includes(note));
+    assert.match(text, /The checks do not see all of them, for example a PowerShell 5\.1 window that went into it with cd or Set-Location, or a file watcher\./);
     assert.equal(JSON.parse(cos(['worktrees', '--json', '--now', LATER, '--processes', noProcesses], registry).stdout).unreadShells, null);
   });
 });
