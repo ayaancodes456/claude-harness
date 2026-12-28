@@ -66,7 +66,8 @@ const startOf = (pid) => (process.platform === "win32" ? winStartOf(pid) : ps("-
 function alive(rec, holdLimitMs = Infinity) {
   if (!rec || !rec.pid) return false;
   try { process.kill(rec.pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
-  const now = rec.start && startOf(rec.pid);
+  // One read can fail (a CIM call can time out), so a failed read gets one more try.
+  const now = rec.start && (startOf(rec.pid) || startOf(rec.pid));
   if (now) return now === rec.start;
   return !(Date.now() - rec.at >= holdLimitMs);
 }

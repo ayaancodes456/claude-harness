@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { QueueTimeout, status, withSlot } from "../gate/queue.mjs";
@@ -285,6 +285,51 @@ function fakePs(root, cases) {
   writeFileSync(join(bin, "ps"), `#!/bin/sh\ncd "${root}"\ncase "$*" in\n${cases}\nesac\nexec /bin/ps "$@"\n`, { mode: 0o755 });
   return { PATH: `${bin}:${process.env.PATH}` };
 }
+
+// A fake reader of process start times: `ps` on POSIX, and the CIM call on Windows. run.mjs tries <name> plus each
+// PATHEXT ending first, so powershell.exe.cmd answers for powershell.exe. Each read of a pid takes the next answer that
+// answer() gave it, and the last answer stays. "" is a failed read, and so is a pid with no answers.
+function fakeStarts(root) {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const script = join(root, "starts.mjs");
+  writeFileSync(script, `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const pid = /ProcessId=(\\d+)|-p (\\d+)/.exec(process.argv.slice(2).join(" "))?.slice(1).find(Boolean);
+const file = ${JSON.stringify(root)} + "/starts-" + pid + ".json";
+const answers = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [""];
+if (answers.length > 1) writeFileSync(file, JSON.stringify(answers.slice(1)));
+if (!answers[0]) process.exit(1);
+console.log(answers[0]);
+`);
+  if (process.platform === "win32") writeFileSync(join(bin, "powershell.exe.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
+  else writeFileSync(join(bin, "ps"), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+  return {
+    env: { PATH: `${bin}${delimiter}${process.env.PATH}` },
+    answer: (pid, ...starts) => writeFileSync(join(root, `starts-${pid}.json`), JSON.stringify(starts)),
+  };
+}
+
+// A live holder whose start the fake reader answers with `starts`, and a waiter that tries for `timeoutMs`.
+async function holderAndWaiter(t, { start, starts, heldMin = 0, timeoutMs = 3000 }) {
+  const stateDir = tmp();
+  const fake = fakeStarts(stateDir);
+  const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  t.after(() => holder.kill("SIGKILL"));
+  fake.answer(holder.pid, ...starts);
+  mkdirSync(join(stateDir, "slots"), { recursive: true });
+  const slot = join(stateDir, "slots", "000000000000001-00000001-aaaaaa.json");
+  writeFileSync(slot, JSON.stringify({ pid: holder.pid, start, name: "holder", dir: "/", at: Date.now() - heldMin * 60_000 }));
+  const log = join(stateDir, "log");
+  writeFileSync(log, "");
+  const next = worker({ stateDir, log, name: "next", timeoutMs }, fake.env);
+  t.after(() => next.kill("SIGKILL"));
+  await next.closed;
+  return { waiterRan: readFileSync(log, "utf8") !== "", slotKept: existsSync(slot) };
+}
+
+test("a live holder older than 90 minutes keeps its slot when one read of its start fails", async (t) => {
+  assert.deepEqual(await holderAndWaiter(t, { start: "S", starts: ["", "S"], heldMin: 100 }), { waiterRan: false, slotKept: true });
+});
 
 function psThatPausesOn(root, pid) {
   const env = fakePs(root, `*"-p ${pid}") if mkdir paused 2>/dev/null; then while [ ! -e go ]; do sleep 0.02; done; fi;;`);
