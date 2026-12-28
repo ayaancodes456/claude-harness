@@ -8,7 +8,8 @@
 // secrets by name (.env, private keys, the steward's signing key).
 // A file listed in .key-scan-allow is skipped, and every skipped file is named in the output. The list is read from the
 // base, never from the change or the folder: HEAD for a commit, the commit the remote has and the remote's default branch
-// for a push, and the merge base for --range. So an entry that a change adds for itself does not hide that change's own key. That file is a gate file (row 6).
+// for a push, and the merge base for --range. So an entry that a change adds for itself does not hide that change's own
+// key. That file is a gate file (row 6).
 // Exit 0 no findings, 1 findings, 2 could not run. The first line of output always starts "key-scan: "; the hooks treat
 // silence as "could not run". Output never holds any part of a secret: the place, the kind and the length only.
 // Limits: a key shape it does not know, a key split across lines, the message of a tag, a commit message at commit
