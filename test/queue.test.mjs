@@ -336,6 +336,21 @@ test("a job keeps its place when a read gives the start of an older process with
   assert.deepEqual(await holderAndWaiter(t, { start: "NEW", starts: ["OLD", "NEW"] }), { waiterRan: false, slotKept: true });
 });
 
+test("a waiter whose ticket another process removed writes it again, and gets the slot", async () => {
+  const stateDir = tmp();
+  let free;
+  const hold = withSlot(() => new Promise((r) => { free = r; }), { ...quiet, stateDir, slots: 1 });
+  await until(() => status({ stateDir, slots: 1 }).holders.length === 1);
+  let ran = false;
+  const next = withSlot(async () => { ran = true; }, { ...quiet, stateDir, slots: 1, timeoutMs: 5000 });
+  const wait = join(stateDir, "wait");
+  await until(() => readdirSync(wait).length === 1);
+  rmSync(join(wait, readdirSync(wait)[0]));
+  free();
+  await Promise.all([hold, next]);
+  assert.ok(ran);
+});
+
 function psThatPausesOn(root, pid) {
   const env = fakePs(root, `*"-p ${pid}") if mkdir paused 2>/dev/null; then while [ ! -e go ]; do sleep 0.02; done; fi;;`);
   return { env, paused: () => existsSync(join(root, "paused")), go: () => writeFileSync(join(root, "go"), "") };

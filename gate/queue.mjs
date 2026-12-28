@@ -158,6 +158,8 @@ export async function withSlot(fn, opts = {}) {
   try {
     for (;;) {
       const waiters = sweep(waitDir);
+      // Another process can take this job for dead and remove its ticket. The same file name keeps its place in line.
+      if (!waiters.some((w) => w.file === jobFile)) writeFileSync(waitFile, JSON.stringify(me));
       const first = waiters[0]?.file === jobFile;
       const holders = sweep(slotsDir, HOLD_LIMIT_MS);
       if (first && holders.length < n) {
