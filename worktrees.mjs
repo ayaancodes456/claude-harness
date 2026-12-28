@@ -79,9 +79,13 @@ function sameBytes(a, b, size) {
   }
 }
 
+/** True when no folder between `root` and `root/rel` is a link or junction. */
+const direct = (root, rel) => plain(canon(join(root, rel))) === plain(join(canon(root), rel));
+
 /**
  * True when a removal of the ignored entry `rel` loses nothing: a regular file that a build writes again or that the
- * project checkout holds byte for byte at the same path, or a folder of such files. A link or junction is the owner's.
+ * project checkout holds byte for byte at the same path, or a folder of such files. A link or junction is the owner's,
+ * and so is a file that either side reaches through one: the two paths may name one file.
  */
 function spare(cwd, rel, checkout) {
   let st;
@@ -97,7 +101,7 @@ function spare(cwd, rel, checkout) {
       return false;
     }
   }
-  return st.isFile() && (REBUILT_FILE.test(basename(rel)) || (checkout !== null && sameBytes(join(cwd, rel), join(checkout, rel), st.size)));
+  return st.isFile() && (REBUILT_FILE.test(basename(rel)) || (checkout !== null && direct(cwd, rel) && direct(checkout, rel) && sameBytes(join(cwd, rel), join(checkout, rel), st.size)));
 }
 
 /**

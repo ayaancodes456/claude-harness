@@ -248,7 +248,7 @@ describe('owner files', () => {
     own = join(tmp, 'own');
     git(tmp, 'init', '-b', 'main', own);
     mkdirSync(join(own, 'build'));
-    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\nreports/\n*.tsbuildinfo\nnext-env.d.ts\n');
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
     writeFileSync(join(own, 'build', 'keep.txt'), 'k');
     writeFileSync(join(own, 'a.txt'), 'a');
     writeFileSync(join(own, 'b.txt'), 'b');
@@ -327,5 +327,20 @@ describe('owner files', () => {
       // Git for Windows lists a junction as an ignored folder. On Linux it is a link that a folder pattern does not ignore.
       if (process.platform === 'win32') assert.match(w.why, new RegExp(`1 ignored files git would delete \\(${link}/\\)`), name);
     }
+  });
+
+  test('a file that the main checkout reaches through a link is the owner\'s, and --remove keeps it', () => {
+    // The main checkout's data folder is a junction into the worktree's data folder, so both paths name one file.
+    const path = join(tmp, 'linked-data');
+    git(own, 'worktree', 'add', '-b', 'linked-data', path);
+    mkdirSync(join(path, 'data'));
+    writeFileSync(join(path, 'data', 'd.txt'), 'the only copy');
+    symlinkSync(join(path, 'data'), join(own, 'data'), 'junction');
+    const projects = [{ id: 'o', checkouts: [own] }];
+    const [w] = worktreeStates(projects, { now: Date.parse(LATER), processes: [] }).filter((x) => x.branch === 'linked-data');
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /1 ignored files git would delete \(data\/\)/);
+    assert.equal(removeWorktree(own, path, { projects, now: Date.parse(LATER), listProcesses: () => [] }).ok, false);
+    assert.ok(existsSync(join(path, 'data', 'd.txt')));
   });
 });
