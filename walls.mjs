@@ -1066,8 +1066,9 @@ function limitedProject(dir, deps, repo) {
   return [projectForFolder(projects, dir), main && projectForFolder(projects, main)].find((p) => p?.stewardLimits) ?? null;
 }
 
-// GH_REPO and GIT_DIR set earlier on the line point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
-// `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. HARNESS_OWNER_PR counts only inline, on the one command.
+// GH_REPO and GIT_DIR set earlier on the line may point later gh and git commands at that repo: `export GH_REPO=x;`, a bare
+// `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. A bare one is not exported and may not run, so each value is one
+// more repo to check, never a replacement for the folder's. HARNESS_OWNER_PR counts only inline, on the one command.
 const TARGET_VAR = /^(GH_REPO|GIT_DIR)$/;
 const SETS_VAR = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 function setsTarget(words, prefix) {
@@ -1994,9 +1995,12 @@ function assignsNameOf(word, command) {
 /**
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
+ * @param {Record<string, string>} inherited the variables set inline on the command that runs this one
+ * @param {Record<string, string[]>} carried every GH_REPO or GIT_DIR value set earlier on the line. It is never dropped at
+ *   a `)`, since PowerShell parentheses (`($env:GH_REPO = 'x')`) come here as a subshell.
  * @returns {string | null} why it is blocked, or null to let it run
  */
-export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
+export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, carried = {}) {
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -2019,7 +2023,6 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   let unlinked = false;
   const saved = [];
   const heads = new Map();
-  const targets = {};
   const inputs = [];
   const commands = splitCommands(command, inputs);
   for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
@@ -2034,13 +2037,15 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (raw[0] === 'command' && /^-[vV]$/.test(raw[1] ?? '')) continue;
     const unwrapped = unwrap(raw);
-    const env = { ...inherited, ...targets, ...unwrapped.env };
+    const env = { ...inherited, ...unwrapped.env };
+    // The steward and own-repo checks run with `env`, then once more for each carried value the command does not set inline.
+    const envs = [env, ...Object.entries(carried).filter(([k]) => !Object.hasOwn(unwrapped.env, k)).flatMap(([k, values]) => values.map((v) => ({ ...env, [k]: v })))];
     const words = unwrapped.words;
-    Object.assign(targets, setsTarget(words, unwrapped.env));
+    for (const [k, v] of Object.entries(setsTarget(words, unwrapped.env))) carried = { ...carried, [k]: [...(carried[k] ?? []), v] };
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
     const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
     if (unwrapped.inner && depth < 3) {
-      const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
+      const nested = decide(unwrapped.inner, here, deps, depth + 1, env, carried);
       if (nested) return nested;
     }
     const stdin = inputs.filter((s) => s.words === raw);
@@ -2048,7 +2053,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
     if (/\s/.test(words[0]) && depth < 3) {
-      const nested = decide(words.join(' '), here, deps, depth + 1, env);
+      const nested = decide(words.join(' '), here, deps, depth + 1, env, carried);
       if (nested) return nested;
       if (/\s/.test(commandName(words[0]))) continue;
     }
@@ -2080,13 +2085,13 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
           continue;
         }
         scriptLevel++;
-        const inner = decide(run.text, run.dir, deps, depth + 1, env);
+        const inner = decide(run.text, run.dir, deps, depth + 1, env, carried);
         scriptLevel--;
         if (inner) return inner;
       }
     }
     if (name === 'eval' && depth < 3) {
-      const inner = decide(args.join(' '), dir, deps, depth + 1, env);
+      const inner = decide(args.join(' '), dir, deps, depth + 1, env, carried);
       if (inner) return inner;
       continue;
     }
@@ -2095,12 +2100,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const flagC = c >= 0 ? c : args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const at = args[flagC + 1] === '--' ? flagC + 2 : flagC + 1;
       if (flagC >= 0 && args[at] != null) {
-        const inner = decide(args[at], here, deps, depth + 1, env);
+        const inner = decide(args[at], here, deps, depth + 1, env, carried);
         if (inner) return inner;
       } else if (args.every((a) => a.startsWith('-'))) {
         // With no -c and no script file, the shell runs what it reads on stdin.
         for (const text of stdin.map(stdinText)) {
-          const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env);
+          const inner = text === undefined ? null : decide(text, here, deps, depth + 1, env, carried);
           if (inner) return inner;
         }
       }
@@ -2110,7 +2115,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       // `cmd /c text` runs the rest of the line; Git Bash writes the switch as //c.
       const c = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a));
       if (c >= 0 && c + 1 < args.length && depth < 3) {
-        const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env);
+        const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       continue;
@@ -2119,7 +2124,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const ps = psCommandText(name, args);
       if (ps?.refuse) return ps.refuse;
       if (ps && depth < 3) {
-        const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env);
+        const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       continue;
@@ -2135,7 +2140,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         return /\s/.test(a) ? [a] : [];
       });
       for (const line of lines) {
-        const nested = decide(line, here, deps, depth + 1, env);
+        const nested = decide(line, here, deps, depth + 1, env, carried);
         if (nested) return nested;
       }
     }
@@ -2143,7 +2148,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const e = args.findIndex((a) => a === '-exec' || a === '-execdir' || a === '-ok');
       if (e >= 0) {
         const end = args.findIndex((a, j) => j > e && (a === ';' || a === '+'));
-        const inner = decide(args.slice(e + 1, end < 0 ? undefined : end).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), here, deps, depth + 1, env);
+        const inner = decide(args.slice(e + 1, end < 0 ? undefined : end).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
     }
@@ -2153,7 +2158,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!vercelArgs && VERCEL_RUNNERS.has(name)) {
       const call = args.findIndex((a) => a === '-c' || a === '--call');
       if (call >= 0 && args[call + 1] != null) {
-        const inner = decide(args[call + 1], here, deps, depth + 1, env);
+        const inner = decide(args[call + 1], here, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       const at = args.findIndex((a) => !a.startsWith('-') && isVercelBin(a));
@@ -2178,21 +2183,23 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const parsed = parseVercel(vercelArgs);
       const dashes = vercelArgs.indexOf('--');
       if (dashes >= 0 && parsed.positionals[0] === 'env' && parsed.positionals[1] === 'run' && depth < 3) {
-        const inner = decide(vercelArgs.slice(dashes + 1).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), vdir, deps, depth + 1, env);
+        const inner = decide(vercelArgs.slice(dashes + 1).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), vdir, deps, depth + 1, env, carried);
         if (inner) return inner;
       }
       continue;
     }
     if (name === 'gh') {
       if (unwrapped.xargs && takeRepoFlag(args).rest[0] === 'api') return '`xargs gh api` adds arguments the wall can\'t see, so it may merge or write a public branch. Run `gh api` with its arguments written out.';
-      const reason = checkGh(args, env, gitDirOf(env, here), deps, command);
-      if (reason) return reason;
+      for (const e of envs) {
+        const reason = checkGh(args, e, gitDirOf(e, here), deps, command);
+        if (reason) return reason;
+      }
     }
     if (name !== 'git') continue;
     const alias = expandAlias(args, here ?? cwd, deps);
     if (alias.refuse) return alias.refuse;
     if (alias.shell !== undefined) {
-      const nested = depth < 3 ? decide(alias.shell, here, deps, depth + 1, env) : 'these git aliases nest too deep for the wall to read. Run the git command they stand for.';
+      const nested = depth < 3 ? decide(alias.shell, here, deps, depth + 1, env, carried) : 'these git aliases nest too deep for the wall to read. Run the git command they stand for.';
       if (nested) return nested;
       continue;
     }
@@ -2201,7 +2208,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
     lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, XARGS_INPUT] : rest, gitDir, deps);
-    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? checkLimitedPush(gitArgs, env, here, deps) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
+    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? envs.map((e) => checkLimitedPush(gitArgs, e, here, deps)).find(Boolean) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
   }

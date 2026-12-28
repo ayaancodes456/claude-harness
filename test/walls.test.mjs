@@ -1979,9 +1979,24 @@ describe('steward limits', () => {
       'GIT_DIR=/aker/.git gh pr comment 7 -b x',
     ]) assert.match(why(cmd, '/tool') ?? `allowed: ${cmd}`, LIMIT, cmd);
     assert.match(decide(fromPowerShell("$env:GH_REPO = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell $env:GH_REPO');
-    assert.equal(why('export GH_REPO=acme/tool; gh pr close 7', '/tool'), null, 'GH_REPO names a repo without limits');
+    assert.equal(why('export GH_REPO=acme/tool; gh issue comment 7 -b x', '/tool'), null, 'GH_REPO names a repo without limits');
     assert.match(why('export gh_repo=acme/tool; gh pr close 7', '/aker') ?? 'allowed', LIMIT, 'bash names are case-exact: gh_repo is not GH_REPO');
     assert.match(decide(fromPowerShell("$env:gh_repo = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell names ignore case');
+  });
+
+  test('a GH_REPO or GIT_DIR set earlier on the line adds a target and never drops the folder repo', () => {
+    const sets = (key, value) => [`${key}=${value};`, `(export ${key}=${value});`, `export ${key}=${value};`];
+    for (const write of ['gh issue comment 7 -b hi', 'gh workflow disable codeql.yml', 'gh pr comment 7 -b hi', 'gh pr merge 7 --squash', 'git push -f origin task']) {
+      for (const set of [...sets('GH_REPO', 'acme/tool'), ...sets('GIT_DIR', '/tool/.git')]) assert.match(why(`${set} ${write}`) ?? 'allowed', LIMIT, `/aker: ${set} ${write}`);
+      for (const set of [...(write.startsWith('git') ? [] : ['GH_REPO=org/app;', 'export GH_REPO=org/app;']), 'GIT_DIR=/aker/.git;', 'export GIT_DIR=/aker/.git;'])
+        assert.ok(why(`${set} ${write}`, '/tool'), `/tool: ${set} ${write}`);
+    }
+    for (const cmd of ['GH_REPO=acme/tool; gh pr comment 5 -b hi', '(export GH_REPO=acme/tool); gh pr merge 5 --squash', 'export GH_REPO=acme/tool; gh pr close 7', 'GIT_DIR=/tool/.git; gh pr comment 5 -b hi'])
+      assert.match(why(cmd, '/tool') ?? 'allowed', /names no repo/, `the own-repo rule still reads the folder: ${cmd}`);
+    assert.equal(why('export GH_REPO=org/app; GH_REPO=acme/tool gh issue comment 7 -b x', '/tool'), null, 'an inline GH_REPO wins over one set earlier');
+    for (const cmd of ["GH_REPO=org/app; bash -c 'gh issue comment 7 -b x'", "export GH_REPO=org/app; eval 'gh issue comment 7 -b x'", "export GIT_DIR=/aker/.git; sh -c 'git push -f origin task'"])
+      assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, `a nested command keeps the target: ${cmd}`);
+    assert.match(decide(fromPowerShell("($env:GH_REPO = 'org/app'); gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell parentheses are not a subshell');
   });
 
   test('a folder in no limited project is not Aker; a folder the wall cannot read is refused as unknown', () => {
