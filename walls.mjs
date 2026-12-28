@@ -1046,7 +1046,8 @@ const limitReason = (what, project) => {
 /**
  * The project with steward limits that a command acts on, or null: by the repo it names (`repo` null when the wall can't
  * read the name), else by the folder it runs in. An unknown folder or repo counts as limited (`unknown: true`), and so does
- * an unreadable registry.
+ * an unreadable registry. A limited project that lists no repos may own any repo, so a named repo that is not the folder's
+ * origin is unknown while one exists.
  */
 function limitedProject(dir, deps, repo) {
   let projects;
@@ -1057,11 +1058,13 @@ function limitedProject(dir, deps, repo) {
   }
   const limited = projects.filter((p) => p.stewardLimits);
   if (!limited.length) return null;
-  if (repo === null || (repo === undefined && dir === null)) return { name: limited.map((p) => p.name).join(' or '), stewardLimits: { post: limited.every((p) => p.stewardLimits.post) }, unknown: true };
+  const unknown = (ps) => ({ name: ps.map((p) => p.name).join(' or '), stewardLimits: { post: ps.every((p) => p.stewardLimits.post) }, unknown: true });
+  if (repo === null || (repo === undefined && dir === null)) return unknown(limited);
   const origin = dir === null ? null : repoOf(deps.originUrl(dir));
   const target = repo ?? origin;
-  const byRepo = target && limited.find((p) => p.repos.some((r) => repoOf(r) === target));
-  if (byRepo || (repo !== undefined && repo !== origin)) return byRepo || null;
+  const byRepo = target && limited.find((p) => (p.repos ?? []).some((r) => repoOf(r) === target));
+  const repoless = limited.filter((p) => !p.repos?.length);
+  if (byRepo || (repo !== undefined && repo !== origin)) return byRepo || (repoless.length ? unknown(repoless) : null);
   const main = deps.mainCheckout(dir);
   return [projectForFolder(projects, dir), main && projectForFolder(projects, main)].find((p) => p?.stewardLimits) ?? null;
 }

@@ -2047,6 +2047,15 @@ describe('steward limits', () => {
     assert.equal(why(`${mirror} git commit -m x`), null, 'not a push');
   });
 
+  test('a limited project with no repos makes any other named repo unknown', () => {
+    const bare = deps({ registry: () => [{ ...project(false), repos: [], checkouts: ['/aker'] }] });
+    const UNKNOWN = /can't read the folder or repo, and it may be Aker/;
+    assert.match(why('gh pr merge 7 -R org/app --squash', '/aker', bare) ?? 'allowed', LIMIT, 'the folder is a checkout of the project');
+    for (const cmd of ['gh pr comment 7 -R some/other -b x', 'GH_REPO=some/other gh issue comment 7 -b x', 'gh api repos/some/other/issues/7/comments -f body=x'])
+      assert.match(why(cmd, '/tool', bare) ?? 'allowed', UNKNOWN, `/tool: ${cmd}`);
+    assert.equal(why('gh issue comment 7 -R acme/tool -b x', '/tool', bare), null, 'the origin of a folder in no limited project');
+  });
+
   test('every probe form refused at 80119a8 is still refused', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
