@@ -1132,11 +1132,14 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   if (isGraphql(endpoint)) {
     const texts = graphqlTexts(api, cwd, command);
     // ghApiMerge refuses a query the wall can't read. A mutation names node ids, so only the folder and the text say whose.
-    if (typeof texts === 'string' || !texts.some((t) => /\bmutation\b/.test(t))) return null;
+    // A shell variable in the query (`${a}tation`) can make a mutation the text does not show.
+    if (typeof texts === 'string') return null;
+    const hidden = api.fields.some((f) => f.name === 'query' && f.file === undefined && shellVariable(f.value));
+    if (!hidden && !texts.some((t) => /\bmutation\b/.test(t))) return null;
     const flagged = repoFlag ?? env.GH_REPO;
     const named = texts.flatMap((t) => graphqlStrings([t], 'repositoryNameWithOwner')).map((r) => repoOf(r));
     const project = [flagged ? repoOf(flagged) : undefined, ...named].map((r) => limitedProject(cwd, deps, r)).find(Boolean);
-    return project ? limitReason('gh api graphql mutation', project) : null;
+    return project ? limitReason(hidden ? 'gh api graphql with a shell variable in the query' : 'gh api graphql mutation', project) : null;
   }
   if (verb === 'GET' || verb === 'HEAD') return null;
   const path = apiPath(endpoint, repoFlag, env, cwd, deps);
@@ -1553,6 +1556,12 @@ const unescaped = (t) =>
     const code = o === undefined ? parseInt(x ?? u ?? U, 16) : parseInt(o, 8);
     return code <= 0x10ffff ? String.fromCodePoint(code) : m;
   });
+
+/**
+ * True when a query holds a shell variable: `${a}`, `$1`, or a `$name` the query does not declare (`$name: Type`). Quotes
+ * are gone by now, so a GraphQL variable looks the same as a shell one; only an undeclared name can't be GraphQL.
+ */
+const shellVariable = (q) => /\$(?![A-Za-z_])/.test(q) || [...q.matchAll(/\$([A-Za-z_]\w*)/g)].some(([, n]) => !new RegExp(`\\$${n}\\s*:`).test(q));
 
 /**
  * Everything a `gh api graphql` call may send: its arguments, the whole line (the query can come from a variable or a

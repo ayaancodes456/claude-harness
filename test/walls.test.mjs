@@ -2069,6 +2069,17 @@ describe('steward limits', () => {
       assert.equal(why(cmd, '/tool'), null, cmd);
   });
 
+  test('refuses a gh api graphql query with a shell variable in the limited repo', () => {
+    const ready = '{ markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }';
+    for (const cmd of [`a=mu; gh api graphql -f query="\${a}tation ${ready}"`, `gh api graphql -f query="$op ${ready}"`, `gh api graphql -f 'query=$1 ${ready}'`])
+      assert.match(why(cmd) ?? 'allowed', LIMIT, `/aker: ${cmd}`);
+    assert.equal(why(`a=mu; gh api graphql -f query="\${a}tation ${ready}"`, '/tool'), null, 'a folder with no limits');
+    for (const cmd of [
+      `gh api graphql -f query='query($o: String!, $n: Int!) { repository(owner: $o, name: "app") { pullRequest(number: $n) { title } } }' -F o=org -F n=7`,
+      `gh api graphql -f query='{ viewer { login } }'`,
+    ]) assert.equal(why(cmd), null, `a GraphQL variable is not a shell variable: ${cmd}`);
+  });
+
   test('every probe form refused at 80119a8 is still refused', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
