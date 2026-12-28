@@ -106,9 +106,13 @@ const decodeLinks = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, (m) => {
   }
 });
 
-/** Files in drafts/ and status/ unchanged for `days` days that no living file names, in any capitals. */
+/**
+ * Files in drafts/ and status/ unchanged for `days` days that no living file names, in any capitals. A name counts as
+ * it stands and in URL form, so a file named Q4%20plan.md stays too.
+ */
 function oldHomeFiles(home, { now, days }) {
-  const living = decodeLinks(LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n')).toLowerCase();
+  const raw = LIVING_FILES.map((f) => readOr(join(home, f), '')).join('\n');
+  const living = `${raw}\n${decodeLinks(raw)}`.toLowerCase();
   return AGED_DIRS.flatMap((dir) => {
     let entries = [];
     try {
