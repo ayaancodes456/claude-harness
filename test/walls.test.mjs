@@ -2056,6 +2056,19 @@ describe('steward limits', () => {
     assert.equal(why('gh issue comment 7 -R acme/tool -b x', '/tool', bare), null, 'the origin of a folder in no limited project');
   });
 
+  test('a GH_REPO or GIT_DIR set in a form the wall cannot read adds an unknown target', () => {
+    for (const cmd of [
+      'eval export GH_REPO=org/app; gh issue comment 7 -b x', 'printf -v GH_REPO org/app; export GH_REPO; gh workflow disable codeql.yml',
+      'read GH_REPO <<< org/app; gh issue comment 7 -b x', "eval 'export GIT_DIR=/aker/.git'; git push -f origin task",
+    ]) assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, `/tool: ${cmd}`);
+    for (const cmd of [
+      "Set-Item env:GH_REPO 'org/app'; gh issue comment 7 -b x", "[Environment]::SetEnvironmentVariable('GH_REPO', 'org/app'); gh issue comment 7 -b x",
+      "New-Item env:gh_repo -Value 'org/app'; gh issue comment 7 -b x", "& { $env:GH_REPO = 'org/app' }; gh issue comment 7 -b x",
+    ]) assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', LIMIT, `PS /tool: ${cmd}`);
+    for (const cmd of ['echo $GH_REPO; gh issue comment 7 -b x', 'unset GH_REPO; gh issue comment 7 -b x', 'read GH_REPO <<< org/app; gh issue list'])
+      assert.equal(why(cmd, '/tool'), null, cmd);
+  });
+
   test('every probe form refused at 80119a8 is still refused', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');

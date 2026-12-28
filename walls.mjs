@@ -1073,7 +1073,9 @@ function limitedProject(dir, deps, repo) {
 // `GH_REPO=x;` and PowerShell's `$env:GH_REPO = 'x'`. A bare one is not exported and may not run, so each value is one
 // more repo to check, never a replacement for the folder's. HARNESS_OWNER_PR counts only inline, on the one command.
 // GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS carry git config the wall can't read, such as remote.origin.mirror.
+// Any other word that names one (`eval export`, `printf -v`, `read`, PowerShell's `Set-Item env:`) sets an unknown value.
 const TARGET_VAR = /^(GH_REPO|GIT_DIR|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS)$/;
+const TARGET_WORD = /(^|[^\w${])(GH_REPO|GIT_DIR|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS)(?!\w)/gi;
 const SETS_VAR = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 function setsTarget(words, prefix) {
   let pairs = [];
@@ -1084,7 +1086,9 @@ function setsTarget(words, prefix) {
     const m = words.slice(1).join('').match(/^\$env:(\w+)=(.*)$/i);
     if (m) pairs = [[m[1].toUpperCase(), m[2]]];
   }
-  return Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
+  const set = Object.fromEntries(pairs.filter(([k]) => TARGET_VAR.test(k)));
+  if (commandName(words[0] ?? '') !== 'unset') for (const m of words.join(' ').matchAll(TARGET_WORD)) set[m[2].toUpperCase()] ??= `$${m[2].toUpperCase()}`;
+  return set;
 }
 
 // gh's own commands, their aliases and its help topics (gh 2.101). Any other first word is a user alias or an extension,
