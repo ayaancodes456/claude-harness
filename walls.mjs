@@ -1062,6 +1062,10 @@ const MAX_FOLDERS = 20;
 
 // Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
 const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
+// PowerShell and cmd ways to set an env variable: env:, SetEnvironmentVariable, a member name or a Set-Item or New-Item
+// path built at run time, and cmd `set /p`.
+const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|si|new-item|ni)\s+(-(literal)?path:?\s*)?[($]|\bset\s+\/p\b/i;
+
 // GH_* and GIT_* names that change no folder, repo, remote or config: editors, pagers, prompts, tracing and authors.
 const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_autoedit|trace\w*|author_\w+|committer_\w+)|gh_(pager|prompt_disabled|no_update_notifier|debug|force_tty|spinner_disabled))$/i;
 // The ones that also change the git config a push reads.
@@ -1137,7 +1141,7 @@ function stewardTarget(dir, deps, blind = null, named = []) {
       lineBlind ??
       (many ? `the line enters more than ${MAX_FOLDERS} folders` : null) ??
       (folders.includes(null) ? 'a folder named by a variable, a command or `cd -`' : null) ??
-      (/env:|setenvironmentvariable/i.test(text) ? 'a PowerShell env: write' : null) ??
+      (ENV_WRITE.test(text) ? 'a PowerShell or cmd env write' : null) ??
       (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null) ??
       (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(gitOnce(deps, 'originUrl', dir))) ? 'a repo that a limited project with no repos listed may own' : null));
   if (!hit.length && !why) return null;
@@ -2054,7 +2058,8 @@ export function fromPowerShell(src) {
 }
 
 /** cmd.exe command text as sh text: a backslash is a plain character and `^` escapes the next one. */
-const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1');
+// `cd /d X` in cmd also changes the drive: it is `cd X`.
+const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
 
 // powershell/pwsh options that take a value (lower case, without the dash).
 const PS_VALUE = new Set(['executionpolicy', 'ep', 'ex', 'windowstyle', 'w', 'version', 'v', 'outputformat', 'o', 'of', 'inputformat', 'if', 'i', 'configurationname', 'config', 'workingdirectory', 'wd', 'psconsolefile', 'settingsfile', 'custompipename']);
@@ -2228,9 +2233,10 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (name === 'cd' || name === 'pushd' || PS_CD.has(name.toLowerCase())) {
       const target = args.map((a) => a.replace(/^-(literal)?path:/i, '')).find((a) => !a.startsWith('-') || a === '-');
-      const t = target === '-' ? '$OLDPWD' : hostPath(target ?? '~');
-      // A folder named by a variable or command can't be known here; checks that need it are skipped.
-      dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
+      const t = target === '-' ? '$OLDPWD' : target === undefined && PS_CD.has(name.toLowerCase()) ? '$INPUT' : hostPath(target ?? '~');
+      // A folder named by a variable, a command, a PowerShell pipe (`gc f | sl`), cmd %X% or xargs {} can't be known here;
+      // checks that need it are skipped.
+      dir = dir === null || /[$`]|^\(|%\w+%|\{\}/.test(t) ? null : resolve(dir, t);
       lineFolders.push(dir);
       continue;
     }

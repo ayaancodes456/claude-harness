@@ -2366,6 +2366,18 @@ describe('steward limits', () => {
       assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Aker/, cmd);
   });
 
+  test('PowerShell and cmd env writes and folder changes the wall cannot read make the target unknown', () => {
+    for (const cmd of [
+      "Set-Item -Path ('en'+'v:GH_REPO') -Value (gc f); gh issue comment 7 -b hi", "New-Item -Path ('en'+'v:GH_REPO') -Value (gc f); gh issue comment 7 -b hi",
+      "$p = 'en'+'v:GH_REPO'; si $p (gc f); gh issue comment 7 -b hi", "[Environment]::('SetEnvironment'+'Variable')('GH_REPO', (gc f)); gh issue comment 7 -b hi",
+      'Push-Location -Path (gc f); git push -f origin task', 'sl -LiteralPath (gc f); git push -f origin task', 'gc f | sl; git push -f origin task',
+    ]) assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', TARGET, cmd);
+    for (const cmd of ['cmd /c "set /p GH_REPO=<f && gh issue comment 7 -b hi"', 'cmd /c "cd /d %X% && git push -f origin task"', 'cmd /c "pushd %X% && git push -f origin task"', "xargs -I{} sh -c 'cd {} && git push -f origin task' < f"])
+      assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
+    assert.equal(decide(fromPowerShell("Set-Location -Path 'C:\\Program Files (x86)'; git push -f origin task"), '/tool', deps()), null);
+    assert.equal(decide(fromPowerShell('Set-Item -Path .\\x.txt -Value hi; gh issue comment 7 -R acme/tool -b hi'), '/tool', deps()), null);
+  });
+
   test('PowerShell goes through the same wall', () => {
     assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/aker', deps()), LIMIT);
   });
