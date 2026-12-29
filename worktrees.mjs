@@ -90,8 +90,9 @@ function changes(cwd) {
 
 const WALK_MS = 10_000;
 // The files and folders in a worktree's git dir while a rebase, merge, cherry-pick, revert or bisect is stopped. A stopped
-// `rebase --autostash` holds the owner's edit only in rebase-merge/autostash, and a removal deletes it.
-const OPERATIONS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer'];
+// `rebase --autostash` holds the owner's edit only in rebase-merge/autostash, and `merge --squash --autostash` only in
+// MERGE_AUTOSTASH (it writes no MERGE_HEAD). A removal deletes both.
+const OPERATIONS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'MERGE_AUTOSTASH', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer'];
 
 /**
  * The entries named .git below the root, in the folders that git status does not list and in the spare ignored folders:

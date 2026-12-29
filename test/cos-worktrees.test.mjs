@@ -269,6 +269,30 @@ describe('removeWorktree', () => {
     assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'the owner\'s edit', 'the edit comes back');
   });
 
+  test('a worktree with a stopped merge --squash --autostash is the owner\'s: the edit is only in MERGE_AUTOSTASH', () => {
+    const path = join(tmp, 'squashing');
+    git(repo, 'worktree', 'add', '-b', 'squashing', path);
+    git(path, 'branch', 'side');
+    writeFileSync(join(path, 'c.txt'), 'ours');
+    git(path, 'add', 'c.txt');
+    git(path, 'commit', '-m', 'ours');
+    git(path, 'switch', 'side');
+    writeFileSync(join(path, 'c.txt'), 'theirs');
+    git(path, 'add', 'c.txt');
+    git(path, 'commit', '-m', 'theirs');
+    git(path, 'switch', 'squashing');
+    writeFileSync(join(path, 'a.txt'), 'the owner\'s edit');
+    assert.throws(() => git(path, 'merge', '--squash', '--autostash', 'side'), 'the merge stops on the conflict');
+    writeFileSync(join(path, 'c.txt'), 'ours');
+    git(path, 'add', 'c.txt');
+    assert.equal(git(path, 'status', '--porcelain'), '', 'resolved to ours, the tree is clean');
+    const projects = [{ id: 'p', checkouts: [repo] }];
+    const [w] = worktreeStates(projects, { now: Date.parse(LATER), processes: [] }).filter((x) => x.path.endsWith(`${sep}squashing`));
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /an operation in progress \(MERGE_AUTOSTASH\)/);
+    assert.equal(removeWorktree(repo, path, { projects, now: Date.parse(LATER), listProcesses: () => [] }).ok, false);
+  });
+
   test('a worktree whose refs git cannot read is the owner\'s', () => {
     const main = join(tmp, 'broken-refs');
     git(tmp, 'init', '-b', 'main', main);
