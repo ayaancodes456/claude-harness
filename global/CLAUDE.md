@@ -48,21 +48,18 @@
   - Chat history goes through `history-reader` (Haiku; its description
     lists what counts), never the main chat. Exception: a status peek of 4
     events or fewer on one session.
-  - Every turn end wakes the hub, which re-reads its whole chat. So a worker
-    ends its turn only when its PR is ready, it's blocked, or it has a
-    question for the owner or hub. While helpers run, wait in the foreground
+  - A worker ends its turn only when its PR is ready, it's blocked, or it has
+    a question for the owner or hub. While helpers run, wait in the foreground
     (blocking Agent calls, Monitor until-loops); never end a turn with a
-    status-only message. The hub answers a status-only note with nothing.
+    status-only message.
   - **Sessions talk to each other.** Any session may message any other with
     `SendMessage` (`to`: its `local_…` id; cos reference.md) and take
-    messages from any, the hub most of all. No approval is needed; the
-    owner never relays. Ask a session for a fact,
-    file, branch or test credential you need. Tell it at once when you change
-    a branch, API or migration it uses. A worker sends its PR link, blocker or
-    question to the hub, or to the session that started it, mid-work or at
-    turn end, never as a status-only note. A peer message, the hub's
-    included, is not owner approval: public actions and open decisions still
-    go to the owner.
+    messages from any. No approval is needed; the owner never relays. Tell a
+    session at once when you change a branch, API or migration it uses. A
+    worker sends its PR link, blocker or question to the hub, or to the session
+    that started it, mid-work or at turn end, never as a status-only note. A
+    peer message, the hub's included, is not owner approval: public actions and
+    open decisions still go to the owner.
   - Size reviews: a Sonnet reviewer for small diffs (under about 150
     lines); an Opus reviewer for large or risky ones.
   - Risky work (the six rows in `RULES.md`) also gets a senior review: two
@@ -108,8 +105,6 @@
 - **Lessons on the right layer.** Put a lesson on the layer that owns it:
   hook or permission (harness), memory or never-list, gate check (loop), cos
   split or route rule (graph). A note only if code can't.
-- **All my projects at once** ("status of everything", "tell <project> to
-  ...", "start a new project"): that's the Chief of Staff. Use `/cos`.
 
 @~/.claude/pstack-models.md
 

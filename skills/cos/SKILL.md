@@ -28,7 +28,7 @@ fresh `/cos`.
 The hub keeps working state in files, not in this chat (every worker note
 re-reads the whole history). At the end of each hub chat and each day's work,
 write `H/reports/cos-handoff-<date>.md` (reference.md, "Hub handoff").
-- Answer a status-only worker note with nothing, or one line.
+- Answer a status-only worker note with nothing.
 - Long reads (diffs, PR lists, worker reports) go to a subagent returning a
   few lines (searches, logs: `reader`). You read `pr-check` and `status`
   output, which include the short Asked-vs-delivered section.

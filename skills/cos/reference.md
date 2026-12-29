@@ -274,6 +274,10 @@ Every gate you draft or review ends with `{"name": "security audit", "run":
 Get another session's `local_…` id from `mcp__ccd_session_mgmt__list_sessions`
 with `{"linked": true}`, then call `SendMessage` with `to` set to that id.
 
+Take messages from any session, the hub most of all. Ask a session for a fact,
+file, branch or test credential you need. The rules on approval, worker reports
+and turn ends are in `global/CLAUDE.md`.
+
 ## Shared queue ownership
 
 Claims are cooperative. Any local session can sign as any lane. Check the shared queue before editing or pushing.
