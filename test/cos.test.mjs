@@ -61,7 +61,7 @@ let registry;
 const dirs = {};
 
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cos-test-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'cos-test-')));
   dirs.dirty = join(tmp, 'dirty');
   dirs.local = join(tmp, 'local');
   dirs.bare = join(tmp, 'remote.git');
