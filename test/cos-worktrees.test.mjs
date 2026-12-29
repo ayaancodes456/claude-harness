@@ -348,6 +348,10 @@ describe('owner files', () => {
       assert.equal(w.state, 'work', name);
       assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.split('/')[0]}/\\.git\\)`), name);
     }
+    // A clone in a rebuilt folder, as for a gh-pages deploy: git lists the folder whole.
+    const w = stateWith('nested-dist', { 'dist/index.html': 'built', 'dist/.git/notes.md': 'only copy' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /1 ignored files git would delete \(dist\/\)/);
   });
 
   test('a file that a build writes again is not the owner\'s', () => {

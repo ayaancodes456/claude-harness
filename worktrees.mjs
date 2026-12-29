@@ -56,12 +56,13 @@ const direct = (root, rel) => plain(canon(join(root, rel))) === plain(join(canon
 /**
  * True when a removal of the ignored entry `rel` loses nothing: a name in REBUILT, or a folder of such names. `rel` is
  * as git lists it, with a slash at the end of a folder. A link or junction on its path is the owner's: git might follow it.
+ * A rebuilt folder that holds a .git entry is the owner's too, as a dist/ clone for a gh-pages deploy.
  */
 function spare(cwd, rel) {
   const path = rel.replace(/\/$/, '');
   const name = basename(path) + (rel.endsWith('/') ? '/' : '');
   if (!direct(cwd, path)) return false;
-  if (REBUILT.some((r) => (r.startsWith('*') ? name.endsWith(r.slice(1)) : name === r))) return true;
+  if (REBUILT.some((r) => (r.startsWith('*') ? name.endsWith(r.slice(1)) : name === r))) return !existsSync(join(cwd, path, '.git'));
   try {
     return rel.endsWith('/') && readdirSync(join(cwd, path), { withFileTypes: true }).every((d) => spare(cwd, `${rel}${d.name}${d.isDirectory() ? '/' : ''}`));
   } catch {
