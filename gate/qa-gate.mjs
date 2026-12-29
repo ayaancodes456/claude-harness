@@ -172,7 +172,7 @@ function signature(stepName, out) {
   const real = lines.filter((l) => !PASSING.test(l) && !NOISE.test(l) && ERROR_LINE.test(l));
   const shown = (real.length ? real : lines.slice(-1)).slice(0, 3).map(normalizeLine);
   const count = lines.filter((l) => FAILURE_START.test(l)).length;
-  // The Acme report lists at most 30 new ids, so its own count of new ids is part of the signature.
+  // A gate's report can list at most 30 new ids, so its own count of new ids is part of the signature.
   const added = /^Failing test ids: .*\bnew (\d+)\b/m.exec(out)?.[1];
   return `${stepName.replace(/ \(.*/, "")}: ${count} failing${added ? `, new ${added}` : ""} | ${shown.join(" | ")}`;
 }

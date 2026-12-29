@@ -183,8 +183,8 @@ describe('the steward switch', () => {
   });
 
   test('a switch that is not true or false fails the sweep, naming the project', () => {
-    const reg = registry([project('acme', { repos: ['acme/app'], steward: 'off' })]);
-    assert.throws(() => sweep({ registryFile: reg, originOf, fetch: () => assert.fail('read a PR') }), /project "acme": steward must be true or false/);
+    const reg = registry([project('shop', { repos: ['acme/app'], steward: 'off' })]);
+    assert.throws(() => sweep({ registryFile: reg, originOf, fetch: () => assert.fail('read a PR') }), /project "shop": steward must be true or false/);
   });
 });
 
@@ -239,7 +239,7 @@ describe('a steward with limits', () => {
 
   test('a misspelled or empty steward object fails, naming the project', () => {
     for (const steward of [{}, { authors: [] }, { author: ['a'] }, { authors: ['a'], merge: true }, { authors: ['a'], post: 'no' }, ['a']]) {
-      assert.throws(() => resolveProjectPr({ id: 'acme', steward }), /project "acme": steward must be true or false, or/, JSON.stringify(steward));
+      assert.throws(() => resolveProjectPr({ id: 'shop', steward }), /project "shop": steward must be true or false, or/, JSON.stringify(steward));
     }
   });
 });

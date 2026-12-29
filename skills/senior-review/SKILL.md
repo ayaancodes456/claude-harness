@@ -191,12 +191,12 @@ Each review writes one review record and one short report.
 2. Check it: `node ~/Projects/claude-harness/cos.mjs review-record <file> --commit <head sha>`.
 3. Post one PR comment with `gh pr comment <N> -R <owner/repo> --body-file <your file>`.
    Put the block that step 2 printed first, then your report.
-   On a project with steward limits (Acme), walls refuse the post. Do not post.
+   On a project with steward limits, walls refuse the post. Do not post.
    Do step 4, then send the path of that file to the hub.
 4. Save the same text as
    `reports/senior-review-<repo>-<N>-<first 7 of the commit>-<thermos|interrogate>.md`.
 
-`pr-check` reads records only from the PR body and comments. On Acme, its
+`pr-check` reads records only from the PR body and comments. On a project with steward limits, its
 `senior-review` line stays failed until the record is on the PR.
 
 `pr-check` passes the `senior-review` line when both records of the head

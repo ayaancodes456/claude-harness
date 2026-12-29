@@ -25,7 +25,7 @@ import { loadRecord, writeBlock } from './review-record.mjs';
 import { MAX_TRIES, resolveProjectPr, reviewClean, reviewMarker, reviewOfHead, stewardMarker, stewardTries, strongReviewWhy } from './pr-policy.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
-// The review bots that comment on the limited project's PRs (Acme) today. GitHub logins of people cannot hold "[bot]".
+// The review bots that comment on the limited project's PRs today. GitHub logins of people cannot hold "[bot]".
 const REVIEW_BOTS = ['chatgpt-codex-connector[bot]', 'claude[bot]', 'github-code-quality[bot]'];
 const expandHome = (p) => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p);
 

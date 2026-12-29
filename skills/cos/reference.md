@@ -102,7 +102,7 @@ Something new:
 
 ## Daily brief
 
-A project profile can name its own brief job; Acme's is `acme-evening-brief`.
+A project profile can name its own brief job.
 The scheduled task "Chief of Staff morning brief", if installed, runs on weekdays
 and writes `H/reports/cos-<date>.md`. It lists every request in
 `wiki/topics/owner-requests.md` not marked done, oldest first, with how long
@@ -228,7 +228,7 @@ inside its `<details>` block. The worker runs
 `node H/cos.mjs pr-check <N> -R <repo>` before it reports, and fixes each FAIL
 it can. The hub runs `pr-check` when the owner asks, and before it marks a PR
 ready. Never add a reviewer until the owner says yes in that session. Never
-mark an Acme PR ready without the owner.
+mark a PR of a project with steward limits ready without the owner.
 
 ## Senior review
 
@@ -262,7 +262,7 @@ check: after pr-check passes and the owner's yes, the hub merges.
 ## Gates
 
 `/until-ready` loops only in projects with a gate: `.claude/gate.json`, or
-`<H>/gates/<project-id>.json` for a repo that must not carry one. When status
+`gates/<project-id>.json` in `<H>` or an extras folder for a repo that must not carry one. When status
 shows `gate no` for a project with code, send a worker: "draft
 .claude/gate.json from this project's real checks (tests, lint, build, QA
 script), prove each step passes, commit it on a task branch, open a PR".

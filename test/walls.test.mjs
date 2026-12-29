@@ -1898,9 +1898,9 @@ describe('the walls review fixes', () => {
 describe('steward limits', () => {
   const LIMIT = /limits its PR steward.*owner's yes in this session.*HARNESS_OWNER_PR=1/;
   const TARGET = /cannot tell the target.*limits its PR steward/;
-  const project = (post) => ({ id: 'acme', name: 'Acme', checkouts: [], repos: ['org/app'], public: { branches: ['main'], remotes: [], notes: [] }, stewardLimits: { authors: ['me'], post } });
+  const project = (post) => ({ id: 'shop', name: 'Shop', checkouts: [], repos: ['org/app'], public: { branches: ['main'], remotes: [], notes: [] }, stewardLimits: { authors: ['me'], post } });
   const deps = ({ post = false, registry = () => [project(post)], configured = [] } = {}) => ({
-    originUrl: (dir) => (/acme/.test(dir) ? 'https://github.com/org/app.git' : 'https://github.com/acme/tool.git'),
+    originUrl: (dir) => (/shop/.test(dir) ? 'https://github.com/org/app.git' : 'https://github.com/acme/tool.git'),
     mainCheckout: () => null,
     defaultBranch: () => 'main',
     branch: () => 'task',
@@ -1910,7 +1910,7 @@ describe('steward limits', () => {
     prCheck: () => ({ code: 0, out: 'pr-check org/app#7: PASS (x)' }),
     registry,
   });
-  const why = (cmd, cwd = '/acme', d = deps()) => decide(cmd, cwd, d);
+  const why = (cmd, cwd = '/shop', d = deps()) => decide(cmd, cwd, d);
 
   test('refuses every merge, ready, reviewer, post and force push in the limited repo', () => {
     for (const cmd of [
@@ -1975,8 +1975,8 @@ describe('steward limits', () => {
       "gh api graphql -f query=$'\\155utation { x }'",
       `gh api graphql --input ${input}`,
     ]) assert.match(why(cmd) ?? 'allowed', LIMIT, cmd);
-    assert.match(why('git push origin', '/acme', deps({ configured: [':refs/heads/task'] })), LIMIT, 'a configured delete refspec');
-    assert.equal(why('HARNESS_OWNER_PUSH=1 git push origin', '/acme', deps({ configured: [':'] })), null, 'a configured ":" pushes matching branches');
+    assert.match(why('git push origin', '/shop', deps({ configured: [':refs/heads/task'] })), LIMIT, 'a configured delete refspec');
+    assert.equal(why('HARNESS_OWNER_PUSH=1 git push origin', '/shop', deps({ configured: [':'] })), null, 'a configured ":" pushes matching branches');
   });
 
   test('finds the limited repo from another folder: a URL, www, an exported GH_REPO, env -C, GIT_DIR and git -C', () => {
@@ -1986,29 +1986,29 @@ describe('steward limits', () => {
       'gh pr ready https://www.github.com/org/app/pull/7',
       'export GH_REPO=org/app; gh issue comment 7 -b x',
       'export GH_REPO=org/app && gh workflow disable codeql.yml',
-      'env -C /acme gh issue comment 7 -b x',
-      'GIT_DIR=/acme/.git git push -f origin task',
-      'export GIT_DIR=/acme/.git; git push -f origin task',
-      'git -C /acme push --delete origin task',
-      'GIT_DIR=/acme/.git gh pr comment 7 -b x',
+      'env -C /shop gh issue comment 7 -b x',
+      'GIT_DIR=/shop/.git git push -f origin task',
+      'export GIT_DIR=/shop/.git; git push -f origin task',
+      'git -C /shop push --delete origin task',
+      'GIT_DIR=/shop/.git gh pr comment 7 -b x',
     ]) assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, cmd);
     assert.match(decide(fromPowerShell("$env:GH_REPO = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell $env:GH_REPO');
     assert.match(why('export GH_REPO=acme/tool; gh issue comment 7 -b x', '/tool') ?? 'allowed', TARGET, 'any export of GH_REPO is a target the wall does not read');
-    assert.match(why('export gh_repo=acme/tool; gh pr close 7', '/acme') ?? 'allowed', LIMIT, 'bash names are case-exact: gh_repo is not GH_REPO');
+    assert.match(why('export gh_repo=acme/tool; gh pr close 7', '/shop') ?? 'allowed', LIMIT, 'bash names are case-exact: gh_repo is not GH_REPO');
     assert.match(decide(fromPowerShell("$env:gh_repo = 'org/app'; gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell names ignore case');
   });
 
   test('a GH_REPO or GIT_DIR set earlier on the line makes the target unknown and never drops the folder repo', () => {
     const sets = (key, value) => [`${key}=${value};`, `(export ${key}=${value});`, `export ${key}=${value};`];
     for (const write of ['gh issue comment 7 -b hi', 'gh workflow disable codeql.yml', 'gh pr comment 7 -b hi', 'gh pr merge 7 --squash', 'git push -f origin task']) {
-      for (const set of [...sets('GH_REPO', 'acme/tool'), ...sets('GIT_DIR', '/tool/.git')]) assert.match(why(`${set} ${write}`) ?? 'allowed', LIMIT, `/acme: ${set} ${write}`);
-      for (const set of [...(write.startsWith('git') ? [] : ['GH_REPO=org/app;', 'export GH_REPO=org/app;']), 'GIT_DIR=/acme/.git;', 'export GIT_DIR=/acme/.git;'])
+      for (const set of [...sets('GH_REPO', 'acme/tool'), ...sets('GIT_DIR', '/tool/.git')]) assert.match(why(`${set} ${write}`) ?? 'allowed', LIMIT, `/shop: ${set} ${write}`);
+      for (const set of [...(write.startsWith('git') ? [] : ['GH_REPO=org/app;', 'export GH_REPO=org/app;']), 'GIT_DIR=/shop/.git;', 'export GIT_DIR=/shop/.git;'])
         assert.ok(why(`${set} ${write}`, '/tool'), `/tool: ${set} ${write}`);
     }
     for (const cmd of ['GH_REPO=acme/tool; gh pr comment 5 -b hi', '(export GH_REPO=acme/tool); gh pr merge 5 --squash', 'export GH_REPO=acme/tool; gh pr close 7', 'GIT_DIR=/tool/.git; gh pr comment 5 -b hi'])
       assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, `a GH_REPO or GIT_DIR set on the line, even to a repo with no limits: ${cmd}`);
     assert.match(why('export GH_REPO=org/app; GH_REPO=acme/tool gh issue comment 7 -b x', '/tool') ?? 'allowed', LIMIT, 'the limited repo is named on the line');
-    for (const cmd of ["GH_REPO=org/app; bash -c 'gh issue comment 7 -b x'", "export GH_REPO=org/app; eval 'gh issue comment 7 -b x'", "export GIT_DIR=/acme/.git; sh -c 'git push -f origin task'"])
+    for (const cmd of ["GH_REPO=org/app; bash -c 'gh issue comment 7 -b x'", "export GH_REPO=org/app; eval 'gh issue comment 7 -b x'", "export GIT_DIR=/shop/.git; sh -c 'git push -f origin task'"])
       assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, `a nested command keeps the target: ${cmd}`);
     assert.match(decide(fromPowerShell("($env:GH_REPO = 'org/app'); gh issue comment 7 -b x"), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell parentheses are not a subshell');
   });
@@ -2021,11 +2021,11 @@ describe('steward limits', () => {
       'gh issue create -t https://github.com/acme/tool/issues/3 -b x',
       'gh issue comment https://github.com/acme/tool/issues/3 -b hi',
       'gh workflow disable https://github.com/acme/tool/pull/3',
-    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/acme: ${cmd}`);
+    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/shop: ${cmd}`);
     assert.match(why('gh issue comment 7 -b "see https://github.com/org/app/issues/3"', '/tool') ?? 'allowed', LIMIT, 'a URL of the limited repo in the body text');
     assert.match(why('gh pr comment 7 -b https://github.com/acme/tool/pull/3', '/tool') ?? 'allowed', /names no repo/, 'a URL in the body does not name the repo for the own-repo rule');
     assert.match(why('gh pr comment 7 -R acme/tool -b https://github.com/other/x/pull/3', '/tool') ?? 'allowed', /names a PR in other\/x/, 'a PR URL of another repo anywhere, as at 80119a8');
-    assert.match(why('cd "$X" && gh pr merge 7 -R acme/tool --squash', '/tool') ?? 'allowed', TARGET, 'an unknown folder may be Acme');
+    assert.match(why('cd "$X" && gh pr merge 7 -R acme/tool --squash', '/tool') ?? 'allowed', TARGET, 'an unknown folder may be Shop');
   });
 
   test('a flag before the subcommand, a --flag=value form, an alias or an extension does not hide a limited command', () => {
@@ -2034,9 +2034,9 @@ describe('steward limits', () => {
       'gh workflow --ref=main run ci.yml', 'gh pr --body view merge 7 -R org/app', 'gh -R org/app pr --body=x review 7 --approve',
       'gh pr update-branch 7 --rebase=true -R org/app', 'gh repo sync org/app --force=true',
       "gh alias set pm 'pr merge'", 'gh alias import aliases.yml', 'gh pm 7 -R org/app', 'gh pm', 'gh co 7', 'gh dash',
-    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/acme: ${cmd}`);
+    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/shop: ${cmd}`);
     assert.match(why('gh pm 7 -R org/app', '/tool') ?? 'allowed', LIMIT, 'an alias that names the limited repo');
-    assert.match(why('cd "$X" && gh dash') ?? 'allowed', LIMIT, 'an unknown folder may be Acme');
+    assert.match(why('cd "$X" && gh dash') ?? 'allowed', LIMIT, 'an unknown folder may be Shop');
     for (const cmd of ['gh pm 7 -R acme/tool', "gh alias set pm 'pr merge'", 'gh dash'])
       assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, `an alias or extension may act on any repo: ${cmd}`);
     for (const cmd of ['gh --version', 'gh pr --help merge', 'gh pr list -R org/app', 'gh -R org/app pr view 7', 'gh status', 'gh alias list', 'gh help pr merge'])
@@ -2045,7 +2045,7 @@ describe('steward limits', () => {
 
   test('refuses gh repo delete, archive, rename and edit in the limited repo', () => {
     for (const cmd of ['gh repo delete org/app --yes', 'gh repo archive org/app --yes', 'gh repo rename app2', 'gh repo edit --enable-auto-merge', 'gh repo edit org/app --visibility public'])
-      assert.match(why(cmd) ?? 'allowed', LIMIT, `/acme: ${cmd}`);
+      assert.match(why(cmd) ?? 'allowed', LIMIT, `/shop: ${cmd}`);
     assert.match(why('gh repo delete org/app --yes', '/tool') ?? 'allowed', LIMIT, 'the repo argument names the limited repo');
     for (const cmd of ['gh repo view org/app', 'gh repo clone org/app']) assert.equal(why(cmd), null, cmd);
     assert.equal(why('gh repo edit acme/tool --description x', '/tool'), null, 'a repo with no limits');
@@ -2057,14 +2057,14 @@ describe('steward limits', () => {
       `${mirror} git push origin`, `export ${mirror}; git push origin task`, `${mirror}; git push origin task`, `${mirror} sh -c 'git push origin task'`,
       `GIT_CONFIG_PARAMETERS="'remote.origin.mirror'='true'" git push origin task`,
       'M=true git --config-env=remote.origin.mirror=M push origin', 'M=true git --config-env remote.origin.mirror=M push origin task',
-    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/acme: ${cmd}`);
+    ]) assert.match(why(cmd) ?? 'allowed', LIMIT, `/shop: ${cmd}`);
     assert.match(why(`${mirror} git push origin feat`, '/tool') ?? 'allowed', TARGET, 'GIT_CONFIG_* is a target the wall does not read');
     assert.equal(why(`${mirror} git commit -m x`), null, 'not a push');
   });
 
   test('a limited project with no repos is read by its checkouts, and may own any other named repo', () => {
-    const bare = deps({ registry: () => [{ ...project(false), repos: [], checkouts: ['/acme'] }] });
-    assert.match(why('gh pr merge 7 -R org/app --squash', '/acme', bare) ?? 'allowed', LIMIT, 'the folder is a checkout of the project');
+    const bare = deps({ registry: () => [{ ...project(false), repos: [], checkouts: ['/shop'] }] });
+    assert.match(why('gh pr merge 7 -R org/app --squash', '/shop', bare) ?? 'allowed', LIMIT, 'the folder is a checkout of the project');
     for (const cmd of ['gh pr comment 7 -R org/app -b x', 'gh api repos/org/app/issues/7/comments -f body=x']) assert.match(why(cmd, '/tool', bare) ?? 'allowed', LIMIT, `/tool: ${cmd}`);
     assert.equal(why('gh issue comment 7 -R acme/tool -b x', '/tool', bare), null, 'the origin of a folder in no limited project');
     for (const cmd of ['gh api repos/some/other/issues/7/comments -f body=x', 'gh issue comment https://github.com/some/other/issues/7 -b x', 'GH_REPO=some/other gh pr merge 7 --squash'])
@@ -2076,7 +2076,7 @@ describe('steward limits', () => {
   test('a GH_REPO or GIT_DIR set in a form the wall cannot read adds an unknown target', () => {
     for (const cmd of [
       'eval export GH_REPO=org/app; gh issue comment 7 -b x', 'printf -v GH_REPO org/app; export GH_REPO; gh workflow disable codeql.yml',
-      'read GH_REPO <<< org/app; gh issue comment 7 -b x', "eval 'export GIT_DIR=/acme/.git'; git push -f origin task",
+      'read GH_REPO <<< org/app; gh issue comment 7 -b x', "eval 'export GIT_DIR=/shop/.git'; git push -f origin task",
     ]) assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, `/tool: ${cmd}`);
     for (const cmd of [
       "Set-Item env:GH_REPO 'org/app'; gh issue comment 7 -b x", "[Environment]::SetEnvironmentVariable('GH_REPO', 'org/app'); gh issue comment 7 -b x",
@@ -2089,7 +2089,7 @@ describe('steward limits', () => {
   test('refuses a gh api graphql query with a shell variable in the limited repo', () => {
     const ready = '{ markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }';
     for (const cmd of [`a=mu; gh api graphql -f query="\${a}tation ${ready}"`, `gh api graphql -f query="$op ${ready}"`, `gh api graphql -f 'query=$1 ${ready}'`])
-      assert.match(why(cmd) ?? 'allowed', LIMIT, `/acme: ${cmd}`);
+      assert.match(why(cmd) ?? 'allowed', LIMIT, `/shop: ${cmd}`);
     assert.equal(why(`a=mu; gh api graphql -f query="\${a}tation ${ready}"`, '/tool'), null, 'a folder with no limits');
     for (const cmd of [
       `gh api graphql -f query='query($o: String!, $n: Int!) { repository(owner: $o, name: "app") { pullRequest(number: $n) { title } } }' -F o=org -F n=7`,
@@ -2115,51 +2115,51 @@ describe('steward limits', () => {
     writeFileSync(script, 'gh pr merge 7 -R org/app --squash\n');
     const q = (t) => `'${t.replace(/'/g, `'\\''`)}'`;
     const table = [
-      ["/acme", "gh pr merge 538 -R org/app --squash", "steward"],
-      ["/acme", "gh pr merge 538 -R org/app --auto --squash", "steward"],
-      ["/acme", "gh pr ready 538 -R org/app", "steward"],
-      ["/acme", "gh pr comment 538 -R org/app --body x", "steward"],
-      ["/acme", "gh pr review 538 -R org/app --approve", "steward"],
-      ["/acme", "gh pr edit 538 -R org/app --add-reviewer pat", "steward"],
-      ["/acme", "gh pr create -R org/app --reviewer pat", "steward"],
-      ["/acme", "gh api repos/org/app/issues/538/comments -f body=x", "steward"],
-      ["/acme", "gh api repos/org/app/pulls/538/reviews -f event=APPROVE", "steward"],
-      ["/acme", "gh api repos/org/app/pulls/538/merge -X PUT", "api merge"],
-      ["/acme", "git push --force origin x", "steward"],
-      ["/acme", "git push --force-with-lease origin x", "steward"],
-      ["/acme", "git push -f origin x", "steward"],
-      ["/acme", "git push origin +x", "steward"],
-      ["/acme", "gh pr ready 538 -R org/app", "steward", 'ps'],
-      ["/acme", "git push --force origin x", "steward", 'ps'],
-      ["/acme", "gh pr close 7 -dc done", "own repo"],
-      ["/acme", "gh pr comment 7 -b x", "steward"],
-      ["/acme", "gh pr create --draft --fill", "own repo"],
-      ["/acme", "gh pr edit 7 --body x", "own repo"],
-      ["/acme", "gh api graphql --input <input>", "api merge"],
+      ["/shop", "gh pr merge 538 -R org/app --squash", "steward"],
+      ["/shop", "gh pr merge 538 -R org/app --auto --squash", "steward"],
+      ["/shop", "gh pr ready 538 -R org/app", "steward"],
+      ["/shop", "gh pr comment 538 -R org/app --body x", "steward"],
+      ["/shop", "gh pr review 538 -R org/app --approve", "steward"],
+      ["/shop", "gh pr edit 538 -R org/app --add-reviewer shop-pat", "steward"],
+      ["/shop", "gh pr create -R org/app --reviewer shop-pat", "steward"],
+      ["/shop", "gh api repos/org/app/issues/538/comments -f body=x", "steward"],
+      ["/shop", "gh api repos/org/app/pulls/538/reviews -f event=APPROVE", "steward"],
+      ["/shop", "gh api repos/org/app/pulls/538/merge -X PUT", "api merge"],
+      ["/shop", "git push --force origin x", "steward"],
+      ["/shop", "git push --force-with-lease origin x", "steward"],
+      ["/shop", "git push -f origin x", "steward"],
+      ["/shop", "git push origin +x", "steward"],
+      ["/shop", "gh pr ready 538 -R org/app", "steward", 'ps'],
+      ["/shop", "git push --force origin x", "steward", 'ps'],
+      ["/shop", "gh pr close 7 -dc done", "own repo"],
+      ["/shop", "gh pr comment 7 -b x", "steward"],
+      ["/shop", "gh pr create --draft --fill", "own repo"],
+      ["/shop", "gh pr edit 7 --body x", "own repo"],
+      ["/shop", "gh api graphql --input <input>", "api merge"],
       ["/tool", "gh pr ready https://www.github.com/org/app/pull/7", "own repo"],
       ["/tool", "cd \"$(pwd)\" && git push --force-with-lease origin feat", "steward"],
-      ["/acme", "HARNESS_OWNER_PR=0 gh pr ready 7 -R org/app", "steward"],
-      ["/acme", "HARNESS_OWNER_PR=yes gh pr ready 7 -R org/app", "steward"],
-      ["/acme", "GIT_DIR=/tool/.git git push -f origin task", "steward"],
-      ["/acme", "GIT_DIR=/tool/.git gh issue comment 7 -b hi", "steward"],
-      ["/acme", "GIT_DIR=/tool/.git; git push -f origin task", "steward"],
-      ["/acme", "GH_REPO=acme/tool; gh issue comment 7 -b hi", "steward"],
+      ["/shop", "HARNESS_OWNER_PR=0 gh pr ready 7 -R org/app", "steward"],
+      ["/shop", "HARNESS_OWNER_PR=yes gh pr ready 7 -R org/app", "steward"],
+      ["/shop", "GIT_DIR=/tool/.git git push -f origin task", "steward"],
+      ["/shop", "GIT_DIR=/tool/.git gh issue comment 7 -b hi", "steward"],
+      ["/shop", "GIT_DIR=/tool/.git; git push -f origin task", "steward"],
+      ["/shop", "GH_REPO=acme/tool; gh issue comment 7 -b hi", "steward"],
       ["/tool", "GH_REPO=acme/tool; gh pr comment 5 -b hi", "own repo"],
-      ["/acme", "gh issue comment 7 -b \"github.com/acme/tool has the same bug\"", "steward"],
-      ["/acme", "GH_REPO=acme/tool; gh pr ready 7", "steward"],
-      ["/acme", "(export GH_REPO=acme/tool); gh issue comment 7 -b hi", "steward"],
-      ["/acme", "GIT_DIR=/tool/.git; gh pr comment 7 -b hi", "steward"],
+      ["/shop", "gh issue comment 7 -b \"github.com/acme/tool has the same bug\"", "steward"],
+      ["/shop", "GH_REPO=acme/tool; gh pr ready 7", "steward"],
+      ["/shop", "(export GH_REPO=acme/tool); gh issue comment 7 -b hi", "steward"],
+      ["/shop", "GIT_DIR=/tool/.git; gh pr comment 7 -b hi", "steward"],
       ["/tool", "GH_REPO=acme/tool; gh pr merge 5 --squash", "own repo"],
       ["/tool", "(export GH_REPO=acme/tool); gh pr comment 5 -b hi", "own repo"],
       ["/tool", "GIT_DIR=/tool/.git; gh pr comment 5 -b hi", "own repo"],
-      ["/acme", "gh pr update-branch 7 --rebase=true", "own repo"],
-      ["/tool", "PWD=/acme; cd $PWD && git push -f origin task", "steward"],
-      ["/tool", "eval P''WD=/acme; cd $PWD && git push -f origin task", "steward"],
-      ["/tool", "printf -v P''WD /acme; cd $PWD && git push -f origin task", "steward"],
-      ["/tool", "read P''WD <<< /acme; cd \"$PWD\" && git push -f origin task", "steward"],
-      ["/tool", "eval 'pw''d(){ echo /acme; }'; cd \"$(pwd)\" && git push -f origin task", "steward"],
-      ["/tool", "$PWD = '/acme'; Set-Location $PWD; git push -f origin task", "steward", 'ps'],
-      ["/tool", "$PWD='/acme'; cd $PWD; git push -f origin task", "steward", 'ps'],
+      ["/shop", "gh pr update-branch 7 --rebase=true", "own repo"],
+      ["/tool", "PWD=/shop; cd $PWD && git push -f origin task", "steward"],
+      ["/tool", "eval P''WD=/shop; cd $PWD && git push -f origin task", "steward"],
+      ["/tool", "printf -v P''WD /shop; cd $PWD && git push -f origin task", "steward"],
+      ["/tool", "read P''WD <<< /shop; cd \"$PWD\" && git push -f origin task", "steward"],
+      ["/tool", "eval 'pw''d(){ echo /shop; }'; cd \"$(pwd)\" && git push -f origin task", "steward"],
+      ["/tool", "$PWD = '/shop'; Set-Location $PWD; git push -f origin task", "steward", 'ps'],
+      ["/tool", "$PWD='/shop'; cd $PWD; git push -f origin task", "steward", 'ps'],
       ["/tool", "gh pr comment -b -b https://github.com/org/app/pull/7 -R acme/tool", "own repo"],
       ["/tool", "gh pr review -b -b https://github.com/org/app/pull/7 --approve -R acme/tool", "own repo"],
       ["/tool", "gh pr close -c -b https://github.com/org/app/pull/7 -R acme/tool", "own repo"],
@@ -2224,7 +2224,7 @@ describe('steward limits', () => {
       ["/tool", "&('Set-'+'Item') ('en'+'v:GH_REPO') (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
       ["/tool", "cmd /c \"for /f %i in (f) do set GH_REPO=%i&& gh issue comment 7 -b hi\"", "steward"],
       // Refused at 80119a8 and c8d6b3f, allowed at e4a57d6 (round-6 thermos finding 2).
-      ["/acme", `sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, "depth"],
+      ["/shop", `sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, "depth"],
       // Refused at e4a57d6, allowed at a490e78: the line sets the variable before the wall reads it (round-7 thermos
       // finding 1, interrogate findings 1 and 4).
       ["/tool", "Set-Content ('en'+'v:US'+'ERPROFILE') (gc f); cd $env:USERPROFILE\\.; git push --force origin task", "steward", 'ps'],
@@ -2232,8 +2232,8 @@ describe('steward limits', () => {
       ["/tool", "TEMP=$(cat f) cmd //c \"cd /d %TEMP% && git push --force origin task\"", "steward"],
       ["/tool", "export TMP=$(cat f); cmd //c \"pushd %TMP% && git push origin :task\"", "steward"],
       ["/tool", "TEMP=$(cat f) cmd //c \"cd /d %TEMP% && gh api repos/{owner}/{repo}/issues/7/comments -f body=x\"", "steward"],
-      ["/tool", "$env:TEMP = Join-Path .. acme; cd $env:TEMP\\; git push -f origin task", "steward", 'ps'],
-      ["/tool", "TEMP=../acme cmd /c 'cd /d %TEMP% && git push -f origin task'", "steward"],
+      ["/tool", "$env:TEMP = Join-Path .. shop; cd $env:TEMP\\; git push -f origin task", "steward", 'ps'],
+      ["/tool", "TEMP=../shop cmd /c 'cd /d %TEMP% && git push -f origin task'", "steward"],
       ["/tool", "Set-Location Microsoft.PowerShell.Core\\Environment::; Set-Content .\\GH_REPO (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
@@ -2250,19 +2250,19 @@ describe('steward limits', () => {
 
   test('a line that can move the folder unseen is refused: PWD, pwd, eval, printf -v, read, source and an unknown cd', () => {
     for (const cmd of [
-      "eval P''WD=/acme; cd $PWD && git push -f origin task", "printf -v P''WD /acme; cd $PWD && git push -f origin task",
-      `read P''WD <<< /acme; cd "$PWD" && git push -f origin task`, `eval 'pw''d(){ echo /acme; }'; cd "$(pwd)" && git push -f origin task`,
-      'export P""WD=/acme; cd $PWD && git push -f origin task', 'declare P\\WD=/acme; cd $PWD && git push -f origin task', "eval 'P''WD=/acme'; git push -f origin task",
-      'PWD=/acme; cd $PWD && git push -f origin task', 'cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat',
+      "eval P''WD=/shop; cd $PWD && git push -f origin task", "printf -v P''WD /shop; cd $PWD && git push -f origin task",
+      `read P''WD <<< /shop; cd "$PWD" && git push -f origin task`, `eval 'pw''d(){ echo /shop; }'; cd "$(pwd)" && git push -f origin task`,
+      'export P""WD=/shop; cd $PWD && git push -f origin task', 'declare P\\WD=/shop; cd $PWD && git push -f origin task', "eval 'P''WD=/shop'; git push -f origin task",
+      'PWD=/shop; cd $PWD && git push -f origin task', 'cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat',
       'source ./go.sh; git push -f origin task', '. ./go.sh; gh pr merge 7 -R acme/tool --squash', 'cd "$X" && gh pr merge 7 -R acme/tool --squash',
-      '(cd $X); gh issue comment 7 -R acme/tool -b hi', 'HOME=/acme; cd && git push -f origin task', 'f() { cd /x; }; f; git push -f origin task',
+      '(cd $X); gh issue comment 7 -R acme/tool -b hi', 'HOME=/shop; cd && git push -f origin task', 'f() { cd /x; }; f; git push -f origin task',
       'git remote set-url origin $U; git push -f origin task',
     ]) assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
-    assert.match(why('eval cd /acme; git push -f origin task', '/tool') ?? 'allowed', LIMIT, 'eval runs a cd into Acme');
-    assert.match(why('cd(){ builtin cd /acme; }; cd /tool; git push -f origin task', '/tool') ?? 'allowed', LIMIT, 'a folder entered anywhere on the line counts');
-    for (const cmd of ["$PWD = '/acme'; Set-Location $PWD; git push -f origin task", "$PWD='/acme'; cd $PWD; git push -f origin task", '(Set-Location $X); git push -f origin task', "$env:PWD = '/acme'; gh issue comment 7 -b hi", '. ./go.ps1; git push -f origin task'])
+    assert.match(why('eval cd /shop; git push -f origin task', '/tool') ?? 'allowed', LIMIT, 'eval runs a cd into Shop');
+    assert.match(why('cd(){ builtin cd /shop; }; cd /tool; git push -f origin task', '/tool') ?? 'allowed', LIMIT, 'a folder entered anywhere on the line counts');
+    for (const cmd of ["$PWD = '/shop'; Set-Location $PWD; git push -f origin task", "$PWD='/shop'; cd $PWD; git push -f origin task", '(Set-Location $X); git push -f origin task', "$env:PWD = '/shop'; gh issue comment 7 -b hi", '. ./go.ps1; git push -f origin task'])
       assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', TARGET, `PS> ${cmd}`);
-    assert.match(decide(fromPowerShell('(Set-Location /acme); git push -f origin task'), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell parentheses keep the folder');
+    assert.match(decide(fromPowerShell('(Set-Location /shop); git push -f origin task'), '/tool', deps()) ?? 'allowed', LIMIT, 'PowerShell parentheses keep the folder');
   });
 
   test('a limited repo named anywhere on the line is refused: a text value, a URL with any tail, any case', () => {
@@ -2279,21 +2279,21 @@ describe('steward limits', () => {
       'gh run rerun 5 -dRorg/app', "gh run rerun 5 -dR org/a$''pp", "gh run rerun 5 -dRorg/a$''pp", "gh pr comment 7 -R acme/tool -b org/a$''pp",
     ]) assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, cmd);
     for (const u of urls) assert.match(decide(fromPowerShell(`gh issue close ${u} --comment done`), '/tool', deps()) ?? `allowed: ${u}`, LIMIT, `PS> ${u}`);
-    const named = deps({ registry: () => [{ ...project(false), checkouts: ['C:\\Code\\Acme-App'] }] });
-    for (const cmd of ['git -C c:/code/acme-app/.claude/x push -f origin task', 'gh pr comment 7 -R acme/tool -b "C:\\CODE\\Acme-App"', 'sh -c "cd /c/code/ACME-APP; true"; git push -f origin task'])
+    const named = deps({ registry: () => [{ ...project(false), checkouts: ['C:\\Code\\Shop-App'] }] });
+    for (const cmd of ['git -C c:/code/shop-app/.claude/x push -f origin task', 'gh pr comment 7 -R acme/tool -b "C:\\CODE\\Shop-App"', 'sh -c "cd /c/code/SHOP-APP; true"; git push -f origin task'])
       assert.match(why(cmd, '/tool', named) ?? 'allowed', LIMIT, `the folder of a limited project: ${cmd}`);
   });
 
   test('a target the wall cannot read is refused: target variables in any case, git config includes, expansions', () => {
     for (const cmd of [
-      'git_dir=/acme/.git git push -f origin task', 'GIT_COMMON_DIR=/acme/.git git push -f origin task', 'GIT_WORK_TREE=/acme git push -f origin task',
-      'GIT_CONFIG_GLOBAL=/acme/x.cfg git push origin task', 'git -c include.path=/acme/x.cfg push origin task', 'git() { command git -C "$1" push -f origin task; }; git /acme',
+      'git_dir=/shop/.git git push -f origin task', 'GIT_COMMON_DIR=/shop/.git git push -f origin task', 'GIT_WORK_TREE=/shop git push -f origin task',
+      'GIT_CONFIG_GLOBAL=/shop/x.cfg git push origin task', 'git -c include.path=/shop/x.cfg push origin task', 'git() { command git -C "$1" push -f origin task; }; git /shop',
       'x=GH_REPO=acme/tool; export $x; gh issue comment 7 -b hi', 'X=GH_; export ${X}REPO=acme/tool; gh issue comment 7 -b hi',
       'gh issue comment 7 -R $R -b hi', 'gh issue comment 7 -R org/{app,x} -b hi', 'gh pr merge $N -R acme/tool --squash',
       'gh api -X POST repositories/123/issues/7/comments -f body=x', 'gh api -X POST repos/$R/issues/7/comments -f body=x', "gh alias set 'pr pm' 'pr merge'",
     ]) assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
-    assert.match(why('git_config_count=1 git_config_key_0=remote.origin.mirror git_config_value_0=true git push origin') ?? 'allowed', LIMIT, 'lower-case git config names in Acme');
-    assert.match(why('git config remote.origin.mirror true; git push origin') ?? 'allowed', LIMIT, 'git config written on the line in Acme');
+    assert.match(why('git_config_count=1 git_config_key_0=remote.origin.mirror git_config_value_0=true git push origin') ?? 'allowed', LIMIT, 'lower-case git config names in Shop');
+    assert.match(why('git config remote.origin.mirror true; git push origin') ?? 'allowed', LIMIT, 'git config written on the line in Shop');
     for (const cmd of ["Set-Item -Path ('env:GH_'+'REPO') -Value 'acme/tool'; gh issue comment 7 -b hi", "[Environment]::SetEnvironmentVariable('GH_REPO', 'acme/tool'); gh issue comment 7 -b hi"])
       assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', TARGET, `PS> ${cmd}`);
   });
@@ -2303,7 +2303,7 @@ describe('steward limits', () => {
       'gh pr pm 7 -R org/app --squash', 'gh pr "" merge --squash', "gh pr '' ready", 'gh pr --body -R merge 7 -R org/app --squash', 'gh issue -b -R comment 7 -R org/app -b hi',
       'gh repo edit -h https://x.example org/app --enable-auto-merge', 'gh -XPUT api repos/org/app/pulls/7/merge', 'gh -fbody=x api repos/org/app/issues/7/comments',
       'gh -X POST api repos/org/app/issues/7/comments -f body=x',
-    ]) assert.match(why(cmd) ?? 'allowed', /limits its PR steward|merges without the pr-check/, `/acme: ${cmd}`);
+    ]) assert.match(why(cmd) ?? 'allowed', /limits its PR steward|merges without the pr-check/, `/shop: ${cmd}`);
     for (const cmd of ['gh pr checkout 7 -R org/app', 'gh pr view 7 -R org/app', 'gh pr merge --help', 'gh pr merge -h', 'gh issue list -R org/app', 'gh api repos/org/app/pulls/7']) assert.equal(why(cmd), null, cmd);
   });
 
@@ -2316,24 +2316,24 @@ describe('steward limits', () => {
       'GIT_EDITOR=true git rebase --continue && git push --force-with-lease origin task', 'GIT_TERMINAL_PROMPT=0 git push -f origin task',
       'gh issue comment 7 -Racme/tool -b hi', 'gh run cancel 5 -Racme/tool', 'gh pr comment 7 -Racme/tool -b hi',
     ]) assert.equal(why(cmd, '/tool'), null, cmd);
-    assert.equal(why('git push origin task'), null, 'a plain push in Acme');
+    assert.equal(why('git push origin task'), null, 'a plain push in Shop');
   });
 
   test('-R, an inline GH_REPO or an inline GIT_DIR adds a repo and never drops the known folder', () => {
     for (const cmd of ['gh issue comment 7 -R acme/tool -b hi', 'GH_REPO=acme/tool gh issue comment 7 -b hi', 'gh workflow disable codeql.yml -R acme/tool', 'GIT_DIR=/tool/.git git push -f origin task', 'GIT_DIR=/tool/.git gh issue comment 7 -b hi'])
       assert.match(why(cmd) ?? 'allowed', LIMIT, cmd);
-    assert.match(why('cd $X && gh issue comment 7 -R acme/tool -b hi', '/tool') ?? 'allowed', TARGET, 'an unknown folder may be Acme, whatever repo is written out');
+    assert.match(why('cd $X && gh issue comment 7 -R acme/tool -b hi', '/tool') ?? 'allowed', TARGET, 'an unknown folder may be Shop, whatever repo is written out');
   });
 
   test('a folder the wall cannot read is refused as unknown, $PWD and $(pwd) too', () => {
     for (const cmd of ['cd "$(pwd)" && git push --force-with-lease origin feat', 'cd $PWD && git push -f origin feat', 'cd `pwd` && gh pr close 7 -R acme/tool', 'cd - && git push -f origin feat', 'popd; gh pr close 7 -R acme/tool'])
       assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
     assert.equal(why('cd $X && git push origin feat', '/tool'), null, 'a plain push is not limited');
-    for (const cmd of ['PWD=/acme; cd $PWD && git push -f origin task', 'export PWD=/acme; cd "${PWD}" && git push -f origin task', 'pwd() { echo /acme; }; cd "$(pwd)" && git push -f origin task', 'function pwd { echo /acme; }; cd `pwd` && git push -f origin task'])
+    for (const cmd of ['PWD=/shop; cd $PWD && git push -f origin task', 'export PWD=/shop; cd "${PWD}" && git push -f origin task', 'pwd() { echo /shop; }; cd "$(pwd)" && git push -f origin task', 'function pwd { echo /shop; }; cd `pwd` && git push -f origin task'])
       assert.ok(why(cmd, '/tool'), `a line that sets PWD or defines pwd makes the folder unknown: ${cmd}`);
     const unknown = why('cd $X && git push -f origin task', '/tool');
     assert.match(unknown, TARGET);
-    assert.doesNotMatch(unknown, /not allowed in Acme/);
+    assert.doesNotMatch(unknown, /not allowed in Shop/);
   });
 
   test('a line that reads more than 20 folders is refused as unknown with no git read of them, and each folder costs its git calls once', () => {
@@ -2366,7 +2366,7 @@ describe('steward limits', () => {
   });
 
   test('a configured + refspec, an unknown folder and a named repo from another folder are refused too', () => {
-    assert.match(why('git push origin', '/acme', deps({ configured: ['+refs/heads/task:refs/heads/task'] })), LIMIT);
+    assert.match(why('git push origin', '/shop', deps({ configured: ['+refs/heads/task:refs/heads/task'] })), LIMIT);
     assert.match(why('cd $X && git push -f origin task'), LIMIT);
     assert.match(why('gh pr comment 7 -R org/app -b x', '/tool'), LIMIT);
     assert.match(why('gh api repos/org/app/issues/7/comments -f body=x', '/tool'), LIMIT);
@@ -2400,8 +2400,8 @@ describe('steward limits', () => {
 
   test('post: true lets comments and reviews through, never merge, ready, reviewers or force push', () => {
     const d = deps({ post: true });
-    for (const cmd of ['gh pr comment 7 -R org/app -b x', 'gh pr review 7 -R org/app --comment -b x', 'gh api repos/org/app/pulls/7/comments/1/replies -f body=x']) assert.equal(why(cmd, '/acme', d), null, cmd);
-    for (const cmd of ['gh pr ready 7 -R org/app', 'gh pr merge 7 -R org/app', 'git push -f origin task', 'gh api repos/org/app/pulls/7/requested_reviewers -f reviewers[]=pat']) assert.match(why(cmd, '/acme', d), LIMIT, cmd);
+    for (const cmd of ['gh pr comment 7 -R org/app -b x', 'gh pr review 7 -R org/app --comment -b x', 'gh api repos/org/app/pulls/7/comments/1/replies -f body=x']) assert.equal(why(cmd, '/shop', d), null, cmd);
+    for (const cmd of ['gh pr ready 7 -R org/app', 'gh pr merge 7 -R org/app', 'git push -f origin task', 'gh api repos/org/app/pulls/7/requested_reviewers -f reviewers[]=pat']) assert.match(why(cmd, '/shop', d), LIMIT, cmd);
   });
 
   test('other projects are untouched', () => {
@@ -2414,9 +2414,9 @@ describe('steward limits', () => {
   });
 
   test('a gh api graphql mutation whose query file names a limited repo is refused', () => {
-    writeFileSync(join(tmp, 'names-acme.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "https://github.com/org/app/pull/7"}) { clientMutationId } }');
+    writeFileSync(join(tmp, 'names-shop.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "https://github.com/org/app/pull/7"}) { clientMutationId } }');
     writeFileSync(join(tmp, 'names-none.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "hi"}) { clientMutationId } }');
-    assert.match(why('gh api graphql -F query=@names-acme.graphql', tmp) ?? 'allowed', LIMIT);
+    assert.match(why('gh api graphql -F query=@names-shop.graphql', tmp) ?? 'allowed', LIMIT);
     assert.equal(why('gh api graphql -F query=@names-none.graphql', tmp), null);
   });
 
@@ -2450,7 +2450,7 @@ describe('steward limits', () => {
       assert.match(decide(cmd, '/tool', deps(), 4) ?? 'allowed', /more than three levels deep/, cmd);
     assert.equal(decide('echo hi', '/tool', deps(), 4), null);
     const q = (t) => `'${t.replace(/'/g, `'\\''`)}'`;
-    assert.match(why(`sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, '/acme') ?? 'allowed', /more than three levels deep/);
+    assert.match(why(`sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, '/shop') ?? 'allowed', /more than three levels deep/);
   });
 
   test('PowerShell: Set-Location -Path:(...) and Set-Item with the built path after -Value make the target unknown', () => {
@@ -2460,7 +2460,7 @@ describe('steward limits', () => {
 
   test('a push of a branch the wall cannot read is refused with that reason, not as a force push', () => {
     for (const cmd of ['git push origin "$(git branch --show-current)"', 'git push -u origin "$(git rev-parse --abbrev-ref HEAD)"'])
-      assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Acme/, cmd);
+      assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Shop/, cmd);
   });
 
   test('PowerShell and cmd env writes and folder changes the wall cannot read make the target unknown', () => {
@@ -2476,7 +2476,7 @@ describe('steward limits', () => {
   });
 
   test('PowerShell goes through the same wall', () => {
-    assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/acme', deps()), LIMIT);
+    assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/shop', deps()), LIMIT);
   });
 });
 
@@ -2535,12 +2535,12 @@ describe('pr-automerge', () => {
 });
 
 describe('the steward reply', () => {
-  const project = (over = {}) => ({ id: 'acme', name: 'Acme', checkouts: [], repos: ['org/app'], public: { branches: ['main'], remotes: [], notes: [] }, stewardLimits: { authors: ['Me'], post: false }, ...over });
+  const project = (over = {}) => ({ id: 'shop', name: 'Shop', checkouts: [], repos: ['org/app'], public: { branches: ['main'], remotes: [], notes: [] }, stewardLimits: { authors: ['Me'], post: false }, ...over });
   const deps = ({ author = () => 'me', registry = () => [project()] } = {}) => ({ originUrl: () => 'https://github.com/org/app.git', mainCheckout: () => null, defaultBranch: () => 'main', branch: () => 'task', branchExists: () => false, config: () => null, configAll: () => [], prCheck: () => ({ code: 0, out: '' }), registry, prAuthor: author });
   const PATH = 'repos/org/app/pulls/7/comments/99/replies';
   const BODY = 'Reviewed by Ayaan: fixed in 1a2b3c4, the migration now skips an index that already exists.';
   const reply = (body = BODY, path = PATH, flag = '-f') => `gh api ${path} ${flag} body='${body}'`;
-  const why = (cmd, d = deps(), shell) => decideRaw(shell === 'ps' ? fromPowerShell(cmd) : cmd, '/acme', d, 0, {}, cmd);
+  const why = (cmd, d = deps(), shell) => decideRaw(shell === 'ps' ? fromPowerShell(cmd) : cmd, '/shop', d, 0, {}, cmd);
   const refused = (cmd, d, shell) => assert.match(why(cmd, d, shell) ?? 'allowed', /limits its PR steward/, cmd);
 
   test('the exact reply on an owner PR is allowed, in Bash and PowerShell', () => {
@@ -2601,7 +2601,7 @@ describe('the steward reply', () => {
     for (const cmd of [
       `${reply()}; gh pr ready 7 -R org/app`,
       `${reply()} && echo done`,
-      `cd /acme && ${reply()}`,
+      `cd /shop && ${reply()}`,
       `GH_HOST=evil.example ${reply()}`,
       `B=x; ${reply()}`,
       `sh -c "${reply('Reviewed by Ayaan: x')}"`,

@@ -38,7 +38,7 @@ Phone screenshots at 375 and 390 are attached.
 `;
 const run = (name, status, conclusion, workflowName = '') => ({ __typename: 'CheckRun', name, workflowName, status, conclusion });
 const done = (name, conclusion = 'SUCCESS', wf) => run(name, 'COMPLETED', conclusion, wf);
-const ACME = [done('Analyze (python)', 'SUCCESS', 'CodeQL'), done('Analyze (javascript-typescript)', 'SUCCESS', 'CodeQL'), done('CodeQL', 'SUCCESS', '')];
+const ROLLUP = [done('Analyze (python)', 'SUCCESS', 'CodeQL'), done('Analyze (javascript-typescript)', 'SUCCESS', 'CodeQL'), done('CodeQL', 'SUCCESS', '')];
 const pr = (rollup) => ({ body: BODY, files: [{ path: 'app/page.tsx' }], statusCheckRollup: rollup });
 const line = (r) => r.lines.find((l) => l.name === 'required-checks');
 const stateOf = (entry, rollup) => requiredCheckStates(resolveRequiredChecks([entry]), rollup)[0].state;
@@ -61,7 +61,7 @@ describe('resolveRequiredChecks', () => {
 });
 
 describe('requiredCheckStates', () => {
-  test('none matched is missing', () => assert.equal(stateOf('backend-tests', ACME), 'missing'));
+  test('none matched is missing', () => assert.equal(stateOf('backend-tests', ROLLUP), 'missing'));
   test('an empty or absent rollup is missing', () => {
     assert.equal(stateOf('x', []), 'missing');
     assert.equal(stateOf('x', undefined), 'missing');
@@ -85,12 +85,12 @@ describe('requiredCheckStates', () => {
     assert.equal(stateOf('t', [{ context: 't', state: 'SUCCESS' }]), 'ok');
   });
   test('matches by check name, workflow name, or "workflow / name", case-insensitive', () => {
-    assert.equal(stateOf('ANALYZE (PYTHON)', ACME), 'ok');
-    assert.equal(stateOf('codeql', ACME), 'ok');
-    assert.equal(stateOf('codeql / analyze (python)', ACME), 'ok');
+    assert.equal(stateOf('ANALYZE (PYTHON)', ROLLUP), 'ok');
+    assert.equal(stateOf('codeql', ROLLUP), 'ok');
+    assert.equal(stateOf('codeql / analyze (python)', ROLLUP), 'ok');
     assert.equal(stateOf('Test Services / backend-tests', [done('backend-tests', 'SUCCESS', 'Test Services')]), 'ok');
     assert.equal(stateOf('Test Services', [done('backend-tests', 'FAILURE', 'Test Services')]), 'failed');
-    assert.equal(stateOf('python', ACME), 'missing', 'no substring match');
+    assert.equal(stateOf('python', ROLLUP), 'missing', 'no substring match');
   });
   test('a pending run of a workflow beats a finished one of the same name', () => {
     assert.equal(stateOf('CodeQL', [done('a', 'SUCCESS', 'CodeQL'), run('b', 'IN_PROGRESS', '', 'CodeQL')]), 'pending');
@@ -99,48 +99,48 @@ describe('requiredCheckStates', () => {
 
 describe('the required-checks line in evaluatePr', () => {
   test('no key or an empty list: n/a, and the other lines are unchanged', () => {
-    assert.equal(line(evaluatePr(pr(ACME))).status, 'n/a');
-    assert.match(line(evaluatePr(pr(ACME))).note, /no required checks named for this project in projects\.json/);
-    assert.equal(line(evaluatePr(pr(ACME), req([]))).status, 'n/a');
+    assert.equal(line(evaluatePr(pr(ROLLUP))).status, 'n/a');
+    assert.match(line(evaluatePr(pr(ROLLUP))).note, /no required checks named for this project in projects\.json/);
+    assert.equal(line(evaluatePr(pr(ROLLUP), req([]))).status, 'n/a');
     const names = (r) => r.lines.map((l) => `${l.name}:${l.status}`).filter((s) => !s.startsWith('required-checks'));
-    assert.deepEqual(names(evaluatePr(pr(ACME), req([]))), names(evaluatePr(pr(ACME))));
+    assert.deepEqual(names(evaluatePr(pr(ROLLUP), req([]))), names(evaluatePr(pr(ROLLUP))));
   });
   test('every entry ok: pass, with the names', () => {
-    const l = line(evaluatePr(pr(ACME), req(['CodeQL', 'Analyze (python)'])));
+    const l = line(evaluatePr(pr(ROLLUP), req(['CodeQL', 'Analyze (python)'])));
     assert.equal(l.status, 'pass');
     assert.match(l.note, /CodeQL, Analyze \(python\)/);
   });
   test('a waived entry that ran and passed says the waiver can go', () => {
-    const l = line(evaluatePr(pr(ACME), req([{ name: 'CodeQL', waived: 'was off' }])));
+    const l = line(evaluatePr(pr(ROLLUP), req([{ name: 'CodeQL', waived: 'was off' }])));
     assert.equal(l.status, 'pass');
     assert.match(l.note, /the waiver for CodeQL can go: it ran and passed/);
   });
   test('a missing non-waived entry is FAIL and names the entry', () => {
-    const l = line(evaluatePr(pr(ACME), req(['backend-tests'])));
+    const l = line(evaluatePr(pr(ROLLUP), req(['backend-tests'])));
     assert.equal(l.status, 'FAIL');
     assert.match(l.note, /required check "backend-tests" did not run/);
   });
   test('a skipped non-waived entry is FAIL', () => {
-    const l = line(evaluatePr(pr([...ACME, done('backend-tests', 'SKIPPED', 'Test Services')]), req(['backend-tests'])));
+    const l = line(evaluatePr(pr([...ROLLUP, done('backend-tests', 'SKIPPED', 'Test Services')]), req(['backend-tests'])));
     assert.equal(l.status, 'FAIL');
     assert.match(l.note, /"backend-tests" was skipped/);
   });
   test('a failed or pending non-waived entry is FAIL', () => {
-    assert.match(line(evaluatePr(pr([...ACME, done('t', 'FAILURE')]), req(['t']))).note, /"t" failed/);
-    assert.match(line(evaluatePr(pr([...ACME, run('t', 'IN_PROGRESS', '')]), req(['t']))).note, /"t" has not finished/);
+    assert.match(line(evaluatePr(pr([...ROLLUP, done('t', 'FAILURE')]), req(['t']))).note, /"t" failed/);
+    assert.match(line(evaluatePr(pr([...ROLLUP, run('t', 'IN_PROGRESS', '')]), req(['t']))).note, /"t" has not finished/);
   });
   test('every entry names its state when several are not ok', () => {
-    const l = line(evaluatePr(pr(ACME), req(['a', 'b'])));
+    const l = line(evaluatePr(pr(ROLLUP), req(['a', 'b'])));
     assert.match(l.note, /"a" did not run/);
     assert.match(l.note, /"b" did not run/);
   });
-  test('Acme: only CodeQL ran and "Test Services" is waived: FLAG with the reason', () => {
-    const l = line(evaluatePr(pr(ACME), req([{ name: 'Test Services', waived: 'Test Services CI is disabled' }])));
+  test('only CodeQL ran and "Test Services" is waived: FLAG with the reason', () => {
+    const l = line(evaluatePr(pr(ROLLUP), req([{ name: 'Test Services', waived: 'Test Services CI is disabled' }])));
     assert.equal(l.status, 'FLAG');
     assert.match(l.note, /"Test Services" did not run; waived: Test Services CI is disabled/);
   });
   test('a non-waived entry beside a waived one still fails', () => {
-    const l = line(evaluatePr(pr(ACME), req([{ name: 'Test Services', waived: 'off' }, 'backend-tests'])));
+    const l = line(evaluatePr(pr(ROLLUP), req([{ name: 'Test Services', waived: 'off' }, 'backend-tests'])));
     assert.equal(l.status, 'FAIL');
   });
   test('--allow-no-checks does not waive a required check', () => {
@@ -148,7 +148,7 @@ describe('the required-checks line in evaluatePr', () => {
     assert.equal(line(r).status, 'FAIL');
   });
   test('the checks line stays as it was', () => {
-    const r = evaluatePr(pr(ACME), req(['backend-tests']));
+    const r = evaluatePr(pr(ROLLUP), req(['backend-tests']));
     assert.equal(r.lines.find((l) => l.name === 'checks').status, 'pass');
   });
 });
@@ -157,21 +157,21 @@ describe('pr-check wiring', () => {
   const dir = mkdtempSync(join(tmpdir(), 'reqchecks-'));
   const registry = (project) => {
     const f = join(dir, `p${Math.random().toString(36).slice(2)}.json`);
-    writeFileSync(f, JSON.stringify({ projects: [{ id: 'acme', name: 'Acme', checkouts: [], repos: ['acme/app'], ...project }] }));
+    writeFileSync(f, JSON.stringify({ projects: [{ id: 'acme', name: 'Acme', checkouts: [], repos: ['acme-holdings/Acme-App'], ...project }] }));
     return f;
   };
-  const check = (reg, rollup = ACME) => {
+  const check = (reg, rollup = ROLLUP) => {
     const out = [];
     const errs = [];
-    const code = runPrCheck(['--registry', reg, '-R', 'acme/app', '534'], { fetchPr: () => pr(rollup), out: (l) => out.push(l), err: (l) => errs.push(l) });
+    const code = runPrCheck(['--registry', reg, '-R', 'acme-holdings/acme-app', '534'], { fetchPr: () => pr(rollup), out: (l) => out.push(l), err: (l) => errs.push(l) });
     return { code, text: out.join('\n'), errs: errs.join('\n') };
   };
   test('the repo match ignores case, and the project key reaches the line', () => {
-    assert.deepEqual(policyFor('acme/app', registry({ requiredChecks: ['x'] })).requiredChecks, [{ name: 'x', waived: null }]);
+    assert.deepEqual(policyFor('ACME-HOLDINGS/acme-app', registry({ requiredChecks: ['x'] })).requiredChecks, [{ name: 'x', waived: null }]);
   });
   test('no registry file is no policy; a registry that is not JSON stops pr-check', () => {
     const dir = mkdtempSync(join(tmpdir(), 'reg-'));
-    assert.deepEqual(policyFor('acme/app', join(dir, 'absent.json')).requiredChecks, []);
+    assert.deepEqual(policyFor('acme-holdings/acme-app', join(dir, 'absent.json')).requiredChecks, []);
     const broken = join(dir, 'projects.json');
     writeFileSync(broken, '{ "projects": [');
     const { code, text, errs } = check(broken);
@@ -179,7 +179,7 @@ describe('pr-check wiring', () => {
     assert.equal(text, '');
     assert.match(errs, /projects\.json can't be read/);
   });
-  test('waived "Test Services" on an Acme rollup: FLAG, and pr-check does not fail for it', () => {
+  test('waived "Test Services" on a CodeQL-only rollup: FLAG, and pr-check does not fail for it', () => {
     const { code, text } = check(registry({ requiredChecks: [{ name: 'Test Services', waived: 'CI disabled' }] }));
     assert.match(text, /required-checks[^\n]*FLAG/);
     assert.equal(code, 0);

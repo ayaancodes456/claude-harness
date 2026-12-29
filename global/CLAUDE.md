@@ -99,7 +99,7 @@
 - **Merges.** Owner: "build it, keep asking me for merges unless they're
   private." A merge needs the owner's yes. The PR steward never merges
   (cos skill, Merges).
-- **No reviewer without a yes.** No session adds Pat, or anyone, as a PR
+- **No reviewer without a yes.** No session adds anyone as a PR
   reviewer until the owner says yes in that session.
 - **GitHub: your own repo only.** `walls.mjs` allows pushes only to `origin`
   and `gh pr`/`gh repo` only with `-R <origin owner/repo>`. Never comment on
