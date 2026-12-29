@@ -18,6 +18,7 @@ const withoutPath = () => Object.fromEntries(Object.entries(process.env).filter(
 // A `python -m pytest` that fails each file in FAKE_FAIL, and each file in FAKE_FLAKY only on its first run.
 const FAKE_PYTHON = `#!/bin/sh
 status=0
+[ -z "$FAKE_NUL" ] || printf 'captured \\000 byte\\n'
 for a in "$@"; do
   case "$a" in *.py) ;; *) continue ;; esac
   echo "$a" >> "$FAKE_STATE/ran"
@@ -121,6 +122,11 @@ test('a rerun of a shard runs its files in the same order, and logs of two files
   const gold = run('gold', 'golden');
   assert.deepEqual(gold.ran, ['tests/test_gold.py']);
   assert.equal(gold.out, 'FAILED tests/test_gold.py::test_it - AssertionError\ngolden 4 passed\ngolden 2 skipped\n');
+  // A NUL byte in the captured output makes grep call the log binary and hide the FAILED line.
+  Object.assign(env, { FAKE_NUL: '1', FAKE_SUMMARY: '4 passed, 1 xfailed, 1 xpassed in 0.1s' });
+  assert.equal(run('nul', 'golden').out, 'FAILED tests/test_gold.py::test_it - AssertionError\ngolden 4 passed\ngolden 1 xfailed\ngolden 1 xpassed\n');
+  env.FAKE_FAIL = 'tests/test_03.py';
+  assert.deepEqual([...failedIds(run('nul-shards').out).keys()], ['tests/test_03.py::test_it']);
 });
 
 test('a new failure in a file of no known shard stays new', () => {
