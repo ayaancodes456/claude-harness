@@ -244,15 +244,17 @@ async function fullRun() {
   const head = git(dir, "rev-parse", "HEAD");
   rmSync(fullPassFile(head), { force: true });
   let failed = null;
+  let moved = false;
   // No queue timeout: this runs in the background, so it waits for its slot.
   await withSlot(async () => {
     // The wait can be long. Run nothing on a head or a tree that changed meanwhile.
-    if (uncommitted() || git(dir, "rev-parse", "HEAD") !== head) return;
+    if (uncommitted() || git(dir, "rev-parse", "HEAD") !== head) { moved = true; return; }
     for (const [name, run] of steps) {
       const r = await run();
       if (!r.ok) { failed = { name, out: r.out }; break; }
     }
   }, { name: `gate full ${dir}`, dir });
+  if (moved) refuse("HEAD or the tree changed during the queue wait, so nothing was run. Run it again.");
   if (failed) refuse(`"${failed.name}" failed in ${dir}. Fix it, commit, review the new commit, then run this again.\n\n${tail(failed.out)}`);
   const after = uncommitted();
   if (after || git(dir, "rev-parse", "HEAD") !== head) refuse(`HEAD or the tree changed during the run.\n${after}`);

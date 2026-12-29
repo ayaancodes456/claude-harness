@@ -1,6 +1,7 @@
 // A gate step with "full": true runs only in `qa-gate.mjs full`, and a PR goes ready only after a full pass on its head.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ after(() => {
 });
 
 const GATE = fileURLToPath(new URL('../gate/qa-gate.mjs', import.meta.url));
+const QUEUE = fileURLToPath(new URL('../gate/queue.mjs', import.meta.url));
 const UNTIL = fileURLToPath(new URL('../gate/until-ready.mjs', import.meta.url));
 const { decide, fromPowerShell, realDeps } = await import('../walls.mjs');
 const { runPrCheck } = await import('../cos-tools.mjs');
@@ -139,6 +141,30 @@ test('a dirty tree or a failing step records no pass, and a failed rerun removes
   writeFileSync(join(marks, 'fail'), '');
   assert.equal(full().status, 1);
   assert.ok(!passed(), 'the failed rerun removed the pass');
+});
+
+test('a tree that changes during the queue wait runs nothing and records no pass', async (t) => {
+  const { tmp, repo, marks, head } = project(t);
+  // One slot of its own, also when this file runs under `queue.mjs run`.
+  const env = { ...process.env, HARNESS_QUEUE_SLOTS: '1', HARNESS_QUEUE_DIR: join(tmp, 'queue') };
+  delete env.HARNESS_QUEUE_HELD;
+  const release = slashed(join(tmp, 'release'));
+  const hold = `console.log('held'); setInterval(() => require('fs').existsSync('${release}') && process.exit(0), 50)`;
+  const holder = spawn(process.execPath, [QUEUE, 'run', '--', process.execPath, '-e', hold], { env });
+  t.after(() => holder.kill());
+  await once(holder.stdout, 'data');
+  const waiter = spawn(process.execPath, [GATE, 'full'], { cwd: repo, env });
+  t.after(() => waiter.kill());
+  let stderr = '';
+  waiter.stderr.on('data', (chunk) => { stderr += chunk; });
+  while (!stderr.includes('queue:')) await once(waiter.stderr, 'data');
+  writeFileSync(join(repo, 'new.txt'), 'x');
+  writeFileSync(release, '');
+  const [status] = await once(waiter, 'close');
+  assert.equal(status, 1, stderr);
+  assert.match(stderr, /changed during the queue wait/);
+  assert.ok(!existsSync(join(marks, 'fast')), 'no step ran');
+  assert.ok(!existsSync(join(records, head())));
 });
 
 test('a PR opens as a draft', (t) => {
