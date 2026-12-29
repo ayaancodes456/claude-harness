@@ -41,6 +41,8 @@ It prints the checks you must pass and the project's rules. Follow those
 rules for the whole task. If it says the project has no gate, do "No gate
 yet" first.
 If the gate has a `prepare` command, `on` starts it in the background.
+A step with `"full": true` is slow. The early tries run the fast checks only,
+and `on` names the steps they skip. See "Full steps" below.
 
 ## 3. Work
 
@@ -96,6 +98,11 @@ wrote the PR body or the comment: the repo owner, or a login in the project's
 
 The Stop hook runs the project's checks. It can take a few minutes.
 
+- **Full steps:** in a project with full steps, open the PR with `--draft`.
+  After the last commit and review, run the full run in the background, in the
+  worktree: `node ~/Projects/claude-harness/gate/qa-gate.mjs full`. Put its
+  pass lines and commit sha in the PR body. `gh pr ready` and `pr-check` fail
+  until the head commit has a full pass, so a new commit needs a new full run.
 - **It fails:** don't edit the check scripts or tests, skip a test or loosen
   a pass rule to get through.
 - **It passes:** get an independent scope review of the work (the
@@ -135,7 +142,8 @@ project, so the owner approves it once:
 1. Read `package.json` scripts, CLAUDE.md and any test or QA scripts.
 2. Draft the file:
    - `steps`: the project's own checks in order, cheapest first (tests,
-     lint, typecheck, build). Use only commands that exist.
+     lint, typecheck, build). Use only commands that exist. Add `"full": true`
+     to a step that is too slow for every stop.
    - `serve` and `qa` (optional): for a web app with a page-check script,
      a command that serves the build on `{port}` and one that checks `{url}`.
    - `local`: untracked files a worktree needs (`.env.local`, data folders).
