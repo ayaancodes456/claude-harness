@@ -50,12 +50,14 @@ import { loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
 import { posixShell } from "../run.mjs";
 
+const FULL = process.argv[2] === "full";
+const AGAIN = FULL ? "Run the command again." : "End your turn again and the gate reruns.";
+
 process.on("uncaughtException", (e) => {
-  writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause, then end your turn again.\n${e?.stack || e}\n`);
+  writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause. ${AGAIN}\n${e?.stack || e}\n`);
   process.exit(2);
 });
 
-const FULL = process.argv[2] === "full";
 const input = FULL ? {} : JSON.parse(readFileSync(0, "utf8") || "{}");
 const here = FULL ? process.cwd() : input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
@@ -88,7 +90,7 @@ process.on("exit", () => {
 });
 // Exit 1 would let the stop pass; exit 2 blocks it.
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => {
-  writeSync(2, `Gate: stopped by ${sig} before a verdict. The gate has not passed and no try was used. End your turn again and the gate reruns.\n`);
+  writeSync(2, `Gate: stopped by ${sig} before a verdict. The gate has not passed and no try was used. ${AGAIN}\n`);
   process.exit(2);
 });
 
@@ -234,24 +236,22 @@ async function fullRun() {
     writeSync(2, `Gate, full run: ${why}\nNo pass was recorded.\n`);
     process.exit(1);
   };
+  if (!config.steps?.some((s) => s.full)) refuse(`${gate.file} has no step with "full": true, so there is no full pass to record.`);
+  if (!gate.fromHarness && loadGate(dir, { skipOwn: true })?.config.steps?.some((s) => s.full)) refuse(`${gate.file} replaces the harness gate, which has full steps. Remove it from this checkout.`);
   const uncommitted = () => git(dir, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).claude/loop", ":(exclude).claude/security-audit");
   const before = uncommitted();
-  if (before) refuse(`commit first. These files are not committed:\n${before}`);
+  if (before) refuse(`commit or move these files first:\n${before}`);
   const head = git(dir, "rev-parse", "HEAD");
   rmSync(fullPassFile(head), { force: true });
   let failed = null;
-  try {
-    await withSlot(async () => {
-      for (const [name, run] of steps) {
-        const r = await run();
-        if (!r.ok) { failed = { name, out: r.out }; break; }
-      }
-    }, { name: `gate full ${dir}`, dir, timeoutMs: 8 * 60_000 });
-  } catch (e) {
-    if (!(e instanceof QueueTimeout)) throw e;
-    refuse("other sessions held every test slot for 8 minutes, so nothing was run. Run it again.");
-  }
-  if (failed) refuse(`"${failed.name}" failed in ${dir}.\n\n${tail(failed.out)}`);
+  // No queue timeout: this runs in the background, so it waits for its slot.
+  await withSlot(async () => {
+    for (const [name, run] of steps) {
+      const r = await run();
+      if (!r.ok) { failed = { name, out: r.out }; break; }
+    }
+  }, { name: `gate full ${dir}`, dir });
+  if (failed) refuse(`"${failed.name}" failed in ${dir}. Fix it, commit, review the new commit, then run this again.\n\n${tail(failed.out)}`);
   const after = uncommitted();
   if (after || git(dir, "rev-parse", "HEAD") !== head) refuse(`HEAD or the tree changed during the run.\n${after}`);
   const names = steps.map(([n]) => n);
