@@ -1136,7 +1136,8 @@ const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_au
 // way the wall can't read: `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell
 // env: path built at run time.
 const TARGET_WORD = /(?<![\w${%])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
-// A file path or file name such as scripts/gh_release.sh: no command sets a variable by it. `call` runs its file in cmd.
+// A file path or file name, as scripts/gh_release.sh: no command sets a variable by it. The file of a cmd `call` is read
+// as a word: a batch file that `call` runs can set variables.
 const PATH_WORD = /^(?:[a-z]:)?[\w.~-]*(?:[\\/][\w.~-]*)+$|^[\w-]+(?:\.[\w-]+)+$/i;
 // The ones that also change the git config a push reads.
 const CONFIG_NAME = /^(home|userprofile|xdg_config_home|git_dir|git_common_dir|git_config\w*)$/i;
