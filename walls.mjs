@@ -1063,13 +1063,16 @@ const gitOnce = (deps, read, folder) => {
 const MAX_FOLDERS = 20;
 
 // PowerShell and cmd ways to set an env variable: env:, SetEnvironmentVariable, a member name or a Set-Item or New-Item
-// path built at run time, and cmd `set /p`.
-const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|si|new-item|ni)\s+(-(literal)?path:?\s*)?[($]|\bset\s+\/p\b/i;
+// with a word built at run time (its path may be one), and cmd `set /p`.
+const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|si|new-item|ni)\b[^;&|\n]*\s[($]|\bset\s+\/p\b/i;
 
 // Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
 const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
 // GH_* and GIT_* names that change no folder, repo, remote or config: editors, pagers, prompts, tracing and authors.
 const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_autoedit|trace\w*|author_\w+|committer_\w+)|gh_(pager|prompt_disabled|no_update_notifier|debug|force_tty|spinner_disabled))$/i;
+// A word that names a target variable outside `$NAME` and `${NAME}`. The command may set it in a way the wall can't read:
+// `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell env: path built at run time.
+const TARGET_WORD = /(?<![\w${])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
 // The ones that also change the git config a push reads.
 const CONFIG_NAME = /^(home|userprofile|xdg_config_home|git_dir|git_common_dir|git_config\w*)$/i;
 // Git config keys that change where a push goes or what it overwrites.
@@ -1089,10 +1092,13 @@ function noteHidden(name, args, env) {
   // A shell first runs the file that BASH_ENV, ENV, --rcfile or --init-file names.
   const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name) || (SHELLS.has(n) && args.some((a) => /^--(rcfile|init-file)$/.test(a)));
   const set = [...Object.keys(env), ...assigned, ...expanded].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^(env:|bash_env$|env$)|[$`{]/i.test(k));
-  const why = runs ? `\`${name}\` runs or reads text` : set === undefined ? null : `it sets ${set}`;
+  // git and gh set no variable of the line, and their words are messages and bodies.
+  const word = ['unset', 'git', 'gh'].includes(n) ? undefined : [name, ...args].flatMap((a) => [...a.matchAll(TARGET_WORD)].map((m) => m[1])).find((k) => !QUIET_NAME.test(k));
+  const key = set ?? word;
+  const why = runs ? `\`${name}\` runs or reads text` : set !== undefined ? `it sets ${set}` : word !== undefined ? `a word names ${word.toUpperCase()}` : null;
   if (!why) return;
   lineBlind ??= why;
-  if (runs || !TARGET_NAME.test(set) || CONFIG_NAME.test(set)) lineConfig ??= why;
+  if (runs || !TARGET_NAME.test(key) || CONFIG_NAME.test(key)) lineConfig ??= why;
 }
 
 const flatPath = (s) => s.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^([a-z]:|\/[a-z](?=\/))/, '').replace(/\/$/, '');
@@ -1110,11 +1116,11 @@ function projectNames(p, deps) {
 
 /**
  * The limited project that a limited action may act on, or null. One rule, which only refuses more. The action may act on
- * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) a repo the command names
- * (`named`: -R, --repo, GH_REPO, a URL or an API path, as the parser reads them) is one of its repos, or any word on the
- * line, raw or as the shell gives it, inside quotes too, names one: its repo on any host, in any case, or its folder; or
- * (3) the line can change the target in a way the wall can't read: `blind` says how for this command, lineBlind for an
- * earlier one. A limited project that lists no repos may own any named repo but the origin of `dir`.
+ * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) any word on the line, raw
+ * or as the shell gives it, inside quotes too, names one: its repo on any host, in any case, or its folder (-R, --repo,
+ * GH_REPO, a URL and an API path are words on the line too); or (3) the line can change the target in a way the wall
+ * can't read: `blind` says how for this command, lineBlind for an earlier one. A limited project that lists no repos may
+ * own any repo in `named` (the repos the parser read) but the origin of `dir`.
  */
 function stewardTarget(dir, deps, blind = null, named = []) {
   let projects;
@@ -1128,13 +1134,17 @@ function stewardTarget(dir, deps, blind = null, named = []) {
   const folders = [...new Set([...lineFolders, dir])];
   const paths = folders.filter((f) => f !== null);
   const many = paths.length > MAX_FOLDERS;
-  const known = many ? [] : paths.map((f) => ({ dirs: [f, gitOnce(deps, 'mainCheckout', f)].filter(Boolean), origin: repoOf(gitOnce(deps, 'originUrl', f)) }));
+  const known = [];
+  for (const f of many ? [] : paths) {
+    if (Date.now() > lineDeadline) break;
+    known.push({ dirs: [f, gitOnce(deps, 'mainCheckout', f)].filter(Boolean), origin: repoOf(gitOnce(deps, 'originUrl', f)) });
+  }
+  const late = !many && known.length < paths.length;
   const text = lineTexts.join('\n');
   const texts = [text, unescaped(text)].flatMap((t) => [flatText(t, '/'), flatText(t, '')]);
   const names = limited.map((p) => ({ p, ...projectNames(p, deps) }));
   const hit = names
     .filter(({ p, repos, folders: forms }) =>
-      named.some((r) => repos.includes(r)) ||
       known.some((f) => repos.includes(f.origin) || f.dirs.some((d) => projectForFolder([{ checkouts: p.checkouts ?? [] }], d))) ||
       // A repo word may be glued to a short flag: `-Rorg/app`, `-dRorg/app`.
       texts.some((t) => repos.some((r) => new RegExp(`(?:(?<![\\w.-])|(?<=(?:^|[^\\w.-])-[a-z]+))${reText(r)}(?![\\w-])`).test(t)) || forms.some((f) => new RegExp(`${reText(f)}(?![\\w.-])`).test(t))),
@@ -1144,7 +1154,8 @@ function stewardTarget(dir, deps, blind = null, named = []) {
     ? null
     : (blind ??
       lineBlind ??
-      (many ? `the line enters more than ${MAX_FOLDERS} folders` : null) ??
+      (many ? `the line reads more than ${MAX_FOLDERS} folders, the start folder included` : null) ??
+      (late ? 'the line is too slow to check' : null) ??
       (folders.includes(null) ? 'a folder named by a variable, a command or `cd -`' : null) ??
       (ENV_WRITE.test(text) ? 'a PowerShell or cmd env write' : null) ??
       (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null) ??
@@ -2160,10 +2171,15 @@ function assignsNameOf(word, command) {
   return options.some((o) => isVercelBin(o) || isGitBin(o));
 }
 
-// The most git, gh and vercel commands the wall reads for one line, scripts and nested texts included. A git push check
-// costs about five git calls (350 ms on Windows), and a hook killed at its 45 s timeout lets the line run.
+// A hook killed at its 45 s timeout lets the line run, so the wall bounds the work for one line. It reads at most 20 git,
+// gh and vercel commands, scripts and nested texts included: a git push check costs about five git calls (350 ms on
+// Windows). After 15 s it reads no more folders, git or gh commands and refuses the line. One git read can take 5 s, so
+// one command's checks can still take about 25 s after that.
 const MAX_TOOL_COMMANDS = 20;
+const LINE_MS = 15_000;
 let lineToolCommands = 0;
+let lineDeadline = 0;
+const TOO_SLOW = `this line is too long or too slow to check: the wall reads at most ${MAX_TOOL_COMMANDS} git, gh or vercel commands, scripts included, and stops after ${LINE_MS / 1000} s, because a hook that runs out of time lets the line run. Split it into shorter lines.`;
 
 /**
  * @param {string} command the Bash command
@@ -2172,8 +2188,10 @@ let lineToolCommands = 0;
  * @returns {string | null} why it is blocked, or null to let it run
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
-  // The wall reads three levels of eval, sh -c and wrappers. A deeper text that may call gh, git or vercel is refused.
-  if (depth > 3) return /\b(gh|git|vercel|vc)\b/i.test(command) ? 'this command nests eval, sh -c or wrappers more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
+  // The wall reads three levels of eval, sh -c, wrappers, scripts and git aliases. A deeper text is refused when it may
+  // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, or it builds a word from
+  // a variable or a command.
+  if (depth > 3) return /\b(gh|git|vercel|vc)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -2191,6 +2209,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineConfig = null;
     lineGit = new Map();
     lineToolCommands = 0;
+    lineDeadline = Date.now() + LINE_MS;
   }
   lineTexts.push(command);
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
@@ -2240,13 +2259,16 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       const nested = decide(words.slice(1).map(shQuote).join(' '), here, deps, depth + 1, env);
       if (nested) return nested;
     }
+    // A command substitution stays one word with spaces and parses the same at each level, so the depth bounds this.
+    // A command name with a space is no gh, git or vercel.
     if (/\s/.test(words[0]) && depth < 3) {
       const nested = decide(words.join(' '), here, deps, depth + 1, env);
       if (nested) return nested;
       if (/\s/.test(commandName(words[0]))) continue;
     }
     const name = commandName(words[0]);
-    if (/^(git|gh|vercel|vc)$/i.test(name) && ++lineToolCommands > MAX_TOOL_COMMANDS) return `this line is too long to check: it runs more than ${MAX_TOOL_COMMANDS} git, gh or vercel commands, scripts included, and a hook that runs out of time lets the line run. Split it into shorter lines.`;
+    // Vercel lookups keep their own 30 s budget (vercelDeadline).
+    if (/^(git|gh|vercel|vc)$/i.test(name) && (++lineToolCommands > MAX_TOOL_COMMANDS || (/^(git|gh)$/i.test(name) && Date.now() > lineDeadline))) return TOO_SLOW;
     const args = words.slice(1);
     if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
@@ -2258,25 +2280,23 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (name === 'cd' || name === 'pushd' || PS_CD.has(name.toLowerCase())) {
       const target = args.map((a) => a.replace(/^-(literal)?path:/i, '')).find((a) => !a.startsWith('-') || a === '-');
-      const t = target === '-' ? '$OLDPWD' : target === undefined && PS_CD.has(name.toLowerCase()) ? '$INPUT' : hostPath(target ?? '~');
+      const t = target === '-' ? '$OLDPWD' : !target && PS_CD.has(name.toLowerCase()) ? '$INPUT' : hostPath(target ?? '~');
       // A folder named by a variable, a command, a PowerShell pipe (`gc f | sl`), cmd %X% or xargs {} can't be known here;
       // checks that need it are skipped.
-      dir = dir === null || /[$`]|^\(|%\w+%|\{\}/.test(t) ? null : resolve(dir, t);
+      dir = dir === null || /[$`]|%\w+%|\{\}/.test(t) ? null : resolve(dir, t);
       lineFolders.push(dir);
       continue;
     }
-    if (depth < 3) {
-      for (const run of scriptRuns(words[0], name, args, here)) {
-        if (--scriptBudget < 0) {
-          // Out of budget: only a script that mentions vercel is worth refusing.
-          if (/\b(vercel|vc)\b/i.test(run.text)) return 'this command runs too many nested scripts to check; run the vercel command directly so it can be read.';
-          continue;
-        }
-        scriptLevel++;
-        const inner = decide(run.text, run.dir, deps, depth + 1, env);
-        scriptLevel--;
-        if (inner) return inner;
+    for (const run of scriptRuns(words[0], name, args, here)) {
+      if (--scriptBudget < 0) {
+        // Out of budget: only a script that mentions vercel is worth refusing.
+        if (/\b(vercel|vc)\b/i.test(run.text)) return 'this command runs too many nested scripts to check; run the vercel command directly so it can be read.';
+        continue;
       }
+      scriptLevel++;
+      const inner = decide(run.text, run.dir, deps, depth + 1, env);
+      scriptLevel--;
+      if (inner) return inner;
     }
     if (name === 'eval') {
       const inner = decide(args.join(' '), dir, deps, depth + 1, env);
@@ -2358,7 +2378,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (vercelArgs) {
       // A `.vercel` removed earlier on the same line is gone by the time vercel runs.
-      if (['-r', '--recursive'].some((f) => args.includes(f)) && VERCEL_RUNNERS.has(name) && depth < 3) vdir = null;
+      if (['-r', '--recursive'].some((f) => args.includes(f)) && VERCEL_RUNNERS.has(name)) vdir = null;
       const sp = parseVercel(vercelArgs);
       const spFirst = sp.positionals[0];
       const spSub = VERCEL_ALIAS[spFirst] ?? spFirst;
@@ -2370,7 +2390,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       // `vercel env run -- <command>` runs the command: check it too.
       const parsed = parseVercel(vercelArgs);
       const dashes = vercelArgs.indexOf('--');
-      if (dashes >= 0 && parsed.positionals[0] === 'env' && parsed.positionals[1] === 'run' && depth < 3) {
+      if (dashes >= 0 && parsed.positionals[0] === 'env' && parsed.positionals[1] === 'run') {
         const inner = decide(vercelArgs.slice(dashes + 1).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), vdir, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -2385,7 +2405,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     const alias = expandAlias(args, here ?? cwd, deps);
     if (alias.refuse) return alias.refuse;
     if (alias.shell !== undefined) {
-      const nested = depth < 3 ? decide(alias.shell, here, deps, depth + 1, env) : 'these git aliases nest too deep for the wall to read. Run the git command they stand for.';
+      const nested = decide(alias.shell, here, deps, depth + 1, env);
       if (nested) return nested;
       continue;
     }

@@ -1293,7 +1293,7 @@ describe('git push to a public branch', () => {
     writeFileSync(join(tmp, 'many.sh'), many(11));
     assert.equal(run(`${many(18)}; echo x; ls; gh --version; vercel --version`), null);
     for (const cmd of [many(21), many(21, 'GH --version'), `${many(20)}; gh pr ready 2 -R acme/live`, `bash -c "${many(11)}"; ${many(10)}`, `bash ${join(tmp, 'many.sh')}; ${many(10)}`])
-      assert.match(run(cmd) ?? 'allowed', /too long to check/, cmd.slice(-60));
+      assert.match(run(cmd) ?? 'allowed', /too long or too slow to check/, cmd.slice(-60));
   });
 
   test('a line at the command cap is checked before the 45 s hook timeout', () => {
@@ -1322,7 +1322,7 @@ describe('git push to a public branch', () => {
     checkout('feature');
     refused("git -c alias.p='!git push origin' p HEAD:main");
     runs("git -c alias.p='!git push origin' p HEAD:feature");
-    assert.match(run('git config alias.a1 "!git a2" && git config alias.a2 "!git a3" && git config alias.a3 "!git a4" && git config alias.a4 "!git push origin" && git a1 main') ?? '', /nest too deep/);
+    assert.match(run('git config alias.a1 "!git a2" && git config alias.a2 "!git a3" && git config alias.a3 "!git a4" && git config alias.a4 "!git push origin" && git a1 main') ?? '', /more than three levels deep/);
   });
   test('push.default and configured refspecs that reach the public branch are refused', () => {
     checkout('feature');
@@ -2210,6 +2210,17 @@ describe('steward limits', () => {
       ["/tool", "gh workflow run ci.yml -Rorg/app", "steward"],
       ["/tool", "gh workflow disable codeql.yml -R org/$''app", "steward"],
       ["/tool", "gh run cancel 5 -R org/$''app", "steward"],
+      // Refused at 2d174ca, allowed at 237882c and c8d6b3f (round-5 thermos finding 1).
+      ["/tool", "declare -n r=GH_REPO; export r=$(cat f); gh issue comment 7 -b hi", "steward"],
+      ["/tool", "declare -n r=GIT_DIR; export r=$(cat f); git push -f origin task", "steward"],
+      ["/tool", "set -a; for GH_REPO in $(cat f); do gh issue comment 7 -b hi; done", "steward"],
+      ["/tool", "trap 'export GH_REPO=$(cat f)' DEBUG; gh issue comment 7 -b hi", "steward"],
+      ["/tool", "Set-Content ('en'+'v:GH_REPO') (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
+      ["/tool", "Set-Item -Value (gc f) -Path ('en'+'v:GH_REPO'); gh issue comment 7 -b hi", "steward", 'ps'],
+      ["/tool", "Set-Item \"en$('v'):GH_REPO\" (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
+      ["/tool", "$e=[Environment]; $e::('Set'+'EnvironmentVariable')('GH_REPO', (gc f)); gh issue comment 7 -b hi", "steward", 'ps'],
+      ["/tool", "&('Set-'+'Item') ('en'+'v:GH_REPO') (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
+      ["/tool", "cmd /c \"for /f %i in (f) do set GH_REPO=%i&& gh issue comment 7 -b hi\"", "steward"],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
@@ -2311,7 +2322,7 @@ describe('steward limits', () => {
     assert.doesNotMatch(unknown, /not allowed in Aker/);
   });
 
-  test('a line that enters more than 20 folders is refused as unknown, and each folder costs its git calls once', () => {
+  test('a line that reads more than 20 folders is refused as unknown with no git read of them, and each folder costs its git calls once', () => {
     const cds = (n) => Array.from({ length: n }, (_, i) => `cd /t${i}`).join('; ');
     assert.match(why(`${cds(21)}; gh pr ready 2 -R acme/tool`, '/tool') ?? 'allowed', /cannot tell the target.*more than 20 folders/);
     const calls = [];
@@ -2319,6 +2330,25 @@ describe('steward limits', () => {
     const counted = { ...base, originUrl: (dir) => (calls.push(`origin ${dir}`), base.originUrl(dir)), mainCheckout: (dir) => (calls.push(`main ${dir}`), null) };
     assert.equal(why(`${cds(18)}; cd /tool; gh pr ready 2 -R acme/tool; gh pr comment 2 -R acme/tool -b hi`, '/tool', counted), null);
     for (let i = 0; i < 18; i++) assert.equal(calls.filter((c) => c.endsWith(`t${i}`)).length, 2, `t${i}`);
+    calls.length = 0;
+    assert.match(why(`${cds(25)}; gh pr ready 2 -R acme/tool`, '/tool', counted) ?? 'allowed', /more than 20 folders/);
+    assert.deepEqual(calls.filter((c) => /t\d+$/.test(c)), []);
+  });
+
+  test('the wall stops reading folders after 15 s and refuses the line as too slow to check', () => {
+    const real = Date.now;
+    let now = real();
+    Date.now = () => now;
+    try {
+      // Each folder read takes 2 s of a fake clock: 3 folders fit in 15 s, 11 do not.
+      const slow = { ...deps(), originUrl: (dir) => ((now += 2000), deps().originUrl(dir)) };
+      const cds = (n) => Array.from({ length: n }, (_, i) => `cd /t${i}`).join('; ');
+      assert.equal(why(`${cds(2)}; gh issue comment 7 -b hi -R acme/tool`, '/tool', slow), null);
+      assert.match(why(`${cds(10)}; gh issue comment 7 -b hi -R acme/tool`, '/tool', slow) ?? 'allowed', /cannot tell the target \(the line is too slow to check\)/);
+      assert.match(why(`gh issue comment 7 -b hi -R acme/tool; ${cds(10)}; gh issue comment 7 -b hi -R acme/tool; gh pr view 2`, '/tool', slow) ?? 'allowed', /too slow to check/);
+    } finally {
+      Date.now = real;
+    }
   });
 
   test('a configured + refspec, an unknown folder and a named repo from another folder are refused too', () => {
@@ -2391,9 +2421,21 @@ describe('steward limits', () => {
       assert.equal(why(cmd, '/tool'), null, cmd);
   });
 
-  test('the depth rule reads gh, git and vercel in any case', () => {
+  test('a text deeper than three levels is refused when it names gh, git or vercel in any form or builds a word', () => {
     for (const cmd of ['eval eval eval eval GH pr merge 7 -R org/app --squash', 'eval eval eval eval Git push -f origin task', 'eval eval eval eval VERCEL deploy --prod'])
       assert.match(why(cmd, '/tool') ?? 'allowed', /more than three levels deep/, cmd);
+    for (const cmd of ["g''h pr merge 7 -R org/app --squash", 'g\\h pr merge 7 -R org/app --squash', '"G"H pr merge 7 -R org/app --squash', '$G pr merge 7 -R org/app --squash', '`echo g`h pr merge 7', '%G% pr merge 7'])
+      assert.match(decide(cmd, '/tool', deps(), 4) ?? 'allowed', /more than three levels deep/, cmd);
+    assert.equal(decide('npm test', '/tool', deps(), 4), null);
+    // A script or a git alias at depth 3 is read at depth 4, not skipped.
+    const script = join(tmp, 'deep-merge.sh');
+    writeFileSync(script, 'gh pr merge 7 -R org/app --squash\n');
+    assert.match(why(`eval eval eval bash ${script}`, '/tool') ?? 'allowed', /more than three levels deep/);
+  });
+
+  test('PowerShell: Set-Location -Path:(...) and Set-Item with the built path after -Value make the target unknown', () => {
+    for (const cmd of ['Set-Location -Path:(gc f); git push -f origin task', "Set-Item -Value (gc f) -Path ('en'+'v:'+$n); gh issue comment 7 -b hi", "New-Item -Value (gc f) ('en'+'v:'+$n); gh issue comment 7 -b hi"])
+      assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', TARGET, cmd);
   });
 
   test('a push of a branch the wall cannot read is refused with that reason, not as a force push', () => {
