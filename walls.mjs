@@ -252,7 +252,7 @@ export function splitCommands(src, inputs = null) {
   return cmds;
 }
 
-const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/;
 // Prefix commands that run the rest of the line, with the options of theirs that take a value.
 const WRAPPERS = {
   command: [],
@@ -296,8 +296,10 @@ function unwrap(words) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
-    if (ENV_ASSIGN.test(w)) {
-      env[w.slice(0, w.indexOf('='))] = w.slice(w.indexOf('=') + 1);
+    const assign = w.match(ENV_ASSIGN);
+    if (assign) {
+      // `NAME+=x` adds to a value the wall can't read.
+      env[assign[1]] = `${assign[2] ? `$${assign[1]}` : ''}${w.slice(assign[0].length)}`;
       i++;
       continue;
     }
@@ -1060,12 +1062,12 @@ const gitOnce = (deps, read, folder) => {
 // the command run.
 const MAX_FOLDERS = 20;
 
-// Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
-const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
 // PowerShell and cmd ways to set an env variable: env:, SetEnvironmentVariable, a member name or a Set-Item or New-Item
 // path built at run time, and cmd `set /p`.
 const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|si|new-item|ni)\s+(-(literal)?path:?\s*)?[($]|\bset\s+\/p\b/i;
 
+// Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
+const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
 // GH_* and GIT_* names that change no folder, repo, remote or config: editors, pagers, prompts, tracing and authors.
 const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_autoedit|trace\w*|author_\w+|committer_\w+)|gh_(pager|prompt_disabled|no_update_notifier|debug|force_tty|spinner_disabled))$/i;
 // The ones that also change the git config a push reads.
@@ -1081,9 +1083,12 @@ const UNREAD = /[$`]|\{[^{}\s]*(,|\.\.)[^{}\s]*\}/;
 /** Notes a command that can change the folder, repo or git config of later commands in a way the wall can't read. */
 function noteHidden(name, args, env) {
   const n = name.toLowerCase();
-  const assigned = SETS_VAR.has(n) ? args.filter((a) => !a.startsWith('-')).map((a) => a.split('=')[0]) : n === ':' ? [args.join('').match(/^\$([\w:]+)=/)?.[1] ?? ''] : [];
-  const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name);
-  const set = [...Object.keys(env), ...assigned].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^env:|[$`]/i.test(k));
+  const assigned = SETS_VAR.has(n) ? args.filter((a) => !a.startsWith('-')).map((a) => a.split(/\+?=/)[0]) : n === ':' ? [args.join('').match(/^\$([\w:]+)=/)?.[1] ?? ''] : [];
+  // `${NAME:=value}` sets NAME in any command.
+  const expanded = args.flatMap((a) => [...a.matchAll(/\$\{(\w+):?=/g)].map((m) => m[1]));
+  // A shell first runs the file that BASH_ENV, ENV, --rcfile or --init-file names.
+  const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name) || (SHELLS.has(n) && args.some((a) => /^--(rcfile|init-file)$/.test(a)));
+  const set = [...Object.keys(env), ...assigned, ...expanded].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^(env:|bash_env$|env$)|[$`{]/i.test(k));
   const why = runs ? `\`${name}\` runs or reads text` : set === undefined ? null : `it sets ${set}`;
   if (!why) return;
   lineBlind ??= why;
@@ -1272,13 +1277,17 @@ const REPO_FREE = new Set(['create', 'new', 'list', 'ls', 'clone', 'fork', 'giti
 const MERGE_VALUE = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo']);
 const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
 const TEXT_VALUE = new Set(['-b', '--body', '-t', '--title', '--subject', '-c', '--comment', '-F', '--body-file']);
-/** The arguments that can select a PR, issue or repo, read as gh reads flags: not a body, title, subject or comment. */
-function selectors(args) {
+/**
+ * The arguments that can select a PR, issue or repo, read as gh reads flags: not a body, title, subject or comment. In
+ * `gh pr review` (`review`), -c and --comment take no value.
+ */
+function selectors(args, review) {
+  const text = (f) => TEXT_VALUE.has(f) && !(review && (f === '-c' || f === '--comment'));
   const out = [];
   for (let j = 0; j < args.length; j++) {
     const a = args[j];
-    if (TEXT_VALUE.has(a)) j++;
-    else if (!TEXT_VALUE.has(a.split('=')[0]) && !TEXT_VALUE.has(a.slice(0, 2))) out.push(a);
+    if (text(a)) j++;
+    else if (!text(a.split('=')[0]) && !text(a.slice(0, 2))) out.push(a);
   }
   return out;
 }
@@ -1341,17 +1350,18 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   // must be the origin, since an option value (`--source x/y`) can name a repo too.
   const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, rest);
+  const picks = selectors(rest, group === 'pr' && sub === 'review');
   if (act) {
     const repos = [flagged, env.GH_REPO].filter((r) => r != null);
-    const unread = [...repos, ...selectors(rest)].some((w) => UNREAD.test(w)) ? 'a repo, PR or issue named by a variable or a brace' : repos.some((r) => !repoOf(r)) ? 'a repo name the wall cannot read' : null;
-    const namedRepos = [...repos, ...selectors(rest).filter((w) => /github\.com[:/]/i.test(w))].map(repoOf).filter(Boolean);
+    const unread = [...repos, ...picks].some((w) => UNREAD.test(w)) ? 'a repo, PR or issue named by a variable or a brace' : repos.some((r) => !repoOf(r)) ? 'a repo name the wall cannot read' : null;
+    const namedRepos = [...repos, ...picks.filter((w) => /github\.com[:/]/i.test(w))].map(repoOf).filter(Boolean);
     const project = stewardTarget(cwd, deps, act.blind ?? unread, namedRepos);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
-  const url = selectors(rest).map((a) => a.match(PR_URL)).find(Boolean);
+  const url = picks.map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.
   const origin = cwd === null ? repoOf(named) : repoOf(deps.originUrl(cwd));
@@ -1613,13 +1623,14 @@ function parseGhApi(args) {
     if (key !== '--input') fields.push({ name: value.split('=')[0], value: value.slice(value.indexOf('=') + 1), file: from });
   };
   for (let j = 0; j < rest.length; j++) {
-    const a = rest[j];
+    // -i takes no value, so `-iX PUT` is `-i -X PUT`.
+    const a = rest[j].replace(/^-i+(?=[^-i])/, '-');
     const eq = a.indexOf('=');
     const long = a.startsWith('--') && eq > 0;
     const key = long ? a.slice(0, eq) : a;
     const value = () => (long ? a.slice(eq + 1) : (rest[++j] ?? ''));
     if (['-X', '--method'].includes(key)) method = value();
-    else if (/^-i?X./.test(a)) method = a.slice(a.indexOf('X') + 1).replace(/^=/, '');
+    else if (/^-X./.test(a)) method = a.slice(2).replace(/^=/, '');
     else if (FIELD.has(key)) field(key, value());
     else if (/^-[fF]./.test(a)) field(a.slice(0, 2), a.slice(2));
     else if (valued.has(key)) value();
@@ -2156,6 +2167,8 @@ function assignsNameOf(word, command) {
  * @returns {string | null} why it is blocked, or null to let it run
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
+  // The wall reads three levels of eval, sh -c and wrappers. A deeper text that may call gh, git or vercel is refused.
+  if (depth > 3) return /\b(gh|git|vercel|vc)\b/.test(command) ? 'this command nests eval, sh -c or wrappers more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -2208,7 +2221,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     noteHidden(words.length ? commandName(words[0]) : '', words.slice(1), unwrapped.env);
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
     const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
-    if (unwrapped.inner && depth < 3) {
+    if (unwrapped.inner) {
       const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
       if (nested) return nested;
     }
@@ -2216,6 +2229,11 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!scriptLevel) lineLate ??= checkSecretStdin(words, raw, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
+    // An empty variable as the command name leaves the next word as the command: `$NOPE gh pr merge`.
+    if (/^\$(\w+|\{\w+\})$/.test(words[0]) && words.length > 1) {
+      const nested = decide(words.slice(1).map(shQuote).join(' '), here, deps, depth + 1, env);
+      if (nested) return nested;
+    }
     if (/\s/.test(words[0]) && depth < 3) {
       const nested = decide(words.join(' '), here, deps, depth + 1, env);
       if (nested) return nested;
@@ -2253,12 +2271,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         if (inner) return inner;
       }
     }
-    if (name === 'eval' && depth < 3) {
+    if (name === 'eval') {
       const inner = decide(args.join(' '), dir, deps, depth + 1, env);
       if (inner) return inner;
       continue;
     }
-    if (SHELLS.has(name) && depth < 3) {
+    if (SHELLS.has(name)) {
       const c = args.indexOf('-c');
       const flagC = c >= 0 ? c : args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const at = args[flagC + 1] === '--' ? flagC + 2 : flagC + 1;
@@ -2277,7 +2295,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (name === 'cmd') {
       // `cmd /c text` runs the rest of the line; Git Bash writes the switch as //c.
       const c = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a));
-      if (c >= 0 && c + 1 < args.length && depth < 3) {
+      if (c >= 0 && c + 1 < args.length) {
         const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -2286,7 +2304,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (name === 'powershell' || name === 'pwsh') {
       const ps = psCommandText(name, args);
       if (ps?.refuse) return ps.refuse;
-      if (ps && depth < 3) {
+      if (ps) {
         const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -2295,7 +2313,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if ((['rm', 'mv', 'unlink', 'rmdir', 'find', 'trash', 'shred'].includes(name) && args.some((a) => /\.vercel\b/.test(a))) || (name === 'git' && args.includes('clean'))) unlinked = true;
     if ((/[$`]/.test(words[0]) && (/(^|[^\w-])(vercel|vc)(?![\w-])/i.test(command.replace(/['"\\]/g, '')) || assignsNameOf(words[0], command))) || substitutesGit(words[0]) || /\\(x[0-9a-f]|u[0-9a-f]|[0-7])/i.test(words[0])) return 'a command name built from a variable, a substitution or an escape code can\'t be checked when the line mentions vercel, or when it may be vercel, gh or git. Run the command by its plain name.';
     if (/^(.*\/)?[^/]*(vercel|vc)[^/]*$/i.test(words[0]) && /[{*?[]/.test(words[0]) && !isVercelBin(words[0])) return 'a command name built from a glob or brace expansion that includes vercel can\'t be checked. Run `vercel` by its plain name.';
-    if (depth < 3 && (STRING_RUNNERS.has(name) || name === 'git')) {
+    if (STRING_RUNNERS.has(name) || name === 'git') {
       // Programs that run a string they are given as a command line: `watch 'vercel --prod'`, `git rebase -x '...'`, `git -c alias.d='!...' d`.
       const lines = args.flatMap((a, j) => {
         const alias = a.match(/^(?:alias\.[^=]+=)?!([\s\S]*)$/);
@@ -2307,7 +2325,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         if (nested) return nested;
       }
     }
-    if (name === 'find' && depth < 3) {
+    if (name === 'find') {
       const e = args.findIndex((a) => a === '-exec' || a === '-execdir' || a === '-ok');
       if (e >= 0) {
         const end = args.findIndex((a, j) => j > e && (a === ';' || a === '+'));

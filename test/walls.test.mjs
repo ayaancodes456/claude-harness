@@ -2361,6 +2361,21 @@ describe('steward limits', () => {
     assert.equal(why('gh api graphql -F query=@names-none.graphql', tmp), null);
   });
 
+  test('round 4 low forms: += and ${X:=}, an empty variable as the command, gh api -iX, a shell startup file, deep nesting', () => {
+    for (const cmd of [
+      'export GH_REPO+=$(cat f); gh issue comment 7 -b hi', 'declare -x GH_REPO+=x; gh issue comment 7 -b hi', 'typeset -x GH_REPO+=x; gh issue comment 7 -b hi',
+      'export GH_REP{O,}=x; gh issue comment 7 -b hi', 'set -a; : ${GH_REPO:=$(cat f)}; gh issue comment 7 -b hi', 'GH_REPO+=x gh issue comment 7 -b hi',
+      'export BASH_ENV=f; bash -c "gh pr comment 7 -R acme/tool -b x"', "ENV=f sh -i -c 'gh pr comment 7 -R acme/tool -b x'", "bash --rcfile f -i -c 'gh pr comment 7 -R acme/tool -b x'",
+      'gh pr review -c $U -b ok -R acme/tool', 'gh pr review --comment "$(cat u)" -b ok -R acme/tool',
+    ]) assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
+    for (const cmd of ['A+=1 gh pr merge 7 -R org/app --squash', 'HARNESS_OWNER_PR+=1 gh issue comment 7 -R org/app -b hi', '$NOPE gh pr merge 7 -R org/app --squash', '${NOPE} gh issue comment 7 -R org/app -b hi', 'gh api -iX DELETE repos/org/app/git/refs/heads/x'])
+      assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, cmd);
+    assert.match(why('gh api -iX PUT repos/org/app/pulls/7/merge', '/tool') ?? 'allowed', /merges without the pr-check requirement/);
+    assert.match(why(`eval 'eval "eval \\"eval gh pr merge 7 -R org/app --squash\\""'`, '/tool') ?? 'allowed', /more than three levels deep/);
+    for (const cmd of ['export A+=x; gh issue comment 7 -R acme/tool -b hi', '$NOPE gh pr merge 2 -R acme/tool --squash', 'gh pr review 7 -c -b ok -R acme/tool', `eval 'eval "eval \\"eval echo hi\\""'`, 'gh api -i repos/org/app/pulls/7'])
+      assert.equal(why(cmd, '/tool'), null, cmd);
+  });
+
   test('a push of a branch the wall cannot read is refused with that reason, not as a force push', () => {
     for (const cmd of ['git push origin "$(git branch --show-current)"', 'git push -u origin "$(git rev-parse --abbrev-ref HEAD)"'])
       assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Aker/, cmd);
