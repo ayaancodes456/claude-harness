@@ -287,7 +287,7 @@ describe('owner files', () => {
     own = join(tmp, 'own');
     git(tmp, 'init', '-b', 'main', own);
     mkdirSync(join(own, 'build'));
-    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\ndist/\n__pycache__/\n*.pyc\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\ndist/\n.venv/\n__pycache__/\n*.pyc\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
     writeFileSync(join(own, 'build', 'keep.txt'), 'k');
     writeFileSync(join(own, 'a.txt'), 'a');
     writeFileSync(join(own, 'b.txt'), 'b');
@@ -348,10 +348,23 @@ describe('owner files', () => {
       assert.equal(w.state, 'work', name);
       assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.split('/')[0]}/\\.git\\)`), name);
     }
-    // A clone in a rebuilt folder, as for a gh-pages deploy: git lists the folder whole.
-    const w = stateWith('nested-dist', { 'dist/index.html': 'built', 'dist/.git/notes.md': 'only copy' });
+  });
+
+  test('a .git entry at any depth of a rebuilt folder is the owner\'s', () => {
+    // A gh-pages clone, a `pip install -e git+...` checkout and a clone into node_modules: git lists each folder whole.
+    for (const [name, file] of [['nested-dist', 'dist/.git/notes.md'], ['dist-site', 'dist/site/.git/HEAD'], ['venv-src', '.venv/src/mylib/.git/HEAD'], ['modules-clone', 'node_modules/mylib/.git']]) {
+      const w = stateWith(name, { [file]: 'only copy', 'dist/index.html': 'built' });
+      assert.equal(w.state, 'work', name);
+      assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.replace(/(\.git).*/, '$1').replace(/\./g, '\\.')}\\)`), name);
+    }
+  });
+
+  test('an ignored folder off the list is the owner\'s, also when it holds a name on the list, and --remove keeps it', () => {
+    const w = stateWith('data-build', { 'data/build/report.csv': 'only copy' });
     assert.equal(w.state, 'work');
-    assert.match(w.why, /1 ignored files git would delete \(dist\/\)/);
+    assert.match(w.why, /1 ignored files git would delete \(data\/\)/);
+    assert.equal(removeWorktree(own, w.path, { projects: [{ id: 'o', checkouts: [own] }], now: Date.parse(LATER), listProcesses: () => [] }).ok, false);
+    assert.ok(existsSync(join(w.path, 'data', 'build', 'report.csv')));
   });
 
   test('a file that a build writes again is not the owner\'s', () => {

@@ -54,20 +54,14 @@ const REBUILT = ['node_modules/', '.next/', '__pycache__/', '.pytest_cache/', '.
 const direct = (root, rel) => plain(canon(join(root, rel))) === plain(join(canon(root), rel));
 
 /**
- * True when a removal of the ignored entry `rel` loses nothing: a name in REBUILT, or a folder of such names. `rel` is
- * as git lists it, with a slash at the end of a folder. A link or junction on its path is the owner's: git might follow it.
- * A rebuilt folder that holds a .git entry is the owner's too, as a dist/ clone for a gh-pages deploy.
+ * True when the ignored entry `rel` has its own name in REBUILT and no link or junction on its path: git might follow
+ * one. `rel` is as git lists it, with a slash at the end of a folder. Any other ignored entry is the owner's, also a
+ * folder that holds names in REBUILT. nestedGit looks for .git entries inside a spare folder.
  */
 function spare(cwd, rel) {
   const path = rel.replace(/\/$/, '');
   const name = basename(path) + (rel.endsWith('/') ? '/' : '');
-  if (!direct(cwd, path)) return false;
-  if (REBUILT.some((r) => (r.startsWith('*') ? name.endsWith(r.slice(1)) : name === r))) return !existsSync(join(cwd, path, '.git'));
-  try {
-    return rel.endsWith('/') && readdirSync(join(cwd, path), { withFileTypes: true }).every((d) => spare(cwd, `${rel}${d.name}${d.isDirectory() ? '/' : ''}`));
-  } catch {
-    return false;
-  }
+  return REBUILT.some((r) => (r.startsWith('*') ? name.endsWith(r.slice(1)) : name === r)) && direct(cwd, path);
 }
 
 /**
@@ -83,10 +77,10 @@ function changes(cwd) {
   const listed = new Set();
   for (let i = 0; i < entries.length; i++) {
     const [xy, path] = [entries[i].slice(0, 2), entries[i].slice(3)];
+    if (xy === '!!' && spare(cwd, path)) continue;
     listed.add(path);
-    if (xy === '!!') {
-      if (!spare(cwd, path)) ignored.push(path);
-    } else {
+    if (xy === '!!') ignored.push(path);
+    else {
       dirty++;
       if (/[RC]/.test(xy)) i++; // the next entry is the old name
     }
@@ -94,13 +88,18 @@ function changes(cwd) {
   return { dirty, ignored, nested: nestedGit(cwd, listed) };
 }
 
+const WALK_MS = 10_000;
+
 /**
- * The entries named .git below the root, in the folders that git status does not list: git status never shows them,
- * and `git worktree remove` deletes them. Null when a folder could not be read.
+ * The entries named .git below the root, in the folders that git status does not list and in the spare ignored folders:
+ * git status never shows them, and `git worktree remove` deletes them. The walk follows no link. Null when a folder
+ * could not be read or the walk took more than WALK_MS: a large node_modules can.
  */
 function nestedGit(cwd, listed) {
   const found = [];
+  const deadline = Date.now() + WALK_MS;
   const walk = (rel) => {
+    if (Date.now() > deadline) throw new Error('too slow');
     for (const d of readdirSync(join(cwd, rel), { withFileTypes: true })) {
       if (d.name === '.git') {
         if (rel) found.push(`${rel}.git`);
@@ -155,7 +154,7 @@ const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', .
 const ownerFiles = ({ ignored, hidden, nested }) => [
   !ignored ? 'git could not list its ignored files' : ignored.length > 0 && `${ignored.length} ignored files git would delete (${named(ignored)})`,
   !hidden ? 'git could not compare its skip-worktree files' : hidden.length > 0 && `${hidden.length} changed files that git status hides (${named(hidden)})`,
-  !nested ? 'its folders could not be read' : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
+  !nested ? `its folders could not all be searched for .git entries in ${WALK_MS / 1000} s` : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
 ];
 
 /**
