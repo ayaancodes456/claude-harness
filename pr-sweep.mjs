@@ -1,18 +1,19 @@
 // The PR steward's planner: looks at every open PR across the projects in projects.json and says what the steward
 // should do with each. It plans and prints; it never merges, pushes or comments. The scheduled task (scheduled/pr-steward.md)
-// runs the reviewers and fixers, then merges only PRs whose pr-check shows "auto-merge: pass - ELIGIBLE", through walls.mjs.
+// runs the reviewers and fixers, then tells the hub which PRs are ready to merge. The steward never merges.
 //
 //   cos.mjs pr-sweep [--json] [--project <id>] [--registry projects.json] [--fixture <file>]
 //   cos.mjs pr-marker review --record <file.json>   (the record names commit, base, verdict, scope and reviewer)
 //   cos.mjs pr-marker steward --commit <sha> --try <n>
 //
 // Actions: review (latest commit has no review), fix (failing checks, conflicts or review findings; max 3 tries),
-// merge (auto-merge eligible), owner (listed for the hub's next merge question), flag (out of tries: tell the hub),
-// wait (checks still running), skip (draft or closed).
+// ready (pr-check passes, draft or not: tell the hub), owner (listed for the hub's next merge question), flag (out of
+// tries: tell the hub), wait (checks still running), skip (closed).
 //
 // A project whose `steward` is an object has limits: only its authors' PRs are planned, and the actions are fix, comments
-// (nothing to fix: handle new review comments and note the hub), flag, wait and skip. Never review, merge or owner.
-// A fix or comments row of such a project carries `comments` (by its authors, its trusted logins and REVIEW_BOTS, in full)
+// (nothing to fix: handle new review comments and note the hub), ready (the same, and pr-check passes), flag, wait and
+// skip. Never review or owner.
+// A fix, comments or ready row of such a project carries `comments` (by its authors, its trusted logins and REVIEW_BOTS, in full)
 // and `notActedOn` (every other comment: id, author and link only, so its text never reaches the steward).
 import { spawnSync } from './run.mjs';
 import { existsSync, readFileSync } from 'node:fs';
@@ -48,12 +49,11 @@ function defaultOrigin(dir) {
 
 /**
  * What the steward does with one PR.
- * @returns {{action: 'review' | 'fix' | 'comments' | 'merge' | 'owner' | 'flag' | 'wait' | 'skip', why: string, model?: string}}
+ * @returns {{action: 'review' | 'fix' | 'comments' | 'ready' | 'owner' | 'flag' | 'wait' | 'skip', why: string, model?: string}}
  */
 export function planPr(pr, opts) {
   if (String(pr?.state ?? 'OPEN').toUpperCase() !== 'OPEN') return { action: 'skip', why: 'not open' };
-  if (pr?.isDraft) return { action: 'skip', why: 'draft' };
-  if (opts.limits) return planLimited(pr);
+  if (opts.limits) return planLimited(pr, opts);
   if (!(opts.trusted ?? []).some((t) => String(t).toLowerCase() === String(pr?.author?.login ?? '').toLowerCase())) return { action: 'owner', why: 'PR author is not the owner' };
   const ev = evaluatePr(pr, opts);
   const files = (pr.files ?? []).map((f) => (typeof f === 'string' ? f : f?.path ?? '')).filter(Boolean);
@@ -76,14 +76,15 @@ export function planPr(pr, opts) {
     const strong = strongReviewWhy(pr, files);
     return { action: 'review', why: strong ? `no review of the latest commit; Opus (${strong})` : 'no review of the latest commit; Sonnet is enough', model: strong ? 'opus' : 'sonnet' };
   }
-  if (ev.eligible) return { action: 'merge', why: `routine into private ${pr.baseRefName}, clean review of ${pr.headRefOid.slice(0, 7)}` };
+  if (ev.ok) return { action: 'ready', why: readyWhy(pr, opts) };
   const fails = ev.lines.filter((l) => l.status === 'FAIL').map((l) => `${l.name}: ${l.note}`);
-  const auto = ev.lines.find((l) => l.name === 'auto-merge')?.note ?? '';
-  return { action: 'owner', why: fails.length ? `pr-check fails: ${fails.join('; ')}` : auto.replace(/^needs the owner: /, '') };
+  return { action: 'owner', why: `pr-check fails: ${fails.join('; ')}` };
 }
 
+const readyWhy = (pr, { publicBase }) => `pr-check passes on ${String(pr.headRefOid ?? '').slice(0, 7)} into ${pr.baseRefName}${publicBase === false ? '' : ', a public or undeclared branch'}${pr.isDraft ? ', still a draft' : ''}`;
+
 /** A limited steward posts nothing, so it counts its tries from the `Steward-Try:` trailer of its own fix commits. */
-function planLimited(pr) {
+function planLimited(pr, opts) {
   const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
   const failing = rollup.filter((c) => checkState(c) === 'fail').map((c) => c.name || c.context || 'check');
   const fix = pr.mergeable === 'CONFLICTING' ? 'merge conflicts with the base branch' : failing.length ? `failing checks: ${failing.join(', ')}` : null;
@@ -93,6 +94,7 @@ function planLimited(pr) {
     return { action: 'fix', why: `${fix} (try ${tries + 1} of ${MAX_TRIES})` };
   }
   if (rollup.some((c) => checkState(c) === 'pending')) return { action: 'wait', why: 'checks still running' };
+  if (evaluatePr(pr, opts).ok) return { action: 'ready', why: readyWhy(pr, opts) };
   return { action: 'comments', why: `${rollup.length ? 'checks green' : 'no checks reported'}; handle new review comments and note the hub` };
 }
 
@@ -132,7 +134,7 @@ export function sweep({ registryFile, project = null, fetch = ghFetchAll, origin
         // The steward runs gh from a checkout of the repo (walls checks -R against that folder's origin).
         if (!checkout && ['review', 'fix', 'comments'].includes(plan.action)) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
         const row = { repo, number: pr.number, title: pr.title ?? '', url: pr.url ?? '', base: pr.baseRefName ?? '', checkout, ...plan };
-        if (policy?.limits && ['fix', 'comments'].includes(plan.action)) {
+        if (policy?.limits && ['fix', 'comments', 'ready'].includes(plan.action)) {
           const allowed = new Set([...policy.limits.authors, ...policy.trusted, ...REVIEW_BOTS].map((a) => a.toLowerCase()));
           const listed = (c) => allowed.has(String(c.author ?? '').toLowerCase());
           try {
@@ -159,18 +161,19 @@ function ghFetchAll(repo) {
 /** A PR's comments, reviews and inline review comments, from the REST API, whose logins keep the "[bot]" of a bot. */
 function ghFetchComments(repo, number) {
   const read = (path, kind) => {
-    const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/${path}`, '--paginate', '--jq', '.[] | {id, author: .user.login, url: .html_url, body, path, line}'], { encoding: 'utf8', timeout: 60_000 });
+    const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/${path}`, '--paginate', '--jq', '.[] | {id, in_reply_to_id, author: .user.login, url: .html_url, body, path, line}'], { encoding: 'utf8', timeout: 60_000 });
     if (r.status !== 0) throw new Error((r.stderr || r.error?.message || 'gh api failed').split('\n')[0]);
     return r.stdout.split('\n').filter(Boolean).map((l) => ({ kind, ...JSON.parse(l) }));
   };
   return [...read(`issues/${number}/comments`, 'comment'), ...read(`pulls/${number}/reviews`, 'review'), ...read(`pulls/${number}/comments`, 'inline')];
 }
 
-const ORDER = ['merge', 'review', 'fix', 'comments', 'flag', 'owner', 'wait', 'skip'];
+const ORDER = ['ready', 'review', 'fix', 'comments', 'flag', 'owner', 'wait', 'skip'];
 
 /**
- * `cos.mjs pr-automerge <owner/repo#N>`: the steward's only merge. Re-runs pr-check logic and merges (squash, delete branch,
- * pinned to the reviewed head) only when the PR is eligible; otherwise merges nothing and exits 1.
+ * `cos.mjs pr-automerge <owner/repo#N>`: for the owner's own terminal. The steward never runs it, and walls.mjs refuses it
+ * for every session. Re-runs pr-check logic and merges (squash, delete branch, pinned to the reviewed head) only when the
+ * PR is eligible; otherwise merges nothing and exits 1.
  * @returns {number} exit code
  */
 export function runAutoMerge(args, { fetchPr = ghFetchPr, gh = (a) => spawnSync(process.env.GH_BIN || 'gh', a, { encoding: 'utf8', timeout: 60_000 }), registryFile = join(SELF_DIR, 'projects.json'), out = console.log, err = console.error } = {}) {

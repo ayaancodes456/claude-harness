@@ -251,7 +251,7 @@ describe('pr-check', () => {
     assert.equal(code, 0);
     assert.deepEqual(seen, [{ repo: 'me/app', number: 7 }]);
     assert.match(lines[0], /^pr-check me\/app#7: PASS/);
-    assert.match(lines[0], /merging stays the hub's act/);
+    assert.match(lines[0], /merging needs the owner's yes/);
     const bad = [];
     assert.equal(runPrCheck(['7', '-R', 'me/app'], { fetchPr: () => good({ statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] }), out: (l) => bad.push(l) }), 1);
     assert.match(bad.join('\n'), /FAIL/);
