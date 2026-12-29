@@ -1089,7 +1089,8 @@ const REPLY_PATH = /^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/comments\/[^/]+\/replies
 const REPLY_RULE = `The one post allowed here is a reply on a review thread of the owner's own PR, alone on its line: \`gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body='Reviewed by Ayaan: ...'\` (one line, at most ${REPLY_MAX} characters, plain ASCII, no quote or backslash).`;
 
 function isStewardReply(deps) {
-  const [, repo, number, body] = lineTyped.trim().match(REPLY_LINE) ?? [];
+  // Only a space, tab or newline separates words in Bash. Any other character after the closing quote joins the body.
+  const [, repo, number, body] = lineTyped.replace(/^[ \t\n]+|[ \t\n]+$/g, '').match(REPLY_LINE) ?? [];
   if (!body || body.length > REPLY_MAX) return false;
   try {
     const owners = deps.registry().filter((p) => p.stewardLimits && (p.repos ?? []).some((r) => repoOf(r) === repo.toLowerCase()));

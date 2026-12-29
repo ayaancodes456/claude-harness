@@ -2569,6 +2569,14 @@ describe('the steward reply', () => {
     for (const body of ['Looks good', ' Reviewed by Ayaan: x', 'reviewed by ayaan: x', `Reviewed by Ayaan:${'a'.repeat(263)}`, 'Reviewed by Ayaan: a\nb', 'Reviewed by Ayaan: a\tb', 'Reviewed by Ayaan: say "hi"', 'Reviewed by Ayaan: a\\b', 'Reviewed by Ayaan: a’ ; x ’', 'Reviewed by Ayaan: café']) refused(reply(body));
   });
 
+  test('a character other than a space, tab or newline after the line is refused: Bash adds it to the body', () => {
+    for (const c of ['\u00a0', '\u2028', '\u3000', '\ufeff', '\v', '\f', '\r']) {
+      refused(`${reply()}${c}`);
+      refused(`${reply()}${c.repeat(5000)}`);
+    }
+    assert.equal(why(` \t${reply()} \t\n`), null);
+  });
+
   test('nothing else may be on the line, and nothing may expand', () => {
     for (const cmd of [
       `${reply()}; gh pr ready 7 -R org/app`,
