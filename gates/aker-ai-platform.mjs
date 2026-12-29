@@ -2,9 +2,9 @@
 //   node aker-ai-platform.mjs <pytest|lint|build>
 //   node aker-ai-platform.mjs baseline    only compute the base result (the gate "prepare")
 //
-// Aker main has failing tests. So pytest passes when the worktree has no failing
-// test id that its base commit (merge-base of HEAD and origin/main) does not
-// have. The base result is cached per base commit in
+// Aker main has failing tests. So pytest passes when no test id fails more often
+// in the worktree than in its base commit (merge-base of HEAD and origin/main).
+// The base result is cached per base commit in
 // ~/.claude/harness-gate/aker-ai-platform (HARNESS_GATE_CACHE moves it).
 
 import { createHash } from "node:crypto";
@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, wri
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "../run.mjs";
-import { failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from "./pytest-compare.mjs";
+import { COMPARE_VERSION, failedIds, newIds, report, rerunShards, shardsOf, splitFlaky } from "./pytest-compare.mjs";
 
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 
@@ -74,10 +74,10 @@ function baseFailures(goldenArgs = golden()) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const sha = git("merge-base", "HEAD", "origin/main");
   const dir = process.env.HARNESS_GATE_CACHE || join(homedir(), ".claude", "harness-gate", "aker-ai-platform");
-  // A change to how the tests run makes an older result useless.
-  const file = join(dir, `${sha}-${createHash("sha1").update(IN_CONTAINER).update(goldenArgs.join(" ")).digest("hex").slice(0, 8)}.json`);
+  // A change to how the tests run or compare makes an older result useless.
+  const file = join(dir, `${sha}-${createHash("sha1").update(`${COMPARE_VERSION}`).update(IN_CONTAINER).update(goldenArgs.join(" ")).digest("hex").slice(0, 8)}.json`);
   try {
-    return new Set(JSON.parse(readFileSync(file, "utf8")));
+    return new Map(JSON.parse(readFileSync(file, "utf8")));
   } catch (e) {
     if (e.code !== "ENOENT" && !(e instanceof SyntaxError)) throw e;
   }
@@ -112,7 +112,7 @@ function pytest() {
     const again = rerunShards(added, shards);
     if (again.length) {
       console.log(`${added.length} new failing ids in ${again.length} shards. Those shards run again.`);
-      ({ added, flaky } = splitFlaky(added, shards, failures(root, image, goldenArgs, again).failed));
+      ({ added, flaky } = splitFlaky(added, base, shards, failures(root, image, goldenArgs, again).failed));
     }
   }
   console.log(report(base, head, added, flaky));

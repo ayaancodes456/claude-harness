@@ -46,7 +46,7 @@ test('reads failed tests, setup errors and collection errors', () => {
     'ERROR tests/test_c.py::test_three\r',
     "ERROR tests/test_d.py - ImportError: cannot import name 'x'",
   );
-  assert.deepEqual([...failedIds(log)], [
+  assert.deepEqual([...failedIds(log).keys()], [
     'tests/test_a.py::test_one',
     'tests/test_a.py::TestB::test_two[a - b]]',
     'tests/test_c.py::test_three',
@@ -61,12 +61,20 @@ test('a time or a random id in a parameter does not make an id new', () => {
   assert.deepEqual(newIds(base, head), []);
 });
 
+test('a second failing case of a test that differs only in a date is new', () => {
+  const ids = (...days) => failedIds(summary(...days.map((d) => `FAILED tests/test_t.py::test_month_end[${d}] - AssertionError`)));
+  const [base, head] = [ids('2023-12-31'), ids('2023-12-31', '2024-02-29')];
+  assert.deepEqual(newIds(base, head), ['tests/test_t.py::test_month_end[<time>]']);
+  assert.equal(report(base, head, newIds(base, head)), 'FAILED tests/test_t.py::test_month_end[<time>] (2 cases here, 1 in the base)\nFailures: base 1, head 2, new 1, fixed 0.');
+  assert.deepEqual(newIds(head, ids('2024-01-31', '2024-03-31')), []);
+});
+
 test('an inherited failure is not new, and a different one is', () => {
   const base = failedIds(summary('FAILED tests/test_a.py::test_old - x', 'FAILED tests/test_a.py::test_gone - x'));
   const head = failedIds(summary('FAILED tests/test_a.py::test_old - y', 'FAILED tests/test_a.py::test_broke - z'));
   const added = newIds(base, head);
   assert.deepEqual(added, ['tests/test_a.py::test_broke']);
-  assert.equal(report(base, head, added), 'FAILED tests/test_a.py::test_broke\nFailing test ids: base 2, head 2, new 1, fixed 1.');
+  assert.equal(report(base, head, added), 'FAILED tests/test_a.py::test_broke\nFailures: base 2, head 2, new 1, fixed 1.');
 });
 
 test('a rerun of a shard runs its files in the same order, and logs of two files with one name stay apart', (t) => {
@@ -91,10 +99,11 @@ test('a rerun of a shard runs its files in the same order, and logs of two files
   };
   const first = run('first');
   const head = failedIds(first.out);
-  assert.deepEqual([...head].sort(), ['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it', 'tests/test_03.py::test_it', 'tests/test_07.py::test_it']);
+  assert.deepEqual([...head.keys()].sort(), ['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it', 'tests/test_03.py::test_it', 'tests/test_07.py::test_it']);
   const shards = shardsOf(first.out);
   assert.equal(shards.size, files.length);
-  const added = newIds(new Set(['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it']), head);
+  const base = new Map([['tests/a/test_same.py::test_it', 1], ['tests/b/test_same.py::test_it', 1]]);
+  const added = newIds(base, head);
   const again = rerunShards(added, shards);
   assert.equal(again.length, 2);
   const second = run('second', ...again);
@@ -104,19 +113,19 @@ test('a rerun of a shard runs its files in the same order, and logs of two files
     assert.deepEqual(order(second.ran, n), order(first.ran, n));
   }
   assert.equal(second.ran.length, again.flatMap((n) => order(first.ran, n)).length);
-  assert.deepEqual(splitFlaky(added, shards, failedIds(second.out)), { added: ['tests/test_03.py::test_it'], flaky: ['tests/test_07.py::test_it'] });
+  assert.deepEqual(splitFlaky(added, base, shards, failedIds(second.out)), { added: ['tests/test_03.py::test_it'], flaky: ['tests/test_07.py::test_it'] });
 });
 
 test('a new failure in a file of no known shard stays new', () => {
   const shards = new Map([['tests/test_a.py', 3]]);
   const added = ['tests/test_a.py::test_x', 'tests/test_b.py::test_y'];
   assert.deepEqual(rerunShards(added, shards), [3]);
-  assert.deepEqual(splitFlaky(added, shards, new Set()), { added: ['tests/test_b.py::test_y'], flaky: ['tests/test_a.py::test_x'] });
+  assert.deepEqual(splitFlaky(added, new Map(), shards, new Map()), { added: ['tests/test_b.py::test_y'], flaky: ['tests/test_a.py::test_x'] });
 });
 
 test('a flake prints its id and does not count as new', () => {
-  const lines = report(new Set(), new Set(['tests/a.py::t']), [], ['tests/a.py::t']).split('\n');
-  assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failing test ids: base 0, head 1, new 0, fixed 0.']);
+  const lines = report(new Map(), new Map([['tests/a.py::t', 1]]), [], ['tests/a.py::t']).split('\n');
+  assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failures: base 0, head 1, new 0, fixed 0.']);
 });
 
 // An Aker repo whose base is its own HEAD, and a docker that builds nothing. Each `docker run` logs its arguments and
@@ -185,10 +194,10 @@ test('pytest runs again only the shards of new failures: one that comes back fai
   const broke = gate(fake(['FAILED tests/test_b.py::test_broke - x']));
   assert.equal(broke.status, 1, broke.out + broke.err);
   assert.deepEqual(broke.runs.map(shardArgs), [[], [], ['1', '2']], 'the base, the head, then shards 1 and 2 again');
-  assert.match(broke.out, /^FAILED tests\/test_b\.py::test_broke\nFlaky, passed on the rerun: tests\/test_a\.py::test_flaky\nFailing test ids: base 1, head 3, new 1, fixed 0\.$/m);
+  assert.match(broke.out, /^FAILED tests\/test_b\.py::test_broke\nFlaky, passed on the rerun: tests\/test_a\.py::test_flaky\nFailures: base 1, head 3, new 1, fixed 0\.$/m);
   const flaky = gate(fake([]));
   assert.equal(flaky.status, 0, flaky.out + flaky.err);
-  assert.match(flaky.out, /Failing test ids: base 1, head 3, new 0, fixed 0\./);
+  assert.match(flaky.out, /Failures: base 1, head 3, new 0, fixed 0\./);
 });
 
 test('pytest runs nothing again when no new failure has a shard, and the failure counts', (t) => {
@@ -196,7 +205,7 @@ test('pytest runs nothing again when no new failure has a shard, and the failure
   const r = gate({ FAKE_PYTEST: JSON.stringify({ head: ['shard 1 tests/test_a.py', 'ERROR tests/test_c.py - collection failed'] }) });
   assert.equal(r.status, 1, r.out + r.err);
   assert.equal(r.runs.length, 2, 'the base and the head, and no rerun of every shard');
-  assert.match(r.out, /^FAILED tests\/test_c\.py\nFailing test ids: base 0, head 1, new 1, fixed 0\.$/m);
+  assert.match(r.out, /^FAILED tests\/test_c\.py\nFailures: base 0, head 1, new 1, fixed 0\.$/m);
 });
 
 test('the leak scan step scans the shipped frontend build, and the security audit runs last', (t) => {
@@ -239,7 +248,7 @@ test('the last step of the gate the loop loads runs the harness security audit',
 
 test('the report shows at most 30 new ids, and the counts last', () => {
   const added = Array.from({ length: 34 }, (_, i) => `tests/test_a.py::test_${i}`);
-  const lines = report(new Set(), new Set(added), added).split('\n');
+  const lines = report(new Map(), new Map(added.map((id) => [id, 1])), added).split('\n');
   assert.equal(lines.filter((l) => l.startsWith('FAILED ')).length, 30);
-  assert.deepEqual(lines.slice(-2), ['... and 4 more', 'Failing test ids: base 0, head 34, new 34, fixed 0.']);
+  assert.deepEqual(lines.slice(-2), ['... and 4 more', 'Failures: base 0, head 34, new 34, fixed 0.']);
 });
