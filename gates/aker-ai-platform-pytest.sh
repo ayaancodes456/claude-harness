@@ -14,7 +14,9 @@ repo=${REPO:-/repo}
 work=${WORK:-/w}
 logs=${LOGS:-/tmp/logs}
 mkdir -p "$work" "$logs" || exit 2
-tar -C "$repo" --exclude=node_modules --exclude='.next*' --exclude=./.git --exclude=./.env -cf - . | tar -C "$work" -xf - || exit 2
+part=.
+[ "$1" = golden ] && part=./backend
+tar -C "$repo" --exclude=node_modules --exclude='.next*' --exclude=./.git --exclude=./.env -cf - "$part" | tar -C "$work" -xf - || exit 2
 cd "$work/backend" || exit 2
 find tests -name 'test_*.py' | LC_ALL=C sort > "$logs/all"
 grep -l NOI_GOLDEN_DIR /dev/null $(cat "$logs/all") > "$logs/golden"
