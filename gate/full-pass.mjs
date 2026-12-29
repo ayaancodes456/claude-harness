@@ -24,9 +24,16 @@ function checkoutOf(dir) {
   return dir;
 }
 
+const ownFull = (folder) => hasFullStep(folder, ".claude/gate.json");
+
+// The harness gate, or the gate a listed checkout keeps itself: pr-check has no folder to read.
+const projectFull = (p) => hasFullStep(join(HERE, "..", "gates"), `${p.id}.json`) || (p.checkouts ?? []).some((c) => ownFull(String(c).replace(/^~(?=\/|$)/, homedir())));
+
+export const anyFullGate = (projects) => projects.some(projectFull);
+
 /** Whether a PR of `repo`, worked on in `cwd`, needs a full pass. Throws on a gate file that can't be read. */
 export function needsFullPass(projects, repo, cwd = null) {
-  if (cwd && [cwd, checkoutOf(cwd)].some((dir) => hasFullStep(dir, ".claude/gate.json"))) return true;
+  if (cwd && [cwd, checkoutOf(cwd)].some(ownFull)) return true;
   const want = String(repo ?? "").toLowerCase();
-  return projects.some((p) => (p.repos ?? []).some((r) => String(r).toLowerCase() === want) && hasFullStep(join(HERE, "..", "gates"), `${p.id}.json`));
+  return projects.some((p) => (p.repos ?? []).some((r) => String(r).toLowerCase() === want) && projectFull(p));
 }

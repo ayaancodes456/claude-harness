@@ -48,7 +48,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { goLiveBlockMessage, goLiveVerdict, projectForFolder } from './ready.mjs';
-import { FULL_RUN, hasFullPass, needsFullPass } from './gate/full-pass.mjs';
+import { FULL_RUN, hasFullPass, anyFullGate, needsFullPass } from './gate/full-pass.mjs';
 
 const HARNESS = dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
@@ -1427,7 +1427,7 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   const [group, sub] = args;
   // `gh repo edit -h` and `gh repo create -h` set the homepage.
   const help = (a) => a === '--help' || (a === '-h' && group !== 'repo');
-  if (GH_COMMANDS.has(group) && (sub === undefined || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-')))) return null;
+  if (GH_COMMANDS.has(group) && (sub === undefined || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) && !args.some((a) => /^(-h|--help)=/.test(a))) return null;
   const rest = args.slice(2);
   // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
   // must be the origin, since an option value (`--source x/y`) can name a repo too.
@@ -1467,14 +1467,14 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
 
 // Only gh pr create's boolean short flags may group with -d: `-Bdev` names a base branch.
 const DRAFT_FLAG = /^(--draft(=true)?|-[defw]*d[defw]*)$/;
-const DRAFT_OFF = /^--draft=(?!true$)/;
+const DRAFT_OFF = /^(--draft|-[defw]*d)=(?!true$)/;
 // `gh pr ready` alone on its line: a `git push` before it on the same line would move the head after the wall read it.
 const READY_LINE = /^(cd[ \t]+("[^"$`]*"|'[^']*'|[^\s;&|<>$`"'()]+)[ \t]*(&&|;)[ \t]*)?(HARNESS_OWNER_PR=1[ \t]+)?gh[ \t]+pr[ \t]+ready([ \t]+("[^"$`\\]*"|'[^']*'|[^\s;&|<>$`"'()]+))*([ \t]+2>&1)?$/;
 
 /** True when this reading of a gh command puts a PR up for review: `pr ready`, or `pr create` with no draft flag. */
 function goesToReview(group, sub, picks) {
   if (group !== 'pr') return false;
-  if (sub === 'ready') return !picks.includes('--undo');
+  if (sub === 'ready') return !picks.includes('--undo') || picks.some((a) => a.startsWith('--undo='));
   return (sub === 'create' || sub === 'new') && (!picks.some((a) => DRAFT_FLAG.test(a)) || picks.some((a) => DRAFT_OFF.test(a)));
 }
 
@@ -1487,7 +1487,7 @@ function checkFullGate(sub, rest, origin, url, cwd, deps) {
   }
   const run = `commit, then run \`${FULL_RUN}\` in the PR's checkout`;
   if (sub !== 'ready') return `\`gh pr ${sub}\` without --draft is refused: this project's gate has full steps. Add --draft. Before the PR goes ready, ${run}.`;
-  if (!READY_LINE.test(lineTyped.trim())) return `\`gh pr ready\` must be alone on its line, so no push can move the head first. Type only \`gh pr ready <number> -R ${origin}\`, after \`cd <folder> &&\` if needed.`;
+  if (!READY_LINE.test(lineTyped.trim())) return `\`gh pr ready\` must be alone on its line, so no push can move the head first. Run only \`gh pr ready <number> -R ${origin}\` (in Bash, \`cd <folder> &&\` may come first).`;
   const ref = rest.find((a) => !a.startsWith('-'));
   const number = ref?.match(/^#?(\d+)$/)?.[1] ?? url?.[2];
   if (!number) return `\`gh pr ready\`: name the PR by number or URL, so its head commit can be read: \`gh pr ready <number> -R ${origin}\`.`;
@@ -1495,7 +1495,7 @@ function checkFullGate(sub, rest, origin, url, cwd, deps) {
   const head = timeout > 0 ? deps.prHead(origin, number, timeout) : null;
   if (deps.hasFullPass(head)) return null;
   const why = head ? `has no full gate pass for its head commit ${head.slice(0, 7)}` : 'has a head commit that the wall could not read';
-  return `\`gh pr ready\` blocked: ${origin}#${number} ${why}. Check out that commit, ${run}, then run \`gh pr ready ${number} -R ${origin}\`.`;
+  return `\`gh pr ready\` blocked: ${origin}#${number} ${why}. Check out that commit with no uncommitted files, run \`${FULL_RUN}\` there, then run \`gh pr ready ${number} -R ${origin}\`.`;
 }
 
 function checkMerge(rest, origin, url, deps, env = {}) {
@@ -1745,7 +1745,8 @@ function ghSpend({ endpoint, verb }, env) {
 
 const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\b/;
 const USE_PR_MERGE = 'merges without the pr-check requirement. Use `gh pr merge <number> -R <owner/repo>` instead.';
-const GRAPHQL_READY = /\bmarkPullRequestReadyForReview\b/;
+// No `mark` prefix: a shell variable can supply it.
+const GRAPHQL_READY = /PullRequestReadyForReview\b/;
 const isGraphql = (endpoint) => /(^|\/)graphql\/?$/i.test(endpoint.split(/[?#]/)[0]);
 
 // Shell (`$'\x6d'`, `$'\155'`) and JSON (`\u006d`) escapes: a word written with them is the word gh sends.
@@ -1795,9 +1796,11 @@ function ghApiReady(api, cwd, command, deps) {
   if (!api.endpoint || !isGraphql(api.endpoint)) return null;
   const texts = graphqlTexts(api, cwd, command);
   if (typeof texts === 'string' || !texts.some((t) => GRAPHQL_READY.test(t))) return null;
-  // An unknown folder or an unreadable gate refuses: the mutation names a node id, not a repo.
+  // The mutation names a node id, so the folder does not name the repo: one full gate anywhere refuses it,
+  // and so does an unknown folder or an unreadable gate.
   try {
-    if (cwd !== null && !needsFullPass(deps.registry(), repoOf(deps.originUrl(cwd)), cwd)) return null;
+    const projects = deps.registry();
+    if (cwd !== null && !anyFullGate(projects) && !needsFullPass(projects, repoOf(deps.originUrl(cwd)), cwd)) return null;
   } catch {}
   return '`gh api graphql` with markPullRequestReadyForReview skips the full gate check: use gh pr ready.';
 }
