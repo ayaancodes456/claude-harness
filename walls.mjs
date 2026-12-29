@@ -1046,8 +1046,8 @@ function checkPublicPush(args, env, cwd, deps, heads) {
 
 // ---- pr-automerge ----
 
-// `cos.mjs pr-automerge` merges with no yes from the owner, so no session runs it. The owner runs it in their own terminal.
-const AUTOMERGE_RULE = 'No session runs `cos.mjs pr-automerge`: the PR steward never merges. Tell the hub that the PR is ready. The owner can run it in their own terminal.';
+// `cos.mjs pr-automerge` merged with no yes from the owner. cos.mjs no longer has it, and the wall still refuses it.
+const AUTOMERGE_RULE = 'No session runs `cos.mjs pr-automerge`: the PR steward never merges. Tell the hub that the PR is ready.';
 const AUTOMERGE_UNREAD = `The wall cannot tell which cos.mjs command this runs, so it may be pr-automerge. Write the command out. ${AUTOMERGE_RULE}`;
 const COS_SCRIPT = /cos\.mjs$/i;
 const NODE_BIN = /^(node|nodejs|bun|deno)$/i;

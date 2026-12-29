@@ -175,8 +175,8 @@ The `review-record` line has three results:
 A findings record, or a broken block, for a commit stays on that commit. A
 later pass record of the same commit does not clear it. The fix is a new
 commit and a new review of it. A worker writes the record, so the line proves
-shape and commit, not who wrote it. Auto-merge still needs the signed marker
-(below).
+shape and commit, not who wrote it. A review counts only with the signed
+marker (below).
 
 ## PR steward
 
@@ -189,7 +189,7 @@ findings on the PR's own branch (3 tries, then `flag`, which it messages to the 
 PRs too. It never merges: for a PR that `pr-check` passes, it sends the hub one line, "ready to merge: <link>, <why>". Review and try markers are the first line of PR comments by the
 repo owner's login (`cos.mjs pr-marker review --record <file>` for a review, `pr-marker steward --commit <sha> --try <n>` for a try; review markers signed with a per-install
 key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands away from; any session on this Mac can still run pr-marker); a
-review counts for its own commit, and with no key nothing auto-merges.
+review counts for its own commit, and with no key no review counts.
 `"steward": false` on a project turns the steward off. `pr-sweep` does not
 read its repos.
 
@@ -215,12 +215,11 @@ A block longer than 30,000 characters is refused: shorten the finding texts.
 the line. An entry with `waived: "<reason>"` only flags it. `--allow-no-checks`
 does not waive it.
 
-`pr-check` prints `tier` and `auto-merge`. A project may tighten auto-merge
+`pr-check` prints `tier` and `auto-merge`. A project may tighten them
 with `approval` in `projects.json` (`resolveApproval` in `H/pr-policy.mjs`
-reads it). The `auto-merge` line matters only to `cos.mjs pr-automerge
-<owner/repo#N>`, which the owner can run in their own terminal. Walls refuse it,
-and `HARNESS_AUTOMERGE=1 gh pr merge`, for every session. Every merge in a
-session is the hub's, after the owner's yes.
+reads it). Both lines only inform: no command merges on them. Walls refuse
+`cos.mjs pr-automerge` and `HARNESS_AUTOMERGE=1 gh pr merge` for every
+session. Every merge in a session is the hub's, after the owner's yes.
 
 ## PR body and pr-check
 
@@ -248,8 +247,7 @@ line when GitHub's list of changed files is missing or cut.
 
 A fail never ends in a hand-over: the builder fixes, and the newest commit
 gets both reviews again. Never ask the owner to merge a PR to get past a
-check: after pr-check passes and the owner's yes, the hub merges. A risky PR
-never auto-merges.
+check: after pr-check passes and the owner's yes, the hub merges.
 
 ## Keeping the sidebar clean
 

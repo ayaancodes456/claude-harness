@@ -170,37 +170,6 @@ function ghFetchComments(repo, number) {
 
 const ORDER = ['ready', 'review', 'fix', 'comments', 'flag', 'owner', 'wait', 'skip'];
 
-/**
- * `cos.mjs pr-automerge <owner/repo#N>`: for the owner's own terminal. The steward never runs it, and walls.mjs refuses it
- * for every session. Re-runs pr-check logic and merges (squash, delete branch, pinned to the reviewed head) only when the
- * PR is eligible; otherwise merges nothing and exits 1.
- * @returns {number} exit code
- */
-export function runAutoMerge(args, { fetchPr = ghFetchPr, gh = (a) => spawnSync(process.env.GH_BIN || 'gh', a, { encoding: 'utf8', timeout: 60_000 }), registryFile = join(SELF_DIR, 'projects.json'), out = console.log, err = console.error } = {}) {
-  try {
-    const m = String(args[0] ?? '').match(/^([^/\s#]+\/[^#\s]+)#(\d+)$/);
-    if (!m) throw new Error('usage: pr-automerge <owner/repo#N> [--dry-run]');
-    const [, repo, n] = m;
-    const pr = fetchPr({ repo, number: Number(n) });
-    const ev = evaluatePr(pr, { publicBase: publicBaseOf(repo, pr?.baseRefName, registryFile), ...policyFor(repo, registryFile) });
-    if (!ev.eligible) {
-      out(`pr-automerge ${repo}#${n}: NOT merged. ${ev.lines.find((l) => l.name === 'auto-merge')?.note ?? ''}`.replace(/[\u0000-\u001f]+/g, ' '));
-      return 1;
-    }
-    if (args.includes('--dry-run')) {
-      out(`pr-automerge ${repo}#${n}: would merge (squash, delete branch, head ${ev.head}).`);
-      return 0;
-    }
-    const r = gh(['pr', 'merge', n, '-R', repo, '--squash', '--delete-branch', '--match-head-commit', ev.head]);
-    if (r.status !== 0) throw new Error(`gh pr merge failed: ${(r.stderr || '').split('\n')[0]}`);
-    out(`pr-automerge ${repo}#${n}: merged (squash, head ${ev.head}).`);
-    return 0;
-  } catch (e) {
-    err(`pr-automerge: ${e.message}`);
-    return 2;
-  }
-}
-
 export function renderSweep(rows) {
   if (!rows.length) return 'pr-sweep: no open PRs.';
   const sorted = [...rows].sort((a, b) => ORDER.indexOf(a.action) - ORDER.indexOf(b.action));

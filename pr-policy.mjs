@@ -6,7 +6,7 @@
 //   <!-- harness-steward commit=<sha> try=<n> -->
 // A review counts only for the commit and base branch it names, so a new push is reviewed again and an unchanged commit never is.
 // The sig is an HMAC with a per-install key (~/.claude/harness-steward.key, made by `cos.mjs pr-marker`), so text a PR
-// author or an injected comment pastes in is not a review. Without the key file no review verifies: nothing auto-merges.
+// author or an injected comment pastes in is not a review. Without the key file no review verifies.
 // Residual limit: every session on this Mac runs as the owner's gh login and could call pr-marker itself.
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
