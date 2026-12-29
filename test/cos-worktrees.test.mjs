@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -251,6 +251,36 @@ describe('removeWorktree', () => {
     }
   });
 
+  test('a worktree with a stopped rebase --autostash is the owner\'s, and --remove keeps it and the edit', () => {
+    const path = join(tmp, 'rebasing');
+    git(repo, 'worktree', 'add', '-b', 'rebasing', path);
+    writeFileSync(join(path, 'r.txt'), 'r');
+    git(path, 'add', 'r.txt');
+    git(path, 'commit', '-m', 'r');
+    writeFileSync(join(path, 'a.txt'), 'the owner\'s edit');
+    git(path, '-c', 'sequence.editor=sed -i -e s/^pick/edit/', 'rebase', '-i', '--autostash', 'HEAD~1');
+    assert.equal(git(path, 'status', '--porcelain'), '', 'the autostash leaves a clean tree');
+    const projects = [{ id: 'p', checkouts: [repo] }];
+    const [w] = worktreeStates(projects, { now: Date.parse(LATER), processes: [] }).filter((x) => x.path.endsWith(`${sep}rebasing`));
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /an operation in progress \(rebase-merge\)/);
+    assert.equal(removeWorktree(repo, path, { projects, now: Date.parse(LATER), listProcesses: () => [] }).ok, false);
+    git(path, 'rebase', '--continue');
+    assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'the owner\'s edit', 'the edit comes back');
+  });
+
+  test('a worktree whose refs git cannot read is the owner\'s', () => {
+    const main = join(tmp, 'broken-refs');
+    git(tmp, 'init', '-b', 'main', main);
+    git(main, 'commit', '--allow-empty', '-m', 'init');
+    const path = join(tmp, 'broken-refs-wt');
+    git(main, 'worktree', 'add', '-b', 'wt', path);
+    writeFileSync(join(main, '.git', 'packed-refs'), '# pack-refs with: peeled fully-peeled sorted \nnot a ref line\n');
+    const [w] = worktreeStates([{ id: 'b', checkouts: [main] }], { now: Date.parse(LATER), processes: [] }).filter((x) => x.path.endsWith(`${sep}broken-refs-wt`));
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /git could not list its per-worktree refs/);
+  });
+
   test('names a worktree that git leaves on disk with no error as half removed', { skip: process.platform !== 'win32' && 'git for Windows only' }, () => {
     const left = join(tmp, 'left');
     git(repo, 'worktree', 'add', '-b', 'left', left);
@@ -367,6 +397,12 @@ describe('owner files', () => {
       assert.equal(w.state, 'work', name);
       assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.split('/')[0]}/\\.git\\)`), name);
     }
+  });
+
+  test('a .git entry in any case is the owner\'s: Windows git reads .GIT as a repo', () => {
+    const w = stateWith('nested-upper', { 'dist/.GIT/HEAD': 'only copy', 'dist/index.html': 'built' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /1 nested \.git entries git would delete \(dist\/\.GIT\)/);
   });
 
   test('a .git entry at any depth of a rebuilt folder is the owner\'s', () => {
