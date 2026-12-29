@@ -2084,11 +2084,11 @@ describe('steward limits', () => {
     ]) assert.equal(why(cmd), null, `a GraphQL variable is not a shell variable: ${cmd}`);
   });
 
-  // Built by running every walls form of the PR #2 review rounds 1 to 3, steward-wall-proofs.txt and probe-fixC-final.tsv
-  // through decide() at 80119a8 (fixD-probe.mjs). Each row is a form 80119a8 refuses and the wall that refused it. The same
-  // wall must refuse it now, or the steward limit, which only the owner's yes passes. With that yes, the same wall must still
-  // refuse it.
-  test('every form refused at 80119a8 is still refused by the same wall', () => {
+  // Built by running every walls form of the PR #2 review rounds 1 to 4, steward-wall-proofs.txt and probe-fixC-final.tsv
+  // through decide() at 80119a8 and 2d174ca (fixD-probe.mjs, fixF-probe.mjs). Each row is a form 80119a8 or 2d174ca refuses
+  // and the wall that refused it. The same wall must refuse it now, or the steward limit, which only the owner's yes passes.
+  // With that yes, the same wall must still refuse it.
+  test('every form refused at 80119a8 or 2d174ca is still refused by the same wall', () => {
     const input = join(tmp, 'auto-merge.json');
     writeFileSync(input, '{"query":"\\u006dutation { enablePullRequestAutoMerge(input: {pullRequestId: 1}) { clientMutationId } }"}');
     const WALLS = {
@@ -2161,6 +2161,40 @@ describe('steward limits', () => {
       ["/tool", "git push -f https://github.com/org/app.git task", "push URL"],
       ["/tool", "git push -f git@github.com:ORG/APP.git task", "push URL"],
       ["/tool", "gh issue comment 7 -R ORG/App -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/app -b hi", "steward"],
+      ["/tool", "gh -Rorg/app issue comment 7 -b hi", "steward"],
+      ["/tool", "gh issue close 7 -Rorg/app -c done", "steward"],
+      ["/tool", "gh issue create -Rorg/app -t x -b y", "steward"],
+      ["/tool", "gh issue comment 7 -R org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -R org/a$\"\"pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 --repo=org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 --repo org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -R'org/app' -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -R github.com/org/a$''pp -b hi", "steward"],
+      ["/tool", "gh issue comment https://github.com/org/a$''pp/issues/7 -b hi", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/app -b hi; cd /tool", "steward"],
+      ["/tool", "bash -c 'gh issue comment 7 -Rorg/app -b hi'", "steward"],
+      ["/tool", "gh issue comment 7 -Rorg/app -b hi", "steward", 'ps'],
+      ["/tool", "gh api graphql -f query='mutation { x }' -Rorg/app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -R org/$''app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi --repo=org/$''app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -Rorg/$''app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -R org/$\"\"app", "steward"],
+      ["/tool", "gh issue comment 7 -b hi -R org/\\\napp", "steward"],
+      ["/tool", "gh -R org/$''app issue comment 7 -b hi", "steward"],
+      ["/tool", "gh issue create -R org/$''app -t x -b y", "steward"],
+      ["/tool", "gh issue close 7 -R org/$''app -c done", "steward"],
+      ["/tool", "gh issue comment https://github.com/org/$''app/issues/7 -b hi", "steward"],
+      // Refused at 2d174ca, not at 80119a8.
+      ["/tool", "gh run cancel 5 -Rorg/app", "steward"],
+      ["/tool", "gh run cancel 5 -R org/a$''pp", "steward"],
+      ["/tool", "sh -c \"gh run cancel 5 -R org/a\\$''pp\"", "steward"],
+      ["/tool", "gh run delete 5 -Rorg/app", "steward"],
+      ["/tool", "gh workflow disable codeql.yml -Rorg/app", "steward"],
+      ["/tool", "gh workflow run ci.yml -Rorg/app", "steward"],
+      ["/tool", "gh workflow disable codeql.yml -R org/$''app", "steward"],
+      ["/tool", "gh run cancel 5 -R org/$''app", "steward"],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
@@ -2202,6 +2236,7 @@ describe('steward limits', () => {
       'gh issue comment https://github.com:443/org/app/issues/7 -b hi', 'gh issue comment 7 -R ORG/App -b hi', "gh issue comment 7 -R $'org/\\x61pp' -b hi",
       'gh pr comment 7 -R acme/tool -b "see org/app#5"', "gh issue comment 7 -R 'org'/'app' -b hi", 'gh_repo=org/app gh issue comment 7 -b hi',
       'x=GH_REPO=org/app; export $x; gh issue comment 7 -b hi', 'X=GH_; export ${X}REPO=org/app; gh issue comment 7 -b hi',
+      'gh run rerun 5 -dRorg/app', "gh run rerun 5 -dR org/a$''pp", "gh run rerun 5 -dRorg/a$''pp", "gh pr comment 7 -R acme/tool -b org/a$''pp",
     ]) assert.match(why(cmd, '/tool') ?? `allowed: ${cmd}`, LIMIT, cmd);
     for (const u of urls) assert.match(decide(fromPowerShell(`gh issue close ${u} --comment done`), '/tool', deps()) ?? `allowed: ${u}`, LIMIT, `PS> ${u}`);
     const named = deps({ registry: () => [{ ...project(false), checkouts: ['C:\\Code\\Aker-App'] }] });
@@ -2239,6 +2274,7 @@ describe('steward limits', () => {
       'gh pr comment 2 -R acme/tool -b "$(cat notes.md)"', 'gh pr comment 2 -R acme/tool --body="export GH_REPO first, then set GIT_DIR"',
       'git commit -m "read GIT_DIR=x and GH_REPO=y" && git push -f origin task', 'echo $GH_REPO; gh issue comment 7 -b x',
       'GIT_EDITOR=true git rebase --continue && git push --force-with-lease origin task', 'GIT_TERMINAL_PROMPT=0 git push -f origin task',
+      'gh issue comment 7 -Racme/tool -b hi', 'gh run cancel 5 -Racme/tool', 'gh pr comment 7 -Racme/tool -b hi',
     ]) assert.equal(why(cmd, '/tool'), null, cmd);
     assert.equal(why('git push origin task'), null, 'a plain push in Aker');
   });
@@ -2258,6 +2294,16 @@ describe('steward limits', () => {
     const unknown = why('cd $X && git push -f origin task', '/tool');
     assert.match(unknown, TARGET);
     assert.doesNotMatch(unknown, /not allowed in Aker/);
+  });
+
+  test('a line that enters more than 20 folders is refused as unknown, and each folder costs its git calls once', () => {
+    const cds = (n) => Array.from({ length: n }, (_, i) => `cd /t${i}`).join('; ');
+    assert.match(why(`${cds(21)}; gh pr ready 2 -R acme/tool`, '/tool') ?? 'allowed', /cannot tell the target.*more than 20 folders/);
+    const calls = [];
+    const base = deps();
+    const counted = { ...base, originUrl: (dir) => (calls.push(`origin ${dir}`), base.originUrl(dir)), mainCheckout: (dir) => (calls.push(`main ${dir}`), null) };
+    assert.equal(why(`${cds(18)}; cd /tool; gh pr ready 2 -R acme/tool; gh pr comment 2 -R acme/tool -b hi`, '/tool', counted), null);
+    for (let i = 0; i < 18; i++) assert.equal(calls.filter((c) => c.endsWith(`t${i}`)).length, 2, `t${i}`);
   });
 
   test('a configured + refspec, an unknown folder and a named repo from another folder are refused too', () => {
@@ -2306,6 +2352,45 @@ describe('steward limits', () => {
   test('a registry that cannot be read refuses these actions', () => {
     const broken = deps({ registry: () => { throw new Error('bad json'); } });
     assert.match(why('gh pr comment 7 -R acme/tool -b x', '/tool', broken), /projects\.json cannot be read/);
+  });
+
+  test('a gh api graphql mutation whose query file names a limited repo is refused', () => {
+    writeFileSync(join(tmp, 'names-aker.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "https://github.com/org/app/pull/7"}) { clientMutationId } }');
+    writeFileSync(join(tmp, 'names-none.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "hi"}) { clientMutationId } }');
+    assert.match(why('gh api graphql -F query=@names-aker.graphql', tmp) ?? 'allowed', LIMIT);
+    assert.equal(why('gh api graphql -F query=@names-none.graphql', tmp), null);
+  });
+
+  test('round 4 low forms: += and ${X:=}, an empty variable as the command, gh api -iX, a shell startup file, deep nesting', () => {
+    for (const cmd of [
+      'export GH_REPO+=$(cat f); gh issue comment 7 -b hi', 'declare -x GH_REPO+=x; gh issue comment 7 -b hi', 'typeset -x GH_REPO+=x; gh issue comment 7 -b hi',
+      'export GH_REP{O,}=x; gh issue comment 7 -b hi', 'set -a; : ${GH_REPO:=$(cat f)}; gh issue comment 7 -b hi', 'GH_REPO+=x gh issue comment 7 -b hi',
+      'export BASH_ENV=f; bash -c "gh pr comment 7 -R acme/tool -b x"', "ENV=f sh -i -c 'gh pr comment 7 -R acme/tool -b x'", "bash --rcfile f -i -c 'gh pr comment 7 -R acme/tool -b x'",
+      'gh pr review -c $U -b ok -R acme/tool', 'gh pr review --comment "$(cat u)" -b ok -R acme/tool',
+    ]) assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
+    for (const cmd of ['A+=1 gh pr merge 7 -R org/app --squash', 'HARNESS_OWNER_PR+=1 gh issue comment 7 -R org/app -b hi', '$NOPE gh pr merge 7 -R org/app --squash', '${NOPE} gh issue comment 7 -R org/app -b hi', 'gh api -iX DELETE repos/org/app/git/refs/heads/x'])
+      assert.match(why(cmd, '/tool') ?? 'allowed', LIMIT, cmd);
+    assert.match(why('gh api -iX PUT repos/org/app/pulls/7/merge', '/tool') ?? 'allowed', /merges without the pr-check requirement/);
+    assert.match(why(`eval 'eval "eval \\"eval gh pr merge 7 -R org/app --squash\\""'`, '/tool') ?? 'allowed', /more than three levels deep/);
+    for (const cmd of ['export A+=x; gh issue comment 7 -R acme/tool -b hi', '$NOPE gh pr merge 2 -R acme/tool --squash', 'gh pr review 7 -c -b ok -R acme/tool', `eval 'eval "eval \\"eval echo hi\\""'`, 'gh api -i repos/org/app/pulls/7'])
+      assert.equal(why(cmd, '/tool'), null, cmd);
+  });
+
+  test('a push of a branch the wall cannot read is refused with that reason, not as a force push', () => {
+    for (const cmd of ['git push origin "$(git branch --show-current)"', 'git push -u origin "$(git rev-parse --abbrev-ref HEAD)"'])
+      assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Aker/, cmd);
+  });
+
+  test('PowerShell and cmd env writes and folder changes the wall cannot read make the target unknown', () => {
+    for (const cmd of [
+      "Set-Item -Path ('en'+'v:GH_REPO') -Value (gc f); gh issue comment 7 -b hi", "New-Item -Path ('en'+'v:GH_REPO') -Value (gc f); gh issue comment 7 -b hi",
+      "$p = 'en'+'v:GH_REPO'; si $p (gc f); gh issue comment 7 -b hi", "[Environment]::('SetEnvironment'+'Variable')('GH_REPO', (gc f)); gh issue comment 7 -b hi",
+      'Push-Location -Path (gc f); git push -f origin task', 'sl -LiteralPath (gc f); git push -f origin task', 'gc f | sl; git push -f origin task',
+    ]) assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', TARGET, cmd);
+    for (const cmd of ['cmd /c "set /p GH_REPO=<f && gh issue comment 7 -b hi"', 'cmd /c "cd /d %X% && git push -f origin task"', 'cmd /c "pushd %X% && git push -f origin task"', "xargs -I{} sh -c 'cd {} && git push -f origin task' < f"])
+      assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
+    assert.equal(decide(fromPowerShell("Set-Location -Path 'C:\\Program Files (x86)'; git push -f origin task"), '/tool', deps()), null);
+    assert.equal(decide(fromPowerShell('Set-Item -Path .\\x.txt -Value hi; gh issue comment 7 -R acme/tool -b hi'), '/tool', deps()), null);
   });
 
   test('PowerShell goes through the same wall', () => {

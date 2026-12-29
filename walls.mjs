@@ -252,7 +252,7 @@ export function splitCommands(src, inputs = null) {
   return cmds;
 }
 
-const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/;
 // Prefix commands that run the rest of the line, with the options of theirs that take a value.
 const WRAPPERS = {
   command: [],
@@ -296,8 +296,10 @@ function unwrap(words) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
-    if (ENV_ASSIGN.test(w)) {
-      env[w.slice(0, w.indexOf('='))] = w.slice(w.indexOf('=') + 1);
+    const assign = w.match(ENV_ASSIGN);
+    if (assign) {
+      // `NAME+=x` adds to a value the wall can't read.
+      env[assign[1]] = `${assign[2] ? `$${assign[1]}` : ''}${w.slice(assign[0].length)}`;
       i++;
       continue;
     }
@@ -1044,11 +1046,25 @@ const limitReason = (what, project) =>
     : `\`${what}\` is not allowed in ${project.name}: ${LIMITS} ${LIMIT_RULE}`;
 
 // What the walk of one command line has seen, for the steward rule: each folder it entered (null for one it can't read),
-// each text it read, the first command that can change a later target unseen, and the first that can change git config.
+// each text it read, the first command that can change a later target unseen, the first that can change git config, and
+// the git facts read for each folder, so that each folder costs its git calls once per line.
 let lineFolders = [];
 let lineTexts = [];
 let lineBlind = null;
 let lineConfig = null;
+let lineGit = new Map();
+const gitOnce = (deps, read, folder) => {
+  const key = `${read} ${folder}`;
+  if (!lineGit.has(key)) lineGit.set(key, deps[read](folder));
+  return lineGit.get(key);
+};
+// The most folders the steward rule reads on one line. Each costs two git calls, and a hook killed at its timeout lets
+// the command run.
+const MAX_FOLDERS = 20;
+
+// PowerShell and cmd ways to set an env variable: env:, SetEnvironmentVariable, a member name or a Set-Item or New-Item
+// path built at run time, and cmd `set /p`.
+const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|si|new-item|ni)\s+(-(literal)?path:?\s*)?[($]|\bset\s+\/p\b/i;
 
 // Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
 const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
@@ -1067,9 +1083,12 @@ const UNREAD = /[$`]|\{[^{}\s]*(,|\.\.)[^{}\s]*\}/;
 /** Notes a command that can change the folder, repo or git config of later commands in a way the wall can't read. */
 function noteHidden(name, args, env) {
   const n = name.toLowerCase();
-  const assigned = SETS_VAR.has(n) ? args.filter((a) => !a.startsWith('-')).map((a) => a.split('=')[0]) : n === ':' ? [args.join('').match(/^\$([\w:]+)=/)?.[1] ?? ''] : [];
-  const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name);
-  const set = [...Object.keys(env), ...assigned].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^env:|[$`]/i.test(k));
+  const assigned = SETS_VAR.has(n) ? args.filter((a) => !a.startsWith('-')).map((a) => a.split(/\+?=/)[0]) : n === ':' ? [args.join('').match(/^\$([\w:]+)=/)?.[1] ?? ''] : [];
+  // `${NAME:=value}` sets NAME in any command.
+  const expanded = args.flatMap((a) => [...a.matchAll(/\$\{(\w+):?=/g)].map((m) => m[1]));
+  // A shell first runs the file that BASH_ENV, ENV, --rcfile or --init-file names.
+  const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name) || (SHELLS.has(n) && args.some((a) => /^--(rcfile|init-file)$/.test(a)));
+  const set = [...Object.keys(env), ...assigned, ...expanded].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^(env:|bash_env$|env$)|[$`{]/i.test(k));
   const why = runs ? `\`${name}\` runs or reads text` : set === undefined ? null : `it sets ${set}`;
   if (!why) return;
   lineBlind ??= why;
@@ -1083,7 +1102,7 @@ const reText = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** owner/name of each repo of a limited project (its checkouts' origins when it lists none), and its folders as text. */
 function projectNames(p, deps) {
-  const repos = (p.repos?.length ? p.repos : (p.checkouts ?? []).map((c) => deps.originUrl(c))).map(repoOf).filter(Boolean);
+  const repos = (p.repos?.length ? p.repos : (p.checkouts ?? []).map((c) => gitOnce(deps, 'originUrl', c))).map(repoOf).filter(Boolean);
   const home = flatPath(homeDir());
   const folders = (p.checkouts ?? []).map(flatPath).filter(Boolean).flatMap((f) => (f.startsWith(`${home}/`) ? [f, ...['~', '$home', '${home}'].map((h) => h + f.slice(home.length))] : [f]));
   return { repos, folders };
@@ -1091,10 +1110,11 @@ function projectNames(p, deps) {
 
 /**
  * The limited project that a limited action may act on, or null. One rule, which only refuses more. The action may act on
- * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) any word on the line,
- * inside quotes too, names one: its repo on any host, in any case, or its folder; or (3) the line can change the target
- * in a way the wall can't read: `blind` says how for this command, lineBlind for an earlier one. `named` holds the repos
- * the command names: a limited project that lists no repos may own any of them but the origin of `dir`.
+ * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) a repo the command names
+ * (`named`: -R, --repo, GH_REPO, a URL or an API path, as the parser reads them) is one of its repos, or any word on the
+ * line, raw or as the shell gives it, inside quotes too, names one: its repo on any host, in any case, or its folder; or
+ * (3) the line can change the target in a way the wall can't read: `blind` says how for this command, lineBlind for an
+ * earlier one. A limited project that lists no repos may own any named repo but the origin of `dir`.
  */
 function stewardTarget(dir, deps, blind = null, named = []) {
   let projects;
@@ -1106,24 +1126,29 @@ function stewardTarget(dir, deps, blind = null, named = []) {
   const limited = projects.filter((p) => p.stewardLimits);
   if (!limited.length) return null;
   const folders = [...new Set([...lineFolders, dir])];
-  const known = folders.filter((f) => f !== null).map((f) => ({ dirs: [f, deps.mainCheckout(f)].filter(Boolean), origin: repoOf(deps.originUrl(f)) }));
+  const paths = folders.filter((f) => f !== null);
+  const many = paths.length > MAX_FOLDERS;
+  const known = many ? [] : paths.map((f) => ({ dirs: [f, gitOnce(deps, 'mainCheckout', f)].filter(Boolean), origin: repoOf(gitOnce(deps, 'originUrl', f)) }));
   const text = lineTexts.join('\n');
   const texts = [text, unescaped(text)].flatMap((t) => [flatText(t, '/'), flatText(t, '')]);
   const names = limited.map((p) => ({ p, ...projectNames(p, deps) }));
   const hit = names
     .filter(({ p, repos, folders: forms }) =>
+      named.some((r) => repos.includes(r)) ||
       known.some((f) => repos.includes(f.origin) || f.dirs.some((d) => projectForFolder([{ checkouts: p.checkouts ?? [] }], d))) ||
-      texts.some((t) => repos.some((r) => new RegExp(`(?<![\\w.-])${reText(r)}(?![\\w-])`).test(t)) || forms.some((f) => new RegExp(`${reText(f)}(?![\\w.-])`).test(t))),
+      // A repo word may be glued to a short flag: `-Rorg/app`, `-dRorg/app`.
+      texts.some((t) => repos.some((r) => new RegExp(`(?:(?<![\\w.-])|(?<=(?:^|[^\\w.-])-[a-z]+))${reText(r)}(?![\\w-])`).test(t)) || forms.some((f) => new RegExp(`${reText(f)}(?![\\w.-])`).test(t))),
     )
     .map(({ p }) => p);
   const why = hit.length
     ? null
     : (blind ??
       lineBlind ??
+      (many ? `the line enters more than ${MAX_FOLDERS} folders` : null) ??
       (folders.includes(null) ? 'a folder named by a variable, a command or `cd -`' : null) ??
-      (/env:|setenvironmentvariable/i.test(text) ? 'a PowerShell env: write' : null) ??
+      (ENV_WRITE.test(text) ? 'a PowerShell or cmd env write' : null) ??
       (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null) ??
-      (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(deps.originUrl(dir))) ? 'a repo that a limited project with no repos listed may own' : null));
+      (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(gitOnce(deps, 'originUrl', dir))) ? 'a repo that a limited project with no repos listed may own' : null));
   if (!hit.length && !why) return null;
   const ps = hit.length ? hit : limited;
   return { name: ps.map((p) => p.name).join(' or '), stewardLimits: { post: ps.every((p) => p.stewardLimits.post) }, blind: why };
@@ -1196,7 +1221,6 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   const path = apiPath(endpoint, repoFlag, env, cwd, deps);
   const m = path.match(/^repos\/([^/]+\/[^/]+)/i);
   if (!m && !/^(repositories\/|[$`])/i.test(path)) return null;
-  lineTexts.push(path);
   const blind = !m || /[$`]/.test(m[1]) ? 'an API path with a repo number or a variable' : unreadRepo;
   const project = stewardTarget(cwd, deps, blind, m ? [m[1].toLowerCase()] : []);
   if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
@@ -1210,7 +1234,8 @@ const REWRITE_REFSPEC = /^(\+|:.)/;
 
 /**
  * Reads `git push` arguments: `rewrite` when it may overwrite or delete a remote branch (a force, mirror, delete or prune
- * option, a `+` or `:` refspec typed or configured, or a refspec the wall can't read), and the remote it names.
+ * option, or a `+` or `:` refspec typed or configured), `unread` when a remote or refspec is a word the wall can't read
+ * (it may be one of those), and the remote it names.
  */
 function readPush(rest, dir, deps) {
   const positionals = [];
@@ -1225,9 +1250,9 @@ function readPush(rest, dir, deps) {
     else if (PUSH_VALUE.has(a)) j++;
     else if (!a.startsWith('-')) positionals.push(a);
   }
-  if (positionals.some((a) => REWRITE_REFSPEC.test(a) || UNREAD.test(a))) rewrite = true;
+  if (positionals.some((a) => REWRITE_REFSPEC.test(a))) rewrite = true;
   if (positionals.length < 2 && dir !== null && deps.configAll(dir, 'remote.origin.push').some((r) => REWRITE_REFSPEC.test(r))) rewrite = true;
-  return { rewrite, remote: positionals[0] ?? repo };
+  return { rewrite, unread: positionals.some((a) => UNREAD.test(a)), remote: positionals[0] ?? repo };
 }
 
 /** @returns {string | null} why steward limits refuse this force push, branch delete or push with unread config, or null */
@@ -1238,7 +1263,7 @@ function checkLimitedPush(args, env, cwd, deps) {
   const globals = args.slice(0, args.length - rest.length - 1);
   const config = globals.some((a, j) => a.startsWith('--config-env') || (globals[j - 1] === '-c' && CONFIG_KEY.test(a)));
   const push = readPush(rest, dir, deps);
-  const what = push.rewrite ? 'git push --force or --delete' : config || lineConfig ? 'git push with git config the wall cannot read' : null;
+  const what = push.rewrite ? 'git push --force or --delete' : push.unread ? 'git push of a remote or branch that the wall cannot read' : config || lineConfig ? 'git push with git config the wall cannot read' : null;
   if (!what) return null;
   const blind = config ? 'git config set on the command' : UNREAD.test(push.remote ?? '') ? 'a remote named by a variable' : null;
   const project = stewardTarget(dir, deps, blind);
@@ -1252,13 +1277,17 @@ const REPO_FREE = new Set(['create', 'new', 'list', 'ls', 'clone', 'fork', 'giti
 const MERGE_VALUE = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo']);
 const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
 const TEXT_VALUE = new Set(['-b', '--body', '-t', '--title', '--subject', '-c', '--comment', '-F', '--body-file']);
-/** The arguments that can select a PR, issue or repo, read as gh reads flags: not a body, title, subject or comment. */
-function selectors(args) {
+/**
+ * The arguments that can select a PR, issue or repo, read as gh reads flags: not a body, title, subject or comment. In
+ * `gh pr review` (`review`), -c and --comment take no value.
+ */
+function selectors(args, review) {
+  const text = (f) => TEXT_VALUE.has(f) && !(review && (f === '-c' || f === '--comment'));
   const out = [];
   for (let j = 0; j < args.length; j++) {
     const a = args[j];
-    if (TEXT_VALUE.has(a)) j++;
-    else if (!TEXT_VALUE.has(a.split('=')[0]) && !TEXT_VALUE.has(a.slice(0, 2))) out.push(a);
+    if (text(a)) j++;
+    else if (!text(a.split('=')[0]) && !text(a.slice(0, 2))) out.push(a);
   }
   return out;
 }
@@ -1321,17 +1350,18 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   // must be the origin, since an option value (`--source x/y`) can name a repo too.
   const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
   const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, rest);
+  const picks = selectors(rest, group === 'pr' && sub === 'review');
   if (act) {
     const repos = [flagged, env.GH_REPO].filter((r) => r != null);
-    const unread = [...repos, ...selectors(rest)].some((w) => UNREAD.test(w)) ? 'a repo, PR or issue named by a variable or a brace' : repos.some((r) => !repoOf(r)) ? 'a repo name the wall cannot read' : null;
-    const namedRepos = [...repos, ...selectors(rest).filter((w) => /github\.com[:/]/i.test(w))].map(repoOf).filter(Boolean);
+    const unread = [...repos, ...picks].some((w) => UNREAD.test(w)) ? 'a repo, PR or issue named by a variable or a brace' : repos.some((r) => !repoOf(r)) ? 'a repo name the wall cannot read' : null;
+    const namedRepos = [...repos, ...picks.filter((w) => /github\.com[:/]/i.test(w))].map(repoOf).filter(Boolean);
     const project = stewardTarget(cwd, deps, act.blind ?? unread, namedRepos);
     if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
   }
   if (group !== 'pr' && group !== 'repo') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
-  const url = selectors(rest).map((a) => a.match(PR_URL)).find(Boolean);
+  const url = picks.map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.
   const origin = cwd === null ? repoOf(named) : repoOf(deps.originUrl(cwd));
@@ -1593,13 +1623,14 @@ function parseGhApi(args) {
     if (key !== '--input') fields.push({ name: value.split('=')[0], value: value.slice(value.indexOf('=') + 1), file: from });
   };
   for (let j = 0; j < rest.length; j++) {
-    const a = rest[j];
+    // -i takes no value, so `-iX PUT` is `-i -X PUT`.
+    const a = rest[j].replace(/^-i+(?=[^-i])/, '-');
     const eq = a.indexOf('=');
     const long = a.startsWith('--') && eq > 0;
     const key = long ? a.slice(0, eq) : a;
     const value = () => (long ? a.slice(eq + 1) : (rest[++j] ?? ''));
     if (['-X', '--method'].includes(key)) method = value();
-    else if (/^-i?X./.test(a)) method = a.slice(a.indexOf('X') + 1).replace(/^=/, '');
+    else if (/^-X./.test(a)) method = a.slice(2).replace(/^=/, '');
     else if (FIELD.has(key)) field(key, value());
     else if (/^-[fF]./.test(a)) field(a.slice(0, 2), a.slice(2));
     else if (valued.has(key)) value();
@@ -2038,7 +2069,8 @@ export function fromPowerShell(src) {
 }
 
 /** cmd.exe command text as sh text: a backslash is a plain character and `^` escapes the next one. */
-const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1');
+// `cd /d X` in cmd also changes the drive: it is `cd X`.
+const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
 
 // powershell/pwsh options that take a value (lower case, without the dash).
 const PS_VALUE = new Set(['executionpolicy', 'ep', 'ex', 'windowstyle', 'w', 'version', 'v', 'outputformat', 'o', 'of', 'inputformat', 'if', 'i', 'configurationname', 'config', 'workingdirectory', 'wd', 'psconsolefile', 'settingsfile', 'custompipename']);
@@ -2135,6 +2167,8 @@ function assignsNameOf(word, command) {
  * @returns {string | null} why it is blocked, or null to let it run
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
+  // The wall reads three levels of eval, sh -c and wrappers. A deeper text that may call gh, git or vercel is refused.
+  if (depth > 3) return /\b(gh|git|vercel|vc)\b/.test(command) ? 'this command nests eval, sh -c or wrappers more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -2150,6 +2184,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineTexts = [];
     lineBlind = null;
     lineConfig = null;
+    lineGit = new Map();
   }
   lineTexts.push(command);
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
@@ -2164,6 +2199,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const heads = new Map();
   const inputs = [];
   const commands = splitCommands(command, inputs);
+  // The words as the shell gives them to the program, too: `org/a$''pp` is org/app to gh.
+  lineTexts.push(...commands.map((words) => words.join(' ')));
   for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
@@ -2184,7 +2221,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     noteHidden(words.length ? commandName(words[0]) : '', words.slice(1), unwrapped.env);
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
     const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
-    if (unwrapped.inner && depth < 3) {
+    if (unwrapped.inner) {
       const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
       if (nested) return nested;
     }
@@ -2192,6 +2229,11 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!scriptLevel) lineLate ??= checkSecretStdin(words, raw, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
+    // An empty variable as the command name leaves the next word as the command: `$NOPE gh pr merge`.
+    if (/^\$(\w+|\{\w+\})$/.test(words[0]) && words.length > 1) {
+      const nested = decide(words.slice(1).map(shQuote).join(' '), here, deps, depth + 1, env);
+      if (nested) return nested;
+    }
     if (/\s/.test(words[0]) && depth < 3) {
       const nested = decide(words.join(' '), here, deps, depth + 1, env);
       if (nested) return nested;
@@ -2209,9 +2251,10 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (name === 'cd' || name === 'pushd' || PS_CD.has(name.toLowerCase())) {
       const target = args.map((a) => a.replace(/^-(literal)?path:/i, '')).find((a) => !a.startsWith('-') || a === '-');
-      const t = target === '-' ? '$OLDPWD' : hostPath(target ?? '~');
-      // A folder named by a variable or command can't be known here; checks that need it are skipped.
-      dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
+      const t = target === '-' ? '$OLDPWD' : target === undefined && PS_CD.has(name.toLowerCase()) ? '$INPUT' : hostPath(target ?? '~');
+      // A folder named by a variable, a command, a PowerShell pipe (`gc f | sl`), cmd %X% or xargs {} can't be known here;
+      // checks that need it are skipped.
+      dir = dir === null || /[$`]|^\(|%\w+%|\{\}/.test(t) ? null : resolve(dir, t);
       lineFolders.push(dir);
       continue;
     }
@@ -2228,12 +2271,12 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         if (inner) return inner;
       }
     }
-    if (name === 'eval' && depth < 3) {
+    if (name === 'eval') {
       const inner = decide(args.join(' '), dir, deps, depth + 1, env);
       if (inner) return inner;
       continue;
     }
-    if (SHELLS.has(name) && depth < 3) {
+    if (SHELLS.has(name)) {
       const c = args.indexOf('-c');
       const flagC = c >= 0 ? c : args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const at = args[flagC + 1] === '--' ? flagC + 2 : flagC + 1;
@@ -2252,7 +2295,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (name === 'cmd') {
       // `cmd /c text` runs the rest of the line; Git Bash writes the switch as //c.
       const c = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a));
-      if (c >= 0 && c + 1 < args.length && depth < 3) {
+      if (c >= 0 && c + 1 < args.length) {
         const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -2261,7 +2304,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (name === 'powershell' || name === 'pwsh') {
       const ps = psCommandText(name, args);
       if (ps?.refuse) return ps.refuse;
-      if (ps && depth < 3) {
+      if (ps) {
         const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -2270,7 +2313,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if ((['rm', 'mv', 'unlink', 'rmdir', 'find', 'trash', 'shred'].includes(name) && args.some((a) => /\.vercel\b/.test(a))) || (name === 'git' && args.includes('clean'))) unlinked = true;
     if ((/[$`]/.test(words[0]) && (/(^|[^\w-])(vercel|vc)(?![\w-])/i.test(command.replace(/['"\\]/g, '')) || assignsNameOf(words[0], command))) || substitutesGit(words[0]) || /\\(x[0-9a-f]|u[0-9a-f]|[0-7])/i.test(words[0])) return 'a command name built from a variable, a substitution or an escape code can\'t be checked when the line mentions vercel, or when it may be vercel, gh or git. Run the command by its plain name.';
     if (/^(.*\/)?[^/]*(vercel|vc)[^/]*$/i.test(words[0]) && /[{*?[]/.test(words[0]) && !isVercelBin(words[0])) return 'a command name built from a glob or brace expansion that includes vercel can\'t be checked. Run `vercel` by its plain name.';
-    if (depth < 3 && (STRING_RUNNERS.has(name) || name === 'git')) {
+    if (STRING_RUNNERS.has(name) || name === 'git') {
       // Programs that run a string they are given as a command line: `watch 'vercel --prod'`, `git rebase -x '...'`, `git -c alias.d='!...' d`.
       const lines = args.flatMap((a, j) => {
         const alias = a.match(/^(?:alias\.[^=]+=)?!([\s\S]*)$/);
@@ -2282,7 +2325,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         if (nested) return nested;
       }
     }
-    if (name === 'find' && depth < 3) {
+    if (name === 'find') {
       const e = args.findIndex((a) => a === '-exec' || a === '-execdir' || a === '-ok');
       if (e >= 0) {
         const end = args.findIndex((a, j) => j > e && (a === ';' || a === '+'));

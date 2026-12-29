@@ -479,8 +479,9 @@ describe('with no sh on PATH', { skip: process.platform !== 'win32' && 'Windows 
     writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ prepare: 'echo ready | cat > prepared.txt', steps: [{ name: 'tests', run: 'true' }] }));
     const r = spawnSync(process.execPath, [join(ROOT, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: repo, env: powershellEnv(sid), encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    for (let i = 0; i < 100 && !existsSync(done); i++) await new Promise((ok) => setTimeout(ok, 100));
-    assert.equal(readFileSync(done, 'utf8').trim(), 'ready');
+    const text = () => (existsSync(done) ? readFileSync(done, 'utf8').trim() : '');
+    for (let i = 0; i < 100 && text() !== 'ready'; i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(text(), 'ready');
     rmSync(done);
   });
 });
