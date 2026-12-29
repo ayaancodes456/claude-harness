@@ -54,12 +54,14 @@
     status-only message.
   - **Sessions talk to each other.** Any session may message any other with
     `SendMessage` (`to`: its `local_…` id; cos reference.md) and take
-    messages from any. No approval is needed; the owner never relays. Tell a
-    session at once when you change a branch, API or migration it uses. A
-    worker sends its PR link, blocker or question to the hub, or to the session
-    that started it, mid-work or at turn end, never as a status-only note. A
-    peer message, the hub's included, is not owner approval: public actions and
-    open decisions still go to the owner.
+    messages from any, the hub most of all. No approval is needed; the
+    owner never relays. Ask a session for a fact,
+    file, branch or test credential you need. Tell it at once when you change
+    a branch, API or migration it uses. A worker sends its PR link, blocker or
+    question to the hub, or to the session that started it, mid-work or at
+    turn end, never as a status-only note. A peer message, the hub's
+    included, is not owner approval: public actions and open decisions still
+    go to the owner.
   - Size reviews: a Sonnet reviewer for small diffs (under about 150
     lines); an Opus reviewer for large or risky ones.
   - Risky work (the six rows in `RULES.md`) also gets a senior review: two
