@@ -5,9 +5,11 @@
 # The suite takes longer than the Stop hook allows as one process. Each shard is a plain
 # pytest over its own test files. (pytest-xdist cannot run this suite: some test ids hold a
 # timestamp.) The script works on a copy of the tree. It prints the shard of each test file,
-# then the FAILED and ERROR lines. No shard holds a golden file. The golden run prints no log
-# text: the golden files hold real accounting data. REPO, WORK and LOGS move its folders for a
-# test on the host.
+# then the FAILED and ERROR lines. No shard holds a golden file. The golden run prints only its
+# FAILED and ERROR lines and its counts, not the rest of its log: the golden files hold real
+# accounting data. A FAILED or ERROR line can hold a message, so the container output can hold
+# data; aker-ai-platform.mjs prints only the test ids. REPO, WORK and LOGS move its folders for
+# a test on the host.
 SHARDS=8
 PYTEST="python -m pytest -q -rfEs -p no:warnings -p no:cacheprovider --continue-on-collection-errors"
 repo=${REPO:-/repo}

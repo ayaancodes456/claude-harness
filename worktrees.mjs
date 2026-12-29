@@ -89,6 +89,9 @@ function changes(cwd) {
 }
 
 const WALK_MS = 10_000;
+// The files and folders in a worktree's git dir while a rebase, merge, cherry-pick, revert or bisect is stopped. A stopped
+// `rebase --autostash` holds the owner's edit only in rebase-merge/autostash, and a removal deletes it.
+const OPERATIONS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer'];
 
 /**
  * The entries named .git below the root, in the folders that git status does not list and in the spare ignored folders:
@@ -101,8 +104,8 @@ function nestedGit(cwd, listed) {
   const walk = (rel) => {
     if (Date.now() > deadline) throw new Error('too slow');
     for (const d of readdirSync(join(cwd, rel), { withFileTypes: true })) {
-      if (d.name === '.git') {
-        if (rel) found.push(`${rel}.git`);
+      if (d.name.toLowerCase() === '.git') {
+        if (rel) found.push(`${rel}${d.name}`);
       } else if (d.isDirectory() && !listed.has(`${rel}${d.name}/`)) walk(`${rel}${d.name}/`);
     }
   };
@@ -133,32 +136,35 @@ function hiddenChanges(cwd) {
 }
 
 /**
- * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null, refs: string[]|null}}
+ * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null, refs: string[]|null, operations: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
  * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root, `refs` the refs of
- * this worktree only (refs/worktree, refs/bisect, refs/rewritten), which its removal deletes. `unpushedHead` is
+ * this worktree only (refs/worktree, refs/bisect, refs/rewritten), which its removal deletes. `operations` names the stopped operations of its git dir (OPERATIONS). `unpushedHead` is
  * true for a detached HEAD that no remote-tracking branch holds: it may be the only way back to commits made on it.
  */
 export function inspectWorktree(wt, baseRef, { now = Date.now() } = {}) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], refs: [], unpushedHead: false };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], refs: [], operations: [], unpushedHead: false };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
   const unpushedHead = !wt.branch && !git(wt.path, 'for-each-ref', '--count=1', '--contains', 'HEAD', '--format=x', 'refs/remotes/').out;
   const ownRefs = git(wt.path, 'for-each-ref', '--format=%(refname)', 'refs/worktree/', 'refs/bisect/', 'refs/rewritten/');
   const refs = ownRefs.ok ? ownRefs.out.split('\n').filter(Boolean) : null;
-  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), refs, ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
+  const gitDir = git(wt.path, 'rev-parse', '--git-dir');
+  const operations = gitDir.ok ? OPERATIONS.filter((name) => existsSync(resolve(wt.path, gitDir.out, name))) : null;
+  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), refs, operations, ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
 }
 
 const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
-const ownerFiles = ({ ignored, hidden, nested, refs }) => [
+const ownerFiles = ({ ignored, hidden, nested, refs, operations }) => [
   !ignored ? 'git could not list its ignored files' : ignored.length > 0 && `${ignored.length} ignored files git would delete (${named(ignored)})`,
   !hidden ? 'git could not compare its skip-worktree files' : hidden.length > 0 && `${hidden.length} changed files that git status hides (${named(hidden)})`,
   !nested ? `its folders could not all be searched for .git entries in ${WALK_MS / 1000} s` : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
   !refs ? 'git could not list its per-worktree refs' : refs.length > 0 && `${refs.length} per-worktree refs git would delete (${named(refs)})`,
+  !operations ? 'git could not find its git dir' : operations.length > 0 && `an operation in progress (${named(operations)})`,
 ];
 
 /**

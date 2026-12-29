@@ -2225,6 +2225,16 @@ describe('steward limits', () => {
       ["/tool", "cmd /c \"for /f %i in (f) do set GH_REPO=%i&& gh issue comment 7 -b hi\"", "steward"],
       // Refused at 80119a8 and c8d6b3f, allowed at e4a57d6 (round-6 thermos finding 2).
       ["/aker", `sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, "depth"],
+      // Refused at e4a57d6, allowed at a490e78: the line sets the variable before the wall reads it (round-7 thermos
+      // finding 1, interrogate findings 1 and 4).
+      ["/tool", "Set-Content ('en'+'v:US'+'ERPROFILE') (gc f); cd $env:USERPROFILE\\.; git push --force origin task", "steward", 'ps'],
+      ["/tool", "Set-Content ('en'+'v:TE'+'MP') (gc f); cd $env:TEMP\\.; git push --force origin task", "steward", 'ps'],
+      ["/tool", "TEMP=$(cat f) cmd //c \"cd /d %TEMP% && git push --force origin task\"", "steward"],
+      ["/tool", "export TMP=$(cat f); cmd //c \"pushd %TMP% && git push origin :task\"", "steward"],
+      ["/tool", "TEMP=$(cat f) cmd //c \"cd /d %TEMP% && gh api repos/{owner}/{repo}/issues/7/comments -f body=x\"", "steward"],
+      ["/tool", "$env:TEMP = Join-Path .. aker; cd $env:TEMP\\; git push -f origin task", "steward", 'ps'],
+      ["/tool", "TEMP=../aker cmd /c 'cd /d %TEMP% && git push -f origin task'", "steward"],
+      ["/tool", "Set-Location Microsoft.PowerShell.Core\\Environment::; Set-Content .\\GH_REPO (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
@@ -2463,25 +2473,6 @@ describe('steward limits', () => {
       assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
     assert.equal(decide(fromPowerShell("Set-Location -Path 'C:\\Program Files (x86)'; git push -f origin task"), '/tool', deps()), null);
     assert.equal(decide(fromPowerShell('Set-Item -Path .\\x.txt -Value hi; gh issue comment 7 -R acme/tool -b hi'), '/tool', deps()), null);
-  });
-
-  test('an env read in a path, a cmd %NAME% read and a file path with a target name do not hide the target', () => {
-    const saved = process.env.USERPROFILE;
-    process.env.USERPROFILE = WIN ? 'C:\\Users\\me' : '/home/me';
-    try {
-      for (const cmd of ['cd $env:USERPROFILE\\Projects\\tool; git push origin task', 'Set-Location "$env:USERPROFILE\\Projects\\tool"; git push origin task', 'cd ${env:USERPROFILE}\\Projects\\tool; git push origin task'])
-        assert.equal(decide(fromPowerShell(cmd), '/tool', deps()), null, `PS> ${cmd}`);
-      for (const cmd of ['cmd /c "cd /d %USERPROFILE%\\Projects\\tool && git push origin task"', 'cat scripts/gh_release.sh; gh pr merge 2 -R acme/tool --squash'])
-        assert.equal(why(cmd, '/tool'), null, cmd);
-      // A write, a read with no path after it, a cmd `set` and a file that `call` runs are still read as before.
-      for (const cmd of ['$env:USERPROFILE = "C:\\aker"; cd $env:USERPROFILE\\x; git push -f origin task', 'cd $env:USERPROFILE; git push -f origin task', '$a = $env:GH_REPO = "org/app"; gh issue comment 7 -b hi', 'Set-Item Env:/GH_REPO (gc f); gh issue comment 7 -b hi'])
-        assert.match(decide(fromPowerShell(cmd), '/tool', deps()) ?? 'allowed', /limits its PR steward/, `PS> ${cmd}`);
-      for (const cmd of ['cmd /c "set GH_REPO=%USERPROFILE%&& gh issue comment 7 -b hi"', 'cmd /c "call scripts\\gh_env.cmd && gh issue comment 7 -b hi"'])
-        assert.match(why(cmd, '/tool') ?? 'allowed', TARGET, cmd);
-    } finally {
-      if (saved === undefined) delete process.env.USERPROFILE;
-      else process.env.USERPROFILE = saved;
-    }
   });
 
   test('PowerShell goes through the same wall', () => {

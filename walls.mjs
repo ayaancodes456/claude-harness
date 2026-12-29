@@ -1132,13 +1132,9 @@ const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|s
 const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
 // GH_* and GIT_* names that change no folder, repo, remote or config: editors, pagers, prompts, tracing and authors.
 const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_autoedit|trace\w*|author_\w+|committer_\w+)|gh_(pager|prompt_disabled|no_update_notifier|debug|force_tty|spinner_disabled))$/i;
-// A word that names a target variable outside the reads `$NAME`, `${NAME}` and cmd `%NAME%`. The command may set it in a
-// way the wall can't read: `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell
-// env: path built at run time.
-const TARGET_WORD = /(?<![\w${%])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
-// A file path or file name, as scripts/gh_release.sh: no command sets a variable by it. The file of a cmd `call` is read
-// as a word: a batch file that `call` runs can set variables.
-const PATH_WORD = /^(?:[a-z]:)?[\w.~-]*(?:[\\/][\w.~-]*)+$|^[\w-]+(?:\.[\w-]+)+$/i;
+// A word that names a target variable outside `$NAME` and `${NAME}`. The command may set it in a way the wall can't read:
+// `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell env: path built at run time.
+const TARGET_WORD = /(?<![\w${])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
 // The ones that also change the git config a push reads.
 const CONFIG_NAME = /^(home|userprofile|xdg_config_home|git_dir|git_common_dir|git_config\w*)$/i;
 // Git config keys that change where a push goes or what it overwrites.
@@ -1159,7 +1155,7 @@ function noteHidden(name, args, env) {
   const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name) || (SHELLS.has(n) && args.some((a) => /^--(rcfile|init-file)$/.test(a)));
   const set = [...Object.keys(env), ...assigned, ...expanded].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^(env:|bash_env$|env$)|[$`{]/i.test(k));
   // git and gh set no variable of the line, and their words are messages and bodies.
-  const word = ['unset', 'git', 'gh'].includes(n) ? undefined : [name, ...args.filter((a) => n === 'call' || !PATH_WORD.test(a))].flatMap((a) => [...a.matchAll(TARGET_WORD)].map((m) => m[1])).find((k) => !QUIET_NAME.test(k));
+  const word = ['unset', 'git', 'gh'].includes(n) ? undefined : [name, ...args].flatMap((a) => [...a.matchAll(TARGET_WORD)].map((m) => m[1])).find((k) => !QUIET_NAME.test(k));
   const key = set ?? word;
   const why = runs ? `\`${name}\` runs or reads text` : set !== undefined ? `it sets ${set}` : word !== undefined ? `a word names ${word.toUpperCase()}` : null;
   if (!why) return;
@@ -1996,32 +1992,17 @@ function psCommandAt(src, at) {
 // What a backtick escape stands for inside a PowerShell double-quoted string.
 const PS_ESCAPES = { 0: '', a: '', b: '', e: '', f: ' ', n: '\n', r: '', t: '\t', v: ' ' };
 
-/**
- * A PowerShell read of an env variable at `src[at]` (`$env:NAME`, `${env:NAME}`) with its value in the hook's environment
- * and its last index, or null when the variable is not set here. PowerShell inherits this environment.
- */
-function psEnvRead(src, at) {
-  const m = src.slice(at).match(/^\$(?:env:(\w+)|\{env:(\w+)\})/i);
-  const value = m ? process.env[m[1] ?? m[2]] : undefined;
-  return value === undefined ? null : { value: value.replace(/\\/g, '/'), end: at + m[0].length - 1 };
-}
-
 function psDoubleQuoted(src, at) {
   let word = '';
   const lit = (s) => (word += s.replace(/[\\"$`]/g, '\\$&'));
   let i = at + 1;
   for (; i < src.length; i++) {
     const c = src[i];
-    const env = c === '$' ? psEnvRead(src, i) : null;
     if (c === '"' && src[i + 1] === '"') lit(src[++i]);
     else if (c === '"') break;
     else if (c === '`') {
       i++;
       lit(src[i] in PS_ESCAPES ? PS_ESCAPES[src[i]] : (src[i] ?? ''));
-    } else if (env) {
-      // A string is never an assignment target, so this is a read.
-      lit(env.value);
-      i = env.end;
     } else if (c === '$' && src[i + 1] === '(') {
       // A subexpression runs PowerShell, so its text stays live.
       const end = psClose(src, i + 1);
@@ -2071,7 +2052,6 @@ export function fromPowerShell(src) {
     if (atStart && !called && c === '$' && /[\w{?]/.test(src[i + 1] ?? '')) out += ': ';
     const wordStart = i === 0 || /[\s;|&(){}]/.test(src[i - 1]);
     const here = c === '@' ? src.slice(i).match(/^@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/) : null;
-    const env = c === '$' ? psEnvRead(src, i) : null;
     if (here) {
       word(shQuote(here[2]));
       i += here[0].length - 1;
@@ -2102,10 +2082,6 @@ export function fromPowerShell(src) {
       out += ' ';
     } else if (c === '#' && wordStart) {
       while (i + 1 < src.length && src[i + 1] !== '\n') i++;
-    } else if (env && /[\\/]/.test(src[env.end + 1] ?? '')) {
-      // An env variable in a path (`$env:USERPROFILE\x`) is a read: an assignment target is never followed by a slash.
-      word(shQuote(env.value));
-      i = env.end;
     } else if ((c === '$' || c === '@') && src[i + 1] === '(') {
       out += '$(';
       i++;
@@ -2141,12 +2117,9 @@ export function fromPowerShell(src) {
   return out;
 }
 
-/**
- * cmd.exe command text as sh text: `%NAME%` is the value of NAME when the hook's environment sets it (cmd inherits it and
- * expands the line before it runs), a backslash is a plain character and `^` escapes the next one.
- */
+/** cmd.exe command text as sh text: a backslash is a plain character and `^` escapes the next one. */
 // `cd /d X` in cmd also changes the drive: it is `cd X`.
-const fromCmd = (src) => src.replace(/%(\w+)%/g, (m, name) => process.env[name] ?? m).replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
+const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
 
 // powershell/pwsh options that take a value (lower case, without the dash).
 const PS_VALUE = new Set(['executionpolicy', 'ep', 'ex', 'windowstyle', 'w', 'version', 'v', 'outputformat', 'o', 'of', 'inputformat', 'if', 'i', 'configurationname', 'config', 'workingdirectory', 'wd', 'psconsolefile', 'settingsfile', 'custompipename']);
