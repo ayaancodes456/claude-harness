@@ -34,7 +34,8 @@
 //   10. In a project whose `steward` in projects.json is an object, `gh pr merge`, `gh pr ready`, adding a reviewer, a
 //      force push and every `gh` write that posts or changes something on GitHub (pr comment or review, issue comment,
 //      `gh api` writes to its repo) need HARNESS_OWNER_PR=1 on that one command, set by the hub after the owner says yes
-//      in chat. `"post": true` there lets comments and reviews through.
+//      in chat. `"post": true` there lets comments and reviews through. One post needs no flag: a one-line
+//      "Reviewed by Ayaan:" reply on a review thread of a PR that a listed author opened, typed alone on its line.
 // Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
 // (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
@@ -493,6 +494,10 @@ export const realDeps = {
     if (!loadRegistry) throw registryLoadError ?? new Error('registry loader missing');
     return loadRegistry(join(HARNESS, 'projects.json'));
   },
+  prAuthor: (repo, number, timeout) => {
+    const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '.user.login'], { encoding: 'utf8', timeout });
+    return r.status === 0 ? r.stdout.trim() : null;
+  },
   prCheck: (ref) => {
     const r = spawnSync(process.execPath, [join(HARNESS, 'cos.mjs'), 'pr-check', ref], { encoding: 'utf8', timeout: 60_000 });
     return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, error: r.error?.message };
@@ -516,6 +521,8 @@ let vercelIdsNamed = false;
 let lineSawOther = false;
 let deployPrior = false;
 let lineText = '';
+// The command as the session typed it, before a PowerShell line is rewritten; '' when the two differ.
+let lineTyped = '';
 const LINE_HAS_PLUMBING = /[`<>|]|\$[('"]|(?<!&)&(?!&)/;
 const HARMLESS_BEFORE = new Set(['cd', 'pushd', 'popd', 'export', 'true', ':', 'set', 'unset']);
 // A shell startup file can export the ids for every later command, where no one command shows them.
@@ -1071,6 +1078,29 @@ function checkPrAutomerge(words, xargs, line, texts) {
 
 const LIMIT_RULE = "Only the owner's yes in this session allows it: ask the owner in chat. The hub then runs it with HARNESS_OWNER_PR=1 on that one command.";
 const LIMITS = 'projects.json limits its PR steward (no merge, no mark ready, no reviewer, no GitHub post, no force push, no branch delete, no PR close, no workflow or run change).';
+
+// The one post every session may make in a limited project, by the owner's standing approval: a one-line reply on a
+// review thread of the owner's own PR. The whole line as typed must match, so nothing on it can expand in either shell.
+// The body is printable ASCII with no quote and no backslash: PowerShell reads curly quotes as quotes, and passes `"`
+// to a program in a way that can split the argument.
+const REPLY_LINE = /^gh api repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/comments\/\d+\/replies(?: -X POST)? (?:-f|--raw-field) body='(Reviewed by Ayaan:[ !#-&(-[\]-~]*)'$/;
+const REPLY_MAX = 280;
+const REPLY_PATH = /^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/comments\/[^/]+\/replies$/i;
+const REPLY_RULE = `The one post allowed here is a reply on a review thread of the owner's own PR, alone on its line: \`gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body='Reviewed by Ayaan: ...'\` (one line, at most ${REPLY_MAX} characters, plain ASCII, no quote or backslash).`;
+
+function isStewardReply(deps) {
+  const [, repo, number, body] = lineTyped.trim().match(REPLY_LINE) ?? [];
+  if (!body || body.length > REPLY_MAX) return false;
+  try {
+    const owners = deps.registry().filter((p) => p.stewardLimits && (p.repos ?? []).some((r) => repoOf(r) === repo.toLowerCase()));
+    const timeout = Math.min(10_000, lineDeadline - Date.now());
+    if (!owners.length || timeout <= 0) return false;
+    const author = deps.prAuthor(repo, number, timeout)?.toLowerCase();
+    return owners.every((p) => p.stewardLimits.authors.some((a) => a.toLowerCase() === author));
+  } catch {
+    return false;
+  }
+}
 const limitReason = (what, project) =>
   project.blind
     ? `\`${what}\` is not allowed here: the wall cannot tell the target (${project.blind}), and it may be ${project.name}, where ${LIMITS} Write the folder and the repo out. ${LIMIT_RULE}`
@@ -1266,7 +1296,8 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   const blind = !m || /[$`]/.test(m[1]) ? 'an API path with a repo number or a variable' : unreadRepo;
   const project = stewardTarget(cwd, deps, blind, m ? [m[1].toLowerCase()] : []);
   if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
-  return limitReason(`gh api ${verb} ${endpoint}`, project);
+  if (!REPLY_PATH.test(path)) return limitReason(`gh api ${verb} ${endpoint}`, project);
+  return isStewardReply(deps) ? null : `${limitReason(`gh api ${verb} ${endpoint}`, project)} ${REPLY_RULE}`;
 }
 
 // git takes any unique start of a long option (`--m` is `--mirror`), so each of these counts from its first letters.
@@ -2191,9 +2222,10 @@ const TOO_SLOW = `this line is too long or too slow to check: the wall reads at 
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
  * @param {Record<string, string>} inherited the variables set inline on the command that runs this one
+ * @param {string} [typed] the command before fromPowerShell rewrote it
  * @returns {string | null} why it is blocked, or null to let it run
  */
-export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
+export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, typed = command) {
   // The wall reads three levels of eval, sh -c, wrappers, scripts and git aliases. A deeper text is refused when it may
   // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, or it builds a word from
   // a variable or a command.
@@ -2206,6 +2238,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     vercelIdsNamed = false;
     lineSawOther = false;
     lineText = command;
+    lineTyped = typed.trim() === command.trim() ? command : '';
     lineAliases = new Map();
     lineLate = null;
     scriptLevel = 0;
@@ -2442,7 +2475,7 @@ export function main(stdin, deps = realDeps, write = (s) => process.stdout.write
     if (tool !== 'Bash' && tool !== 'PowerShell') return;
     const command = input?.tool_input?.command;
     if (typeof command !== 'string') return;
-    const reason = decide(tool === 'PowerShell' ? fromPowerShell(command) : command, input.cwd || process.cwd(), deps);
+    const reason = decide(tool === 'PowerShell' ? fromPowerShell(command) : command, input.cwd || process.cwd(), deps, 0, {}, command);
     if (!reason) return;
     write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Harness wall (walls.mjs): ${reason}` } }));
   } catch {
