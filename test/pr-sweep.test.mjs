@@ -212,6 +212,11 @@ describe('a steward with limits', () => {
     writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: ['/a'], repos: ['acme/app'], public: { branches: [] }, steward: { authors: ['acme'] } }] }));
     const rows = sweep({ registryFile: file, originOf: () => 'acme/app', fetch: () => [pr({ number: 1 }), pr({ number: 2, author: { login: 'moe' } })], comments: () => [] });
     assert.deepEqual(rows.map((r) => [r.number, r.action]), [[1, 'ready']]);
+    // With no local checkout the steward cannot post its replies: the row is the owner's.
+    writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: [], repos: ['acme/app'], public: { branches: [] }, steward: { authors: ['acme'] } }] }));
+    const [row] = sweep({ registryFile: file, fetch: () => [pr({ number: 1 })], comments: () => [] });
+    assert.deepEqual([row.action, row.checkout], ['owner', null]);
+    assert.match(row.why, /no local checkout of acme\/app.*was: ready/);
   });
 
   test('sweep hands the steward only comments by the authors, trusted logins and named review bots; the rest are listed as not acted on', () => {

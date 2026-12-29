@@ -12,7 +12,7 @@
 //
 // A project whose `steward` is an object has limits: only its authors' PRs are planned, and the actions are fix, comments
 // (nothing to fix: handle new review comments and note the hub), ready (the same, and pr-check passes), flag, wait and
-// skip. Never review or owner.
+// skip. Never review, and owner only when no local checkout has the repo.
 // A fix, comments or ready row of such a project carries `comments` (by its authors, its trusted logins and REVIEW_BOTS, in full)
 // and `notActedOn` (every other comment: id, author and link only, so its text never reaches the steward).
 import { spawnSync } from './run.mjs';
@@ -131,8 +131,9 @@ export function sweep({ registryFile, project = null, fetch = ghFetchAll, origin
         } catch (e) {
           plan = { action: 'owner', why: `could not plan (${e.message}); the owner decides` };
         }
-        // The steward runs gh from a checkout of the repo (walls checks -R against that folder's origin).
-        if (!checkout && ['review', 'fix', 'comments'].includes(plan.action)) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
+        // The steward runs gh from a checkout of the repo (walls checks -R against that folder's origin). In a limited
+        // project a ready row has replies to post too.
+        if (!checkout && (['review', 'fix', 'comments'].includes(plan.action) || (policy?.limits && plan.action === 'ready'))) plan = { action: 'owner', why: `no local checkout of ${repo} (steward can't run gh there); was: ${plan.action}` };
         const row = { repo, number: pr.number, title: pr.title ?? '', url: pr.url ?? '', base: pr.baseRefName ?? '', checkout, ...plan };
         if (policy?.limits && ['fix', 'comments', 'ready'].includes(plan.action)) {
           const allowed = new Set([...policy.limits.authors, ...policy.trusted, ...REVIEW_BOTS].map((a) => a.toLowerCase()));
