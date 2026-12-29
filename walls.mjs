@@ -1225,7 +1225,8 @@ const REWRITE_REFSPEC = /^(\+|:.)/;
 
 /**
  * Reads `git push` arguments: `rewrite` when it may overwrite or delete a remote branch (a force, mirror, delete or prune
- * option, a `+` or `:` refspec typed or configured, or a refspec the wall can't read), and the remote it names.
+ * option, or a `+` or `:` refspec typed or configured), `unread` when a remote or refspec is a word the wall can't read
+ * (it may be one of those), and the remote it names.
  */
 function readPush(rest, dir, deps) {
   const positionals = [];
@@ -1240,9 +1241,9 @@ function readPush(rest, dir, deps) {
     else if (PUSH_VALUE.has(a)) j++;
     else if (!a.startsWith('-')) positionals.push(a);
   }
-  if (positionals.some((a) => REWRITE_REFSPEC.test(a) || UNREAD.test(a))) rewrite = true;
+  if (positionals.some((a) => REWRITE_REFSPEC.test(a))) rewrite = true;
   if (positionals.length < 2 && dir !== null && deps.configAll(dir, 'remote.origin.push').some((r) => REWRITE_REFSPEC.test(r))) rewrite = true;
-  return { rewrite, remote: positionals[0] ?? repo };
+  return { rewrite, unread: positionals.some((a) => UNREAD.test(a)), remote: positionals[0] ?? repo };
 }
 
 /** @returns {string | null} why steward limits refuse this force push, branch delete or push with unread config, or null */
@@ -1253,7 +1254,7 @@ function checkLimitedPush(args, env, cwd, deps) {
   const globals = args.slice(0, args.length - rest.length - 1);
   const config = globals.some((a, j) => a.startsWith('--config-env') || (globals[j - 1] === '-c' && CONFIG_KEY.test(a)));
   const push = readPush(rest, dir, deps);
-  const what = push.rewrite ? 'git push --force or --delete' : config || lineConfig ? 'git push with git config the wall cannot read' : null;
+  const what = push.rewrite ? 'git push --force or --delete' : push.unread ? 'git push of a remote or branch that the wall cannot read' : config || lineConfig ? 'git push with git config the wall cannot read' : null;
   if (!what) return null;
   const blind = config ? 'git config set on the command' : UNREAD.test(push.remote ?? '') ? 'a remote named by a variable' : null;
   const project = stewardTarget(dir, deps, blind);

@@ -2361,6 +2361,11 @@ describe('steward limits', () => {
     assert.equal(why('gh api graphql -F query=@names-none.graphql', tmp), null);
   });
 
+  test('a push of a branch the wall cannot read is refused with that reason, not as a force push', () => {
+    for (const cmd of ['git push origin "$(git branch --show-current)"', 'git push -u origin "$(git rev-parse --abbrev-ref HEAD)"'])
+      assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Aker/, cmd);
+  });
+
   test('PowerShell goes through the same wall', () => {
     assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/aker', deps()), LIMIT);
   });
