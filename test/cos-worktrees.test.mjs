@@ -112,6 +112,13 @@ describe('processes that use a worktree', () => {
     assert.equal(stateWith(proc(26, { command: `bash -c 'cd ${msys}'` })).state, 'keep');
   });
 
+  test('a process that names the worktree by its 8.3 short name holds it', { skip: process.platform !== 'win32' && '8.3 short names are a Windows thing' }, (t) => {
+    const wt = join(tmp, 'merged-clean');
+    const short = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${wt}').ShortPath`], { encoding: 'utf8' }).stdout.trim();
+    if (!short || short.toLowerCase() === wt.toLowerCase()) return t.skip('this volume makes no 8.3 short names');
+    for (const p of [proc(33, { command: `code ${short}` }), proc(34, { command: `node "${join(short, 'a.txt')}"` }), proc(35, { name: 'bash.exe', cwd: short })]) assert.equal(stateWith(p).why, `in use by ${p.name} pid ${p.pid}`, short);
+  });
+
   test('the list names each shell whose working folder could not be read', () => {
     const list = join(tmp, 'unread.json');
     writeFileSync(list, JSON.stringify([proc(27, { name: 'bash.exe', cwd: null }), proc(28, { name: 'pwsh.exe', cwd: null }), proc(29, { name: 'node.exe', cwd: null }), proc(30, { name: 'bash.exe' })]));
