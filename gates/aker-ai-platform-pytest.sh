@@ -25,10 +25,10 @@ if [ "$1" = golden ]; then
   [ -s "$logs/golden" ] || exit 0
   $PYTEST $(cat "$logs/golden") > "$logs/golden.log" 2>&1
   code=$?
-  grep -E '^(FAILED|ERROR) tests/' "$logs/golden.log"
-  tail -n 1 "$logs/golden.log" | grep -oE '[0-9]+ (passed|skipped)' | sed 's/^/golden /'
+  grep -aE '^(FAILED|ERROR) tests/' "$logs/golden.log"
+  tail -n 1 "$logs/golden.log" | grep -oE '[0-9]+ (passed|skipped|xfailed|xpassed)' | sed 's/^/golden /'
   [ $code -gt 1 ] && exit 2
-  [ $code -eq 1 ] && ! grep -qE '^(FAILED|ERROR) tests/' "$logs/golden.log" && exit 2
+  [ $code -eq 1 ] && ! grep -aqE '^(FAILED|ERROR) tests/' "$logs/golden.log" && exit 2
   exit 0
 fi
 awk -v n=$SHARDS '{ print "shard " NR % n " " $0 }' "$logs/files"
@@ -45,5 +45,5 @@ for i in $shards; do
   [ $code -gt 1 ] && { status=2; echo "Error: shard $i ended with exit $code"; tail -n 30 "$logs/$i.log"; }
   [ $code -eq 1 ] && ! grep -qE '^(FAILED|ERROR) tests/' "$logs/$i.log" && { status=2; echo "Error: shard $i failed and named no test"; tail -n 30 "$logs/$i.log"; }
 done
-grep -hE '^(FAILED|ERROR) tests/' "$logs"/*.log
+grep -ahE '^(FAILED|ERROR) tests/' "$logs"/*.log
 exit $status

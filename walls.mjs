@@ -1046,8 +1046,8 @@ function checkPublicPush(args, env, cwd, deps, heads) {
 
 // ---- pr-automerge ----
 
-// `cos.mjs pr-automerge` merges with no yes from the owner, so no session runs it. The owner runs it in their own terminal.
-const AUTOMERGE_RULE = 'No session runs `cos.mjs pr-automerge`: the PR steward never merges. Tell the hub that the PR is ready. The owner can run it in their own terminal.';
+// `cos.mjs pr-automerge` merged with no yes from the owner. cos.mjs no longer has it, and the wall still refuses it.
+const AUTOMERGE_RULE = 'No session runs `cos.mjs pr-automerge`: the PR steward never merges. Tell the hub that the PR is ready.';
 const AUTOMERGE_UNREAD = `The wall cannot tell which cos.mjs command this runs, so it may be pr-automerge. Write the command out. ${AUTOMERGE_RULE}`;
 const COS_SCRIPT = /cos\.mjs$/i;
 const NODE_BIN = /^(node|nodejs|bun|deno)$/i;
@@ -1089,7 +1089,8 @@ const REPLY_PATH = /^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/comments\/[^/]+\/replies
 const REPLY_RULE = `The one post allowed here is a reply on a review thread of the owner's own PR, alone on its line: \`gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body='Reviewed by Ayaan: ...'\` (one line, at most ${REPLY_MAX} characters, plain ASCII, no quote or backslash).`;
 
 function isStewardReply(deps) {
-  const [, repo, number, body] = lineTyped.trim().match(REPLY_LINE) ?? [];
+  // Only a space, tab or newline separates words in Bash. Any other character after the closing quote joins the body.
+  const [, repo, number, body] = lineTyped.replace(/^[ \t\n]+|[ \t\n]+$/g, '').match(REPLY_LINE) ?? [];
   if (!body || body.length > REPLY_MAX) return false;
   try {
     const owners = deps.registry().filter((p) => p.stewardLimits && (p.repos ?? []).some((r) => repoOf(r) === repo.toLowerCase()));
@@ -1131,9 +1132,13 @@ const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|s
 const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
 // GH_* and GIT_* names that change no folder, repo, remote or config: editors, pagers, prompts, tracing and authors.
 const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_autoedit|trace\w*|author_\w+|committer_\w+)|gh_(pager|prompt_disabled|no_update_notifier|debug|force_tty|spinner_disabled))$/i;
-// A word that names a target variable outside `$NAME` and `${NAME}`. The command may set it in a way the wall can't read:
-// `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell env: path built at run time.
-const TARGET_WORD = /(?<![\w${])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
+// A word that names a target variable outside the reads `$NAME`, `${NAME}` and cmd `%NAME%`. The command may set it in a
+// way the wall can't read: `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell
+// env: path built at run time.
+const TARGET_WORD = /(?<![\w${%])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
+// A file path or file name, as scripts/gh_release.sh: no command sets a variable by it. The file of a cmd `call` is read
+// as a word: a batch file that `call` runs can set variables.
+const PATH_WORD = /^(?:[a-z]:)?[\w.~-]*(?:[\\/][\w.~-]*)+$|^[\w-]+(?:\.[\w-]+)+$/i;
 // The ones that also change the git config a push reads.
 const CONFIG_NAME = /^(home|userprofile|xdg_config_home|git_dir|git_common_dir|git_config\w*)$/i;
 // Git config keys that change where a push goes or what it overwrites.
@@ -1154,7 +1159,7 @@ function noteHidden(name, args, env) {
   const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name) || (SHELLS.has(n) && args.some((a) => /^--(rcfile|init-file)$/.test(a)));
   const set = [...Object.keys(env), ...assigned, ...expanded].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^(env:|bash_env$|env$)|[$`{]/i.test(k));
   // git and gh set no variable of the line, and their words are messages and bodies.
-  const word = ['unset', 'git', 'gh'].includes(n) ? undefined : [name, ...args].flatMap((a) => [...a.matchAll(TARGET_WORD)].map((m) => m[1])).find((k) => !QUIET_NAME.test(k));
+  const word = ['unset', 'git', 'gh'].includes(n) ? undefined : [name, ...args.filter((a) => n === 'call' || !PATH_WORD.test(a))].flatMap((a) => [...a.matchAll(TARGET_WORD)].map((m) => m[1])).find((k) => !QUIET_NAME.test(k));
   const key = set ?? word;
   const why = runs ? `\`${name}\` runs or reads text` : set !== undefined ? `it sets ${set}` : word !== undefined ? `a word names ${word.toUpperCase()}` : null;
   if (!why) return;
@@ -1991,17 +1996,32 @@ function psCommandAt(src, at) {
 // What a backtick escape stands for inside a PowerShell double-quoted string.
 const PS_ESCAPES = { 0: '', a: '', b: '', e: '', f: ' ', n: '\n', r: '', t: '\t', v: ' ' };
 
+/**
+ * A PowerShell read of an env variable at `src[at]` (`$env:NAME`, `${env:NAME}`) with its value in the hook's environment
+ * and its last index, or null when the variable is not set here. PowerShell inherits this environment.
+ */
+function psEnvRead(src, at) {
+  const m = src.slice(at).match(/^\$(?:env:(\w+)|\{env:(\w+)\})/i);
+  const value = m ? process.env[m[1] ?? m[2]] : undefined;
+  return value === undefined ? null : { value: value.replace(/\\/g, '/'), end: at + m[0].length - 1 };
+}
+
 function psDoubleQuoted(src, at) {
   let word = '';
   const lit = (s) => (word += s.replace(/[\\"$`]/g, '\\$&'));
   let i = at + 1;
   for (; i < src.length; i++) {
     const c = src[i];
+    const env = c === '$' ? psEnvRead(src, i) : null;
     if (c === '"' && src[i + 1] === '"') lit(src[++i]);
     else if (c === '"') break;
     else if (c === '`') {
       i++;
       lit(src[i] in PS_ESCAPES ? PS_ESCAPES[src[i]] : (src[i] ?? ''));
+    } else if (env) {
+      // A string is never an assignment target, so this is a read.
+      lit(env.value);
+      i = env.end;
     } else if (c === '$' && src[i + 1] === '(') {
       // A subexpression runs PowerShell, so its text stays live.
       const end = psClose(src, i + 1);
@@ -2051,6 +2071,7 @@ export function fromPowerShell(src) {
     if (atStart && !called && c === '$' && /[\w{?]/.test(src[i + 1] ?? '')) out += ': ';
     const wordStart = i === 0 || /[\s;|&(){}]/.test(src[i - 1]);
     const here = c === '@' ? src.slice(i).match(/^@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@/) : null;
+    const env = c === '$' ? psEnvRead(src, i) : null;
     if (here) {
       word(shQuote(here[2]));
       i += here[0].length - 1;
@@ -2081,6 +2102,10 @@ export function fromPowerShell(src) {
       out += ' ';
     } else if (c === '#' && wordStart) {
       while (i + 1 < src.length && src[i + 1] !== '\n') i++;
+    } else if (env && /[\\/]/.test(src[env.end + 1] ?? '')) {
+      // An env variable in a path (`$env:USERPROFILE\x`) is a read: an assignment target is never followed by a slash.
+      word(shQuote(env.value));
+      i = env.end;
     } else if ((c === '$' || c === '@') && src[i + 1] === '(') {
       out += '$(';
       i++;
@@ -2116,9 +2141,12 @@ export function fromPowerShell(src) {
   return out;
 }
 
-/** cmd.exe command text as sh text: a backslash is a plain character and `^` escapes the next one. */
+/**
+ * cmd.exe command text as sh text: `%NAME%` is the value of NAME when the hook's environment sets it (cmd inherits it and
+ * expands the line before it runs), a backslash is a plain character and `^` escapes the next one.
+ */
 // `cd /d X` in cmd also changes the drive: it is `cd X`.
-const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
+const fromCmd = (src) => src.replace(/%(\w+)%/g, (m, name) => process.env[name] ?? m).replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
 
 // powershell/pwsh options that take a value (lower case, without the dash).
 const PS_VALUE = new Set(['executionpolicy', 'ep', 'ex', 'windowstyle', 'w', 'version', 'v', 'outputformat', 'o', 'of', 'inputformat', 'if', 'i', 'configurationname', 'config', 'workingdirectory', 'wd', 'psconsolefile', 'settingsfile', 'custompipename']);
@@ -2218,6 +2246,10 @@ let lineToolCommands = 0;
 let lineDeadline = 0;
 const TOO_SLOW = `this line is too long or too slow to check: the wall reads at most ${MAX_TOOL_COMMANDS} git, gh or vercel commands, scripts included, and stops after ${LINE_MS / 1000} s, because a hook that runs out of time lets the line run. Split it into shorter lines.`;
 
+// A shell, a script file, a path run as a command (`./x`, `/c/x`) or a git `!` alias, with quotes and backslashes dropped.
+const RUNS_UNREAD = /(^|[^\w.-])(sh|bash|zsh|dash|ksh|csh|tcsh|fish|source|pwsh|powershell|cmd)(\.exe)?(?![\w.-])|(^|[\s;&|(])\.{0,2}\/|(^|[;&|(]\s*)\.\s|\.(sh|bash|zsh|ps1|cmd|bat)(?![\w.-])|alias\.\S*=!/i;
+const runsUnread = (command) => RUNS_UNREAD.test(command.replace(/['"\\]/g, ''));
+
 /**
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
@@ -2227,9 +2259,9 @@ const TOO_SLOW = `this line is too long or too slow to check: the wall reads at 
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, typed = command) {
   // The wall reads three levels of eval, sh -c, wrappers, scripts and git aliases. A deeper text is refused when it may
-  // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, or it builds a word from
-  // a variable or a command.
-  if (depth > 3) return /\b(gh|git|vercel|vc|pr-automerge)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
+  // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, it builds a word from
+  // a variable or a command, or it runs a shell, a script file or a git `!` alias, whose text the wall does not read.
+  if (depth > 3) return /\b(gh|git|vercel|vc|pr-automerge)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) || runsUnread(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;

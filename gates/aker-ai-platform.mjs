@@ -4,8 +4,8 @@
 //
 // Aker main has failing tests. So pytest passes when no test id fails more often
 // in the worktree than in its base commit (merge-base of HEAD and origin/main).
-// The golden tests run in their own container, and a golden test that skips
-// fails the step. The base result is cached per base commit in
+// The golden tests run in their own container. A golden test that skips, errors,
+// xfails or xpasses fails the step. The base result is cached per base commit in
 // ~/.claude/harness-gate/aker-ai-platform (HARNESS_GATE_CACHE moves it).
 
 import { createHash } from "node:crypto";
@@ -86,7 +86,8 @@ function goldenRun(tree, image, golden) {
   const r = inContainer(tree, image, ["--mount", `type=bind,source=${golden},target=/golden,readonly`, "--env", "NOI_GOLDEN_DIR=/golden"], ["golden"]);
   if (r.status !== 0) unfinished(`${r.stderr}The golden tests ended with exit ${r.status}.`);
   const count = (word) => Number(r.stdout.match(new RegExp(`^golden (\\d+) ${word}`, "m"))?.[1] ?? 0);
-  return { failed: failedIds(r.stdout), passed: count("passed"), skipped: count("skipped") };
+  const errors = failedIds(r.stdout.split("\n").filter((line) => line.startsWith("ERROR ")).join("\n")).size;
+  return { failed: failedIds(r.stdout), errors, passed: count("passed"), skipped: count("skipped"), xfailed: count("xfailed"), xpassed: count("xpassed") };
 }
 
 // The failures of the other tests and the shard of each test file: of every shard, or of the given shards again.
@@ -131,10 +132,11 @@ function pytest() {
   const base = baseFailures(golden);
   const image = testImage(root);
   const gold = goldenRun(root, image, golden);
-  console.log(`Golden tests: ${gold.passed} passed, ${gold.skipped} skipped, ${gold.failed.size} failing ids.`);
-  if (gold.skipped || !gold.passed) {
+  console.log(`Golden tests: ${gold.passed} passed, ${gold.skipped} skipped, ${gold.xfailed} xfailed, ${gold.xpassed} xpassed, ${gold.failed.size} failing ids, ${gold.errors} with errors.`);
+  // A golden test that errors, as one whose file is not in the folder, fails the step also when the base has it.
+  if (gold.skipped || gold.xfailed || gold.xpassed || gold.errors || !gold.passed) {
     for (const id of gold.failed.keys()) console.log(`FAILED ${id}`);
-    console.error("Error: a golden test must not skip, and at least one must pass. Look at NOI_GOLDEN_DIR.");
+    console.error("Error: a golden test must not skip, xfail, xpass or error, and at least one must pass. Look at NOI_GOLDEN_DIR.");
     process.exit(1);
   }
   const rest = shardRun(root, image);

@@ -2,7 +2,7 @@
 // agent-engineering-harness/lib/contracts.mjs; the finding evidence follows skills/security-audit/report-schema.json.
 //
 //   cos.mjs review-record <file.json> [--commit <sha>]   validate a record and print the block to paste into the PR
-//   cos.mjs pr-marker review --record <file.json>        the signed marker (auto-merge path) from a record
+//   cos.mjs pr-marker review --record <file.json>        the signed review marker from a record
 import { readFileSync } from 'node:fs';
 
 export const MODEL_NAMES = ['opus', 'sonnet', 'haiku'];

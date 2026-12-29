@@ -54,20 +54,14 @@ const REBUILT = ['node_modules/', '.next/', '__pycache__/', '.pytest_cache/', '.
 const direct = (root, rel) => plain(canon(join(root, rel))) === plain(join(canon(root), rel));
 
 /**
- * True when a removal of the ignored entry `rel` loses nothing: a name in REBUILT, or a folder of such names. `rel` is
- * as git lists it, with a slash at the end of a folder. A link or junction on its path is the owner's: git might follow it.
- * A rebuilt folder that holds a .git entry is the owner's too, as a dist/ clone for a gh-pages deploy.
+ * True when the ignored entry `rel` has its own name in REBUILT and no link or junction on its path: git might follow
+ * one. `rel` is as git lists it, with a slash at the end of a folder. Any other ignored entry is the owner's, also a
+ * folder that holds names in REBUILT. nestedGit looks for .git entries inside a spare folder.
  */
 function spare(cwd, rel) {
   const path = rel.replace(/\/$/, '');
   const name = basename(path) + (rel.endsWith('/') ? '/' : '');
-  if (!direct(cwd, path)) return false;
-  if (REBUILT.some((r) => (r.startsWith('*') ? name.endsWith(r.slice(1)) : name === r))) return !existsSync(join(cwd, path, '.git'));
-  try {
-    return rel.endsWith('/') && readdirSync(join(cwd, path), { withFileTypes: true }).every((d) => spare(cwd, `${rel}${d.name}${d.isDirectory() ? '/' : ''}`));
-  } catch {
-    return false;
-  }
+  return REBUILT.some((r) => (r.startsWith('*') ? name.endsWith(r.slice(1)) : name === r)) && direct(cwd, path);
 }
 
 /**
@@ -83,10 +77,10 @@ function changes(cwd) {
   const listed = new Set();
   for (let i = 0; i < entries.length; i++) {
     const [xy, path] = [entries[i].slice(0, 2), entries[i].slice(3)];
+    if (xy === '!!' && spare(cwd, path)) continue;
     listed.add(path);
-    if (xy === '!!') {
-      if (!spare(cwd, path)) ignored.push(path);
-    } else {
+    if (xy === '!!') ignored.push(path);
+    else {
       dirty++;
       if (/[RC]/.test(xy)) i++; // the next entry is the old name
     }
@@ -94,13 +88,18 @@ function changes(cwd) {
   return { dirty, ignored, nested: nestedGit(cwd, listed) };
 }
 
+const WALK_MS = 10_000;
+
 /**
- * The entries named .git below the root, in the folders that git status does not list: git status never shows them,
- * and `git worktree remove` deletes them. Null when a folder could not be read.
+ * The entries named .git below the root, in the folders that git status does not list and in the spare ignored folders:
+ * git status never shows them, and `git worktree remove` deletes them. The walk follows no link. Null when a folder
+ * could not be read or the walk took more than WALK_MS: a large node_modules can.
  */
 function nestedGit(cwd, listed) {
   const found = [];
+  const deadline = Date.now() + WALK_MS;
   const walk = (rel) => {
+    if (Date.now() > deadline) throw new Error('too slow');
     for (const d of readdirSync(join(cwd, rel), { withFileTypes: true })) {
       if (d.name === '.git') {
         if (rel) found.push(`${rel}.git`);
@@ -134,28 +133,32 @@ function hiddenChanges(cwd) {
 }
 
 /**
- * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null}}
+ * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null, refs: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
- * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root. `unpushedHead` is
+ * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root, `refs` the refs of
+ * this worktree only (refs/worktree, refs/bisect, refs/rewritten), which its removal deletes. `unpushedHead` is
  * true for a detached HEAD that no remote-tracking branch holds: it may be the only way back to commits made on it.
  */
 export function inspectWorktree(wt, baseRef, { now = Date.now() } = {}) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], unpushedHead: false };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], refs: [], unpushedHead: false };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
   const unpushedHead = !wt.branch && !git(wt.path, 'for-each-ref', '--count=1', '--contains', 'HEAD', '--format=x', 'refs/remotes/').out;
-  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
+  const ownRefs = git(wt.path, 'for-each-ref', '--format=%(refname)', 'refs/worktree/', 'refs/bisect/', 'refs/rewritten/');
+  const refs = ownRefs.ok ? ownRefs.out.split('\n').filter(Boolean) : null;
+  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), refs, ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
 }
 
 const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
-const ownerFiles = ({ ignored, hidden, nested }) => [
+const ownerFiles = ({ ignored, hidden, nested, refs }) => [
   !ignored ? 'git could not list its ignored files' : ignored.length > 0 && `${ignored.length} ignored files git would delete (${named(ignored)})`,
   !hidden ? 'git could not compare its skip-worktree files' : hidden.length > 0 && `${hidden.length} changed files that git status hides (${named(hidden)})`,
-  !nested ? 'its folders could not be read' : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
+  !nested ? `its folders could not all be searched for .git entries in ${WALK_MS / 1000} s` : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
+  !refs ? 'git could not list its per-worktree refs' : refs.length > 0 && `${refs.length} per-worktree refs git would delete (${named(refs)})`,
 ];
 
 /**
@@ -269,10 +272,16 @@ function names(text, path) {
   });
 }
 
+// A Windows path with an 8.3 short name in it, as C:\Users\AYAAN~1\x.
+const SHORT_PATH = /[A-Za-z]:[\\/][^\s"']*~\d[^\s"']*/g;
+/** `text` with the long form of each 8.3 short path in it that exists. */
+const longNames = (text) => text.replace(SHORT_PATH, (p) => { try { return realpathSync.native(p); } catch { return p; } });
+
 /**
  * The processes that work in the folder `path`, run a program from it, or name it on their command line, also by a path
- * relative to their working folder. This process and the shells that started it name the paths it was given: on their
- * command lines only a path below the folder counts.
+ * relative to their working folder or by an 8.3 short name. This process and the shells that started it name the paths
+ * it was given: on their command lines only a path below the folder counts. A process that names the folder through a
+ * junction, or by a short name of a file that does not exist yet, is not seen.
  */
 function usersOf(processes, path) {
   const byPid = new Map(processes.map((p) => [p.pid, p]));
@@ -282,8 +291,8 @@ function usersOf(processes, path) {
     own.add(p.pid);
     if (Date.parse(byPid.get(p.ppid)?.started) > Date.parse(p.started)) break;
   }
-  const named = (p) => (own.has(p.pid) ? plain(p.command ?? '').includes(`${plain(path)}/`) : names(p.command ?? '', path) || (p.cwd && names(p.command ?? '', relative(p.cwd, path))));
-  return processes.filter((p) => [p.cwd, p.exe].some((f) => f && inside(f.replace(/[\\/]$/, ''), path)) || named(p));
+  const named = (p, command) => (own.has(p.pid) ? plain(command).includes(`${plain(path)}/`) : names(command, path) || (p.cwd && names(command, relative(p.cwd, path))));
+  return processes.filter((p) => [p.cwd, p.exe].some((f) => f && inside(longNames(f).replace(/[\\/]$/, ''), path)) || named(p, longNames(p.command ?? '')));
 }
 
 const SHELL = /^-?(bash|sh|zsh|fish|dash|ksh|pwsh|powershell|cmd)(\.exe)?$/i;

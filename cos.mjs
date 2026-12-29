@@ -13,7 +13,7 @@ import { coordReport, renderCoord, sharedQueue } from './coord.mjs';
 import { runTool } from './cos-tools.mjs';
 import { findGate } from './gate/gate-config.mjs';
 import { runReviewRecord } from './review-record.mjs';
-import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
+import { runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
 import { baseRefOf, inspectWorktree, plain, removeWorktree, systemProcesses, unreadShells, worktreeState, worktreeStates } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
@@ -1157,8 +1157,8 @@ function cmdHook(projects, flags) {
 
 function main() {
   const [command, ...rest] = process.argv.slice(2);
-  if (command === 'pr-sweep' || command === 'pr-marker' || command === 'pr-automerge') {
-    process.exitCode = command === 'pr-sweep' ? runSweep(rest) : command === 'pr-marker' ? runMarker(rest) : runAutoMerge(rest);
+  if (command === 'pr-sweep' || command === 'pr-marker') {
+    process.exitCode = command === 'pr-sweep' ? runSweep(rest) : runMarker(rest);
     return;
   }
   if (command === 'review-record') {
@@ -1269,7 +1269,7 @@ function main() {
 
   const commands = { status: cmdStatus, worktrees: cmdWorktrees, route: cmdRoute, ready: cmdReady, secrets: cmdSecrets, paused: cmdPaused, ff: cmdFf };
   if (!commands[command]) {
-    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove <path> ...] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
+    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove <path> ...] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
     process.exitCode = 2;
     return;
   }

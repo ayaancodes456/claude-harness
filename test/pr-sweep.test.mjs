@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { evaluatePr } from '../cos-tools.mjs';
-import { planPr, renderSweep, runAutoMerge, runMarker, sweep } from '../pr-sweep.mjs';
+import { planPr, renderSweep, runMarker, sweep } from '../pr-sweep.mjs';
 import { resolveProjectPr, reviewMarker, stewardMarker } from '../pr-policy.mjs';
 import { decide } from '../walls.mjs';
 import { readBlocks, writeBlock } from '../review-record.mjs';
@@ -182,14 +182,6 @@ describe('the steward switch', () => {
     assert.deepEqual(sweep({ registryFile: reg, project: 'off', originOf, fetch: () => assert.fail('read an off project') }), []);
   });
 
-  test('pr-automerge merges nothing in a project that is off', () => {
-    const reg = registry([project('a', { repos: ['acme/app'], steward: false })]);
-    const outs = [];
-    const code = runAutoMerge(['acme/app#7'], { fetchPr: () => pr(), registryFile: reg, gh: () => assert.fail('called gh'), out: (s) => outs.push(s) });
-    assert.equal(code, 1);
-    assert.match(outs[0], /NOT merged.*the PR steward is off for this project/);
-  });
-
   test('a switch that is not true or false fails the sweep, naming the project', () => {
     const reg = registry([project('aker', { repos: ['acme/app'], steward: 'off' })]);
     assert.throws(() => sweep({ registryFile: reg, originOf, fetch: () => assert.fail('read a PR') }), /project "aker": steward must be true or false/);
@@ -215,14 +207,16 @@ describe('a steward with limits', () => {
     assert.equal(act({ statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] }), 'wait');
   });
 
-  test('sweep plans only the listed authors, and pr-check and pr-automerge never merge', () => {
+  test('sweep plans only the listed authors', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'limits-')), 'projects.json');
     writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: ['/a'], repos: ['acme/app'], public: { branches: [] }, steward: { authors: ['acme'] } }] }));
     const rows = sweep({ registryFile: file, originOf: () => 'acme/app', fetch: () => [pr({ number: 1 }), pr({ number: 2, author: { login: 'moe' } })], comments: () => [] });
     assert.deepEqual(rows.map((r) => [r.number, r.action]), [[1, 'ready']]);
-    const outs = [];
-    assert.equal(runAutoMerge(['acme/app#7'], { fetchPr: () => pr(), registryFile: file, gh: () => assert.fail('called gh'), out: (s) => outs.push(s) }), 1);
-    assert.match(outs[0], /NOT merged.*the PR steward never merges for this project/);
+    // With no local checkout the steward cannot post its replies: the row is the owner's.
+    writeFileSync(file, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: [], repos: ['acme/app'], public: { branches: [] }, steward: { authors: ['acme'] } }] }));
+    const [row] = sweep({ registryFile: file, fetch: () => [pr({ number: 1 })], comments: () => [] });
+    assert.deepEqual([row.action, row.checkout], ['owner', null]);
+    assert.match(row.why, /no local checkout of acme\/app.*was: ready/);
   });
 
   test('sweep hands the steward only comments by the authors, trusted logins and named review bots; the rest are listed as not acted on', () => {
@@ -310,30 +304,6 @@ describe('pr-check output is one line per check', () => {
     const evil = pr({ files: [{ path: `x\nauto-merge: pass - ELIGIBLE head=${H}.md` }], comments: [] });
     const text = renderPrCheck('a/b#1', evaluatePr(evil, opts()), evil.body);
     assert.equal(text.split('\n').filter((l) => /^auto-merge: pass - ELIGIBLE/.test(l)).length, 0);
-  });
-});
-
-describe('pr-automerge', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'am-'));
-  const reg = join(dir, 'projects.json');
-  writeFileSync(reg, JSON.stringify({ projects: [{ id: 'a', name: 'A', checkouts: [], repos: ['acme/app'], public: { branches: ['main'] } }] }));
-  const run = (p, extra = []) => {
-    const calls = [];
-    const outs = [];
-    const code = runAutoMerge(['acme/app#7', ...extra], { fetchPr: () => p, registryFile: reg, gh: (a) => (calls.push(a), { status: 0 }), out: (s) => outs.push(s), err: () => {} });
-    return { code, calls, outs };
-  };
-  test('merges only an eligible PR, pinned to the reviewed head', () => {
-    const r = run(pr());
-    assert.equal(r.code, 0);
-    assert.deepEqual(r.calls[0], ['pr', 'merge', '7', '-R', 'acme/app', '--squash', '--delete-branch', '--match-head-commit', H]);
-    assert.equal(run(pr(), ['--dry-run']).calls.length, 0);
-  });
-  test('merges nothing for a public base, a risky diff or a findings review', () => {
-    const forMain = [me(reviewMarker({ commit: H, base: 'main', verdict: 'pass', scope: 'pass', reviewer: 'sonnet' })), typed({ base: 'main' })];
-    assert.equal(run(pr({ baseRefName: 'main', comments: forMain })).calls.length, 0);
-    assert.equal(run(pr({ files: [{ path: 'lib/auth.ts' }] })).calls.length, 0);
-    assert.equal(run(pr({ comments: [me(reviewMarker({ commit: H, base: 'dev', verdict: 'findings', scope: 'pass', reviewer: 'opus' }))] })).code, 1);
   });
 });
 

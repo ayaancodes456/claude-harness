@@ -112,6 +112,13 @@ describe('processes that use a worktree', () => {
     assert.equal(stateWith(proc(26, { command: `bash -c 'cd ${msys}'` })).state, 'keep');
   });
 
+  test('a process that names the worktree by its 8.3 short name holds it', { skip: process.platform !== 'win32' && '8.3 short names are a Windows thing' }, (t) => {
+    const wt = join(tmp, 'merged-clean');
+    const short = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${wt}').ShortPath`], { encoding: 'utf8' }).stdout.trim();
+    if (!short || short.toLowerCase() === wt.toLowerCase()) return t.skip('this volume makes no 8.3 short names');
+    for (const p of [proc(33, { command: `code ${short}` }), proc(34, { command: `node "${join(short, 'a.txt')}"` }), proc(35, { name: 'bash.exe', cwd: short })]) assert.equal(stateWith(p).why, `in use by ${p.name} pid ${p.pid}`, short);
+  });
+
   test('the list names each shell whose working folder could not be read', () => {
     const list = join(tmp, 'unread.json');
     writeFileSync(list, JSON.stringify([proc(27, { name: 'bash.exe', cwd: null }), proc(28, { name: 'pwsh.exe', cwd: null }), proc(29, { name: 'node.exe', cwd: null }), proc(30, { name: 'bash.exe' })]));
@@ -232,6 +239,18 @@ describe('removeWorktree', () => {
     }
   });
 
+  test('a per-worktree ref is the owner\'s: it may hold the only way back to a commit', () => {
+    const path = join(tmp, 'own-ref');
+    git(repo, 'worktree', 'add', '-b', 'own-ref', path);
+    const state = () => worktreeStates([{ id: 'p', checkouts: [repo] }], { now: Date.parse(LATER), processes: [] }).find((w) => w.branch === 'own-ref');
+    assert.equal(state().state, 'stale');
+    for (const ref of ['refs/worktree/keep', 'refs/bisect/bad']) {
+      git(path, 'update-ref', ref, git(path, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'only here'));
+      assert.deepEqual(state(), { ...state(), state: 'work', why: `1 per-worktree refs git would delete (${ref})` });
+      git(path, 'update-ref', '-d', ref);
+    }
+  });
+
   test('names a worktree that git leaves on disk with no error as half removed', { skip: process.platform !== 'win32' && 'git for Windows only' }, () => {
     const left = join(tmp, 'left');
     git(repo, 'worktree', 'add', '-b', 'left', left);
@@ -287,7 +306,7 @@ describe('owner files', () => {
     own = join(tmp, 'own');
     git(tmp, 'init', '-b', 'main', own);
     mkdirSync(join(own, 'build'));
-    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\ndist/\n__pycache__/\n*.pyc\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\ndist/\n.venv/\n__pycache__/\n*.pyc\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
     writeFileSync(join(own, 'build', 'keep.txt'), 'k');
     writeFileSync(join(own, 'a.txt'), 'a');
     writeFileSync(join(own, 'b.txt'), 'b');
@@ -348,10 +367,23 @@ describe('owner files', () => {
       assert.equal(w.state, 'work', name);
       assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.split('/')[0]}/\\.git\\)`), name);
     }
-    // A clone in a rebuilt folder, as for a gh-pages deploy: git lists the folder whole.
-    const w = stateWith('nested-dist', { 'dist/index.html': 'built', 'dist/.git/notes.md': 'only copy' });
+  });
+
+  test('a .git entry at any depth of a rebuilt folder is the owner\'s', () => {
+    // A gh-pages clone, a `pip install -e git+...` checkout and a clone into node_modules: git lists each folder whole.
+    for (const [name, file] of [['nested-dist', 'dist/.git/notes.md'], ['dist-site', 'dist/site/.git/HEAD'], ['venv-src', '.venv/src/mylib/.git/HEAD'], ['modules-clone', 'node_modules/mylib/.git']]) {
+      const w = stateWith(name, { [file]: 'only copy', 'dist/index.html': 'built' });
+      assert.equal(w.state, 'work', name);
+      assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.replace(/(\.git).*/, '$1').replace(/\./g, '\\.')}\\)`), name);
+    }
+  });
+
+  test('an ignored folder off the list is the owner\'s, also when it holds a name on the list, and --remove keeps it', () => {
+    const w = stateWith('data-build', { 'data/build/report.csv': 'only copy' });
     assert.equal(w.state, 'work');
-    assert.match(w.why, /1 ignored files git would delete \(dist\/\)/);
+    assert.match(w.why, /1 ignored files git would delete \(data\/\)/);
+    assert.equal(removeWorktree(own, w.path, { projects: [{ id: 'o', checkouts: [own] }], now: Date.parse(LATER), listProcesses: () => [] }).ok, false);
+    assert.ok(existsSync(join(w.path, 'data', 'build', 'report.csv')));
   });
 
   test('a file that a build writes again is not the owner\'s', () => {
