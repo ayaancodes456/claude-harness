@@ -2354,6 +2354,13 @@ describe('steward limits', () => {
     assert.match(why('gh pr comment 7 -R acme/tool -b x', '/tool', broken), /projects\.json cannot be read/);
   });
 
+  test('a gh api graphql mutation whose query file names a limited repo is refused', () => {
+    writeFileSync(join(tmp, 'names-aker.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "https://github.com/org/app/pull/7"}) { clientMutationId } }');
+    writeFileSync(join(tmp, 'names-none.graphql'), 'mutation { addComment(input: {subjectId: "x", body: "hi"}) { clientMutationId } }');
+    assert.match(why('gh api graphql -F query=@names-aker.graphql', tmp) ?? 'allowed', LIMIT);
+    assert.equal(why('gh api graphql -F query=@names-none.graphql', tmp), null);
+  });
+
   test('PowerShell goes through the same wall', () => {
     assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/aker', deps()), LIMIT);
   });

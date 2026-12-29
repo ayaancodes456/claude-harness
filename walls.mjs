@@ -1212,7 +1212,6 @@ function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
   const path = apiPath(endpoint, repoFlag, env, cwd, deps);
   const m = path.match(/^repos\/([^/]+\/[^/]+)/i);
   if (!m && !/^(repositories\/|[$`])/i.test(path)) return null;
-  lineTexts.push(path);
   const blind = !m || /[$`]/.test(m[1]) ? 'an API path with a repo number or a variable' : unreadRepo;
   const project = stewardTarget(cwd, deps, blind, m ? [m[1].toLowerCase()] : []);
   if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
