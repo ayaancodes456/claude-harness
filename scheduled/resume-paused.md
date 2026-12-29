@@ -21,6 +21,8 @@ only the steps below. Don't read the chats, don't start or stop sessions
 (except archiving old runs of this task in step 0), don't edit files, and
 don't message anyone else.
 
+Run each command with the Bash tool. PowerShell does not expand `~` for `node` or `python3`.
+
 0. Tidy up after earlier runs. Every run of this task makes a chat titled
    "Resume paused sessions", about 48 a day. Call
    `mcp__ccd_session_mgmt__list_sessions` with `limit: 100` and archive each

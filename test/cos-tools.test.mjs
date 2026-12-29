@@ -2,17 +2,20 @@ import { pathToFileURL as __pu } from "node:url";
 const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, workerModel } from '../cos-tools.mjs';
+import { capStatus, checkPstackList, checkState, DECISIONS, evaluatePr, loadConfig, policyFor, publicBaseOf, riskOf, parsePrRef, rateWindow, renderPrCheck, repoFromRemote, resolveConfig, runPrCheck, runTool, stopRule, strongReviewWhy, workerModel } from '../cos-tools.mjs';
+import { RISKY_PATH, riskMark, riskRows, tierOf } from '../pr-policy.mjs';
+import { writeBlock } from '../review-record.mjs';
 
 const COS = fileURLToPath(new URL('../cos.mjs', import.meta.url));
 const run = (...args) => spawnSync(process.execPath, [COS, ...args], { encoding: 'utf8' });
 
 const BODY = `Outcome: done.
+Risk: no
 
 ## Asked vs delivered
 
@@ -51,11 +54,13 @@ describe('pr-check', () => {
   const line = (r, name) => r.lines.find((l) => l.name === name);
   const sonnet = BODY.replace('Code review: independent reviewer, Opus subagent', 'Code review: independent reviewer, Sonnet subagent').replace('(scope reviewer subagent, opus)', '(scope reviewer subagent, sonnet)').replace('reviewer subagent, Opus, found nothing', 'reviewer subagent, Sonnet, found nothing');
 
-  test('a risky diff needs an Opus review line (past merges: a 28-line auth change and a 328-line page, both Sonnet-only)', () => {
+  test('a large or risky diff needs an Opus review line (past merges: a 28-line auth change and a 328-line page, both Sonnet-only)', () => {
     assert.equal(riskOf({ additions: 20, deletions: 3 }, ['app/page.tsx']), null);
-    assert.match(riskOf({ additions: 27, deletions: 1 }, ['lib/auth-actions.ts']), /risky paths: lib\/auth-actions\.ts/);
-    assert.match(riskOf({ additions: 327, deletions: 1 }, ['app/status/page.tsx']), /328 changed lines/);
-    for (const f of ['db/migrations/0042.sql', 'lib/billing.ts', 'mc/merge.mjs', 'lib/delete-account.ts']) assert.ok(riskOf({}, [f]), f);
+    assert.match(riskOf({ additions: 27, deletions: 1 }, ['lib/auth-actions.ts']), /row 2 access: lib\/auth-actions\.ts/);
+    assert.equal(riskOf({ additions: 327, deletions: 1 }, ['app/status/page.tsx']), null, 'size alone is not risk');
+    assert.match(strongReviewWhy({ additions: 327, deletions: 1 }, ['app/status/page.tsx']), /328 changed lines/, 'a large diff still needs a strong reviewer');
+    assert.match(strongReviewWhy({ additions: 27, deletions: 1 }, ['lib/auth-actions.ts']), /risky paths \(row 2 access: lib\/auth-actions\.ts\)/);
+    for (const f of ['db/migrations/0042.sql', 'lib/billing.ts', 'mc/auto-merge.mjs', 'lib/delete-account.ts']) assert.ok(riskOf({}, [f]), f);
     assert.equal(line(evaluatePr(good({ body: sonnet })), 'review-model').status, 'n/a', 'small and safe: Sonnet is enough');
     const auth = evaluatePr(good({ body: sonnet, additions: 27, deletions: 1, files: [{ path: 'lib/auth-actions.ts' }] }));
     assert.ok(failing(auth, 'review-model'));
@@ -63,6 +68,8 @@ describe('pr-check', () => {
     assert.equal(line(evaluatePr(good({ additions: 400 })), 'review-model').status, 'pass', 'an Opus review line passes it');
     const scopeOnly = sonnet.replace('(scope reviewer subagent, sonnet)', '(scope reviewer subagent, opus)');
     assert.ok(failing(evaluatePr(good({ body: scopeOnly, additions: 400 })), 'review-model'), 'an Opus scope review is not the code review');
+    const both = sonnet.replace(/^Code review:.*$/m, 'Independent review: Sonnet, instead of Opus');
+    assert.ok(failing(evaluatePr(good({ body: both, additions: 400 })), 'review-model'), 'a weaker model named beside a strong one is not a strong review');
     const sameLine = sonnet.replace(/^Code review:.*$/m, 'Reviewers: thermo-nuclear subagent (Sonnet); Scope review: pass (scope subagent, Opus)');
     assert.ok(failing(evaluatePr(good({ body: sameLine, additions: 400 })), 'review-model'), 'an Opus scope verdict on the code review line does not count');
     const outOfUsage = sonnet.replace(/^Code review:.*$/m, 'Independent review: Sonnet subagent (Opus was out of usage)');
@@ -81,6 +88,29 @@ describe('pr-check', () => {
     const flagged = evaluatePr(good({ body: asked }), { publicBase: false });
     assert.equal(line(flagged, 'owner-questions').status, 'FLAG');
     assert.equal(flagged.ok, true);
+  });
+
+  test('policyFor trusts the repo owner and the project\'s "trusted" logins, so a PR by one of them is the owner\'s', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'));
+    const reg = join(dir, 'projects.json');
+    writeFileSync(reg, JSON.stringify({ projects: [{ id: 'a', repos: ['Org/App'], trusted: ['dev1'] }] }));
+    assert.deepEqual(policyFor('org/app', reg, null).trusted, ['org', 'dev1']);
+    assert.deepEqual(policyFor('me/harness', reg, 'me/harness').trusted, ['me']);
+    const why = (login) => line(evaluatePr(good({ author: { login } }), policyFor('org/app', reg, null)), 'auto-merge').note;
+    assert.doesNotMatch(why('Dev1'), /PR author is not the owner/);
+    assert.match(why('mallory'), /PR author is not the owner/);
+  });
+
+  test('a bad "trusted" list fails pr-check and the registry load, naming the project', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trust-'));
+    const reg = join(dir, 'projects.json');
+    for (const trusted of ['dev1', [1], [''], ['two words']]) {
+      writeFileSync(reg, JSON.stringify({ projects: [{ id: 'aker', name: 'A', checkouts: [], repos: ['org/app'], trusted }] }));
+      assert.throws(() => policyFor('org/app', reg, null), /project "aker": trusted must be a list of GitHub logins/);
+      const r = run('status', '--no-gh', '--registry', reg);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /project "aker": trusted must be/);
+    }
   });
 
   test('publicBaseOf reads the base branch from projects.json', () => {
@@ -139,6 +169,17 @@ describe('pr-check', () => {
     assert.equal(evaluatePr(good({ body: BODY.replace(/^Phone screenshots.*$/m, ''), files: [{ path: 'src/api.ts' }] })).lines.find((l) => l.name === 'phone-shots').status, 'n/a');
   });
 
+  test('red-team line only flags, never fails (RISKY_PATH or REDTEAM_PATH match)', () => {
+    assert.equal(line(evaluatePr(good()), 'red-team').status, 'n/a');
+    const tok = evaluatePr(good({ files: [{ path: 'lib/token.ts' }, { path: 'app/page.tsx' }] }));
+    assert.equal(line(tok, 'red-team').status, 'FLAG');
+    assert.match(line(tok, 'red-team').note, /matches 1 paths: check tenant, upload, token and public access by hand before the merge ask/);
+    const both = evaluatePr(good({ files: [{ path: 'lib/auth.ts' }, { path: 'lib/token.ts' }] }));
+    assert.match(line(both, 'red-team').note, /matches 2 paths/);
+    assert.equal(both.lines.some((l) => l.name === 'red-team' && l.status === 'FAIL'), false);
+    assert.equal(evaluatePr(good({ files: [{ path: 'lib/details.ts' }] })).lines.find((l) => l.name === 'red-team').status, 'n/a');
+  });
+
   test('all-skipped or all-neutral checks do not pass; neutral beside a success does', () => {
     const skipped = [{ name: 'a', status: 'COMPLETED', conclusion: 'SKIPPED' }, { name: 'b', status: 'COMPLETED', conclusion: 'NEUTRAL' }];
     assert.ok(failing(evaluatePr(good({ statusCheckRollup: skipped })), 'checks'));
@@ -184,7 +225,7 @@ describe('pr-check', () => {
     const long = { body: `## Asked vs delivered\n\n${Array.from({ length: 100 }, (_, i) => `- item ${i}`).join('\n')}\n` };
     const text = renderPrCheck('x#1', evaluatePr(long), long.body);
     assert.match(text, /cut at 60 lines/);
-    assert.ok(text.split('\n').length < 80);
+    assert.ok(text.split('\n').length < 90);
     assert.doesNotMatch(text, /item 99/);
   });
 
@@ -210,7 +251,7 @@ describe('pr-check', () => {
     assert.equal(code, 0);
     assert.deepEqual(seen, [{ repo: 'me/app', number: 7 }]);
     assert.match(lines[0], /^pr-check me\/app#7: PASS/);
-    assert.match(lines[0], /merging stays the hub's act/);
+    assert.match(lines[0], /merging needs the owner's yes/);
     const bad = [];
     assert.equal(runPrCheck(['7', '-R', 'me/app'], { fetchPr: () => good({ statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] }), out: (l) => bad.push(l) }), 1);
     assert.match(bad.join('\n'), /FAIL/);
@@ -313,7 +354,7 @@ describe('pstack checklist', () => {
     for (const text of ['Opus, pending', 'Opus: none', 'Sonnet, not run']) {
       assert.equal(checkPstackList(edit(/Independent review/, `- [x] Independent review: ${text}`)).ok, false, text);
     }
-    for (const text of ['Opus subagent, nothing found yet', 'GPT via codex, two findings fixed', 'Haiku']) {
+    for (const text of ['Opus subagent, nothing found yet', 'Sonnet, two findings fixed', 'Haiku']) {
       assert.equal(checkPstackList(edit(/Independent review/, `- [x] Independent review: ${text}`)).ok, true, text);
     }
   });
@@ -509,5 +550,180 @@ describe('always-loaded text stays short, each rule in one place', async () => {
   test('the new files ship in the starter, and the real config does not', { skip: !existsSync(generator) && 'the starter does not ship the generator' }, () => {
     for (const f of ['cos-tools.mjs', 'cos.config.example.json', 'skills/cos/reference.md', 'test/cos-tools.test.mjs']) assert.equal(covered(f), false, f);
     assert.match(text('.gitignore'), /^cos\.config\.json$/m);
+  });
+});
+
+describe('PR body template', () => {
+  const template = readFileSync(fileURLToPath(new URL('../templates/pr-body.md', import.meta.url)), 'utf8');
+  const FILL = [
+    [/<pass \(reviewer, model\)>/, 'pass (scope reviewer subagent, opus)'],
+    [/<no, or yes[^>]*>/, 'no'],
+    [/<the owner's exact words, copied>/, 'Fix the login page.'],
+    [/<reviewer>, <model>, <what it found>/, 'reviewer subagent, Opus, found nothing'],
+    [/<each thing delivered>[^\n]*/, 'Login fix (answers: "Fix the login page")'],
+    [/<ideas[^>]*>|<questions[^>]*>/g, 'none'],
+    [/<phone screenshots[^>]*>/, 'Screenshots at 375 px and 390 px.'],
+    [/<paste each review record block here>\n\n/, ''],
+    [/- \[ \]/g, '- [x]'],
+    [/<[a-z][^<>\n]* [^<>\n]*>/g, 'done'],
+  ];
+  const filled = FILL.reduce((text, [from, to]) => text.replace(from, to), template);
+  const fails = (body) => evaluatePr(good({ body })).lines.filter((l) => l.status === 'FAIL').map((l) => l.name);
+
+  test('the unfilled template does not pass', () => {
+    for (const name of ['scope-check', 'risk', 'pstack-checklist']) assert.ok(fails(template).includes(name), name);
+  });
+
+  test('a filled template passes with the agent sections inside <details>, and outside it too', () => {
+    assert.match(filled, /<details>[\s\S]*Risk: no[\s\S]*## Asked vs delivered[\s\S]*Security audit:[\s\S]*## pstack checklist[\s\S]*<\/details>\s*$/);
+    assert.deepEqual(fails(filled), []);
+    assert.deepEqual(fails(filled.replace(/<\/?details>\n|<summary>.*<\/summary>\n/g, '')), []);
+  });
+});
+
+describe('risk test and senior review', () => {
+  const line = (r, name) => r.lines.find((l) => l.name === name);
+  const HEAD = 'c'.repeat(40);
+  const TRUSTED = { trusted: ['acme'] };
+  const by = (login, body) => ({ author: { login }, body });
+  const record = (reviewer, over = {}) => ({ version: 1, commit: HEAD, base: 'main', reviewer, covers: ['correctness', 'scope', 'security'], verdict: 'pass', scope: 'pass', findings: [], ...over });
+  const review = (reviewer, over, login = 'acme') => by(login, writeBlock(record(reviewer, over)));
+  const BOTH = [review('opus-thermos'), review('opus-interrogate')];
+  const riskyBody = BODY.replace('Risk: no', 'Risk: yes (row 2)');
+  const riskyPr = (over = {}) => good({ body: riskyBody, headRefOid: HEAD, baseRefName: 'main', additions: 27, deletions: 1, files: [{ path: 'lib/auth-actions.ts' }], ...over });
+
+  test('the six rows go by what a change touches, on real past PRs, and size plays no part', () => {
+    assert.equal(riskOf({ additions: 9, deletions: 2 }, ['pr-policy.mjs', 'test/cos-tools.test.mjs']), 'row 6 the checks themselves: pr-policy.mjs, test/cos-tools.test.mjs', 'an 11-line gate change is row 6 and no other row');
+    assert.match(riskOf({ additions: 74 }, ['src/shared/StoreIds.lua']), /row 1 money/, 'product ids for sale');
+    assert.match(riskOf({ additions: 4, deletions: 24 }, ['.github/workflows/ci.yml']), /row 6/, 'a cut to CI');
+    assert.equal(riskOf({ additions: 278 }, ['tests/ShopSpec.lua', 'tests/RoundSpec.lua']), null, '278 lines of tests are not risky');
+    assert.equal(riskOf({ additions: 626 }, ['docs/guide.md', 'docs/shots/login-375.png', 'README.md']), null, 'docs and a screenshot named login are not risky');
+    assert.deepEqual(riskRows(['lib/billing.ts', 'lib/auth.ts', 'app/page.tsx']).map((r) => r.row), [1, 2]);
+    for (const f of ['walls.mjs', 'test/walls.test.mjs', 'gate/leak-scan.mjs', 'install.sh', '.claude/settings.json', '.husky/pre-commit', 'gate/hooks/pre-commit', 'gate/key-scan.mjs', '.key-scan-allow', 'AGENTS.md', 'global/CLAUDE.md', 'RULES.md', 'skills/red-team/SKILL.md', 'skills/senior-review/SKILL.md', 'skills/cos/reference.md', 'agents/pass-reviewer.md', 'scheduled/pr-steward.md']) assert.match(riskOf({}, [f]) ?? '', /row 6/, f);
+    for (const f of ['wiki/topics/release-policy.md', 'reports/2026-12-16.md', 'skills/wiki/SKILL.md', 'mc/server.mjs', 'docs/auth-notes.md']) assert.equal(riskOf({}, [f]), null, f);
+    assert.match(riskOf({}, ['docs/secrets.md']), /row 4/, 'a doc named for secrets is still checked');
+    for (const f of ['tests/auth.spec.ts', 'tests/PurchaseSpec.lua', 'src/billing.test.ts', 'e2e/login.ts', '__tests__/delete-account.js']) assert.equal(riskOf({}, [f]), null, `${f}: a test of risky code is not risky`);
+    assert.match(riskOf({}, ['tests/fixtures/.env.test']), /row 4/, 'a secret file among the tests still counts');
+    assert.match(riskOf({}, ['test/auto-merge.test.mjs']), /row 6/, 'the gate\'s own tests stay in row 6');
+  });
+
+  test('agent instruction files are never "docs only", so they never auto-merge as docs', () => {
+    for (const f of ['skills/wiki/SKILL.md', 'skills/vendor/a/b/SKILL.md', 'agents/helper.md', 'prompts/daily.md', 'global/pstack-models.md', '.cursorrules', 'rules/style.mdc', 'CLAUDE.md', 'app/CLAUDE.md']) {
+      const t = tierOf({ additions: 3 }, ['docs/a.md', f]);
+      assert.equal(t.tier, 'needs you', f);
+      assert.match(t.why, /agent instruction or gate file|sensitive path/, f);
+    }
+    assert.equal(tierOf({ additions: 900 }, ['README.md', 'docs/a.md', 'wiki/topics/x.md']).tier, 'routine', 'plain docs stay routine');
+  });
+
+  test('the "Risk:" line: yes needs a row, a yes can raise the risk, a no cannot lower what the paths show', () => {
+    assert.deepEqual(riskMark('Risk: yes (rows 1 and 4)').rows, [1, 4]);
+    assert.deepEqual(riskMark('- **Risk:** yes, row 3, row 6').rows, [3, 6]);
+    assert.equal(riskMark('Risk: No (docs only)').risky, false);
+    assert.equal(riskMark('Risk: no\nRisk: yes (row 5)').risky, true, 'any yes wins');
+    for (const bad of ['Risk: yes', 'Risk: yes (row 7)', 'Risk: low', 'Risk:']) assert.ok('invalid' in riskMark(bad), bad);
+    assert.equal(riskMark('No risk line here'), null);
+
+    assert.ok(failing(evaluatePr(good({ body: BODY.replace('Risk: no\n', '') })), 'risk'), 'a missing line fails');
+    assert.ok(failing(evaluatePr(good({ body: BODY.replace('Risk: no', 'Risk: low') })), 'risk'), 'a line that is neither fails');
+    assert.equal(line(evaluatePr(good()), 'risk').note, 'not risky');
+    assert.equal(line(evaluatePr(good()), 'senior-review').status, 'n/a');
+
+    const lowered = evaluatePr(good({ additions: 27, files: [{ path: 'lib/auth-actions.ts' }] }));
+    assert.equal(line(lowered, 'risk').status, 'FLAG', 'the body says no, the paths say row 2');
+    assert.match(line(lowered, 'risk').note, /The paths win/);
+    assert.ok(failing(lowered, 'senior-review'), 'and the senior review is still needed');
+
+    const raised = evaluatePr(good({ body: BODY.replace('Risk: no', 'Risk: yes (row 5)'), baseRefName: 'main' }));
+    assert.match(line(raised, 'risk').note, /risky: the body marks row 5 public on merge/);
+    assert.ok(failing(raised, 'senior-review'), 'a declared row needs the senior review even on safe paths');
+    assert.ok(failing(raised, 'review-model') || line(raised, 'review-model').status === 'pass', 'and a strong reviewer');
+  });
+
+  test('a risky PR needs an Opus thermos record and an Opus interrogate record of the head commit', () => {
+    const none = evaluatePr(riskyPr(), TRUSTED);
+    assert.ok(failing(none, 'senior-review'));
+    assert.match(line(none, 'senior-review').note, /no Opus thermos or interrogate record of commit ccccccc.*skills\/senior-review\/SKILL\.md/);
+
+    const passed = evaluatePr(riskyPr({ comments: BOTH }), TRUSTED);
+    assert.equal(line(passed, 'senior-review').status, 'pass', JSON.stringify(passed.lines));
+    assert.equal(line(passed, 'review-model').status, 'pass', 'the two records are the Opus review');
+    assert.equal(passed.ok, true, JSON.stringify(passed.lines));
+    assert.equal(passed.eligible, false, 'a risky PR never auto-merges');
+    assert.equal(line(evaluatePr(riskyPr({ author: { login: 'acme' }, body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review').status, 'pass', 'records in the body of a trusted author\'s PR count');
+    assert.ok(failing(evaluatePr(riskyPr({ author: { login: 'mallory' }, body: riskyBody + '\n' + BOTH.map((c) => c.body).join('\n') }), TRUSTED), 'senior-review'), 'the same records in a stranger\'s PR body do not count');
+    assert.equal(line(evaluatePr(riskyPr({ comments: [review('opus-4.5-thermos'), review('Opus-Interrogate')] }), TRUSTED), 'senior-review').status, 'pass', 'a version and capitals are fine');
+
+    const older = { commit: 'd'.repeat(40) };
+    const cases = [
+      ['only thermos', [review('opus-thermos')], /no Opus interrogate record/],
+      ['only interrogate', [review('opus-interrogate')], /no Opus thermos record/],
+      ['one review posted twice', [review('opus-thermos'), review('opus-thermos')], /no Opus interrogate record/],
+      ['a weaker model', [review('sonnet-thermos'), review('sonnet-interrogate')], /no Opus thermos or interrogate record/],
+      ['Opus records that name no review', [review('opus'), review('opus-subagent')], /no Opus thermos or interrogate record/],
+      ['records of an older commit', [review('opus-thermos', older), review('opus-interrogate', older)], /no Opus thermos or interrogate record/],
+      ['records by another login', [review('opus-thermos', {}, 'mallory'), review('opus-interrogate', {}, 'mallory')], /no Opus thermos or interrogate record/],
+      ['findings on the head beside two passes', [...BOTH, review('opus', { verdict: 'findings' })], /Fix it in a new commit and get both reviews/],
+      ['a scope fail on the head beside two passes', [...BOTH, review('opus', { scope: 'fail' })], /Fix it in a new commit and get both reviews/],
+      ['records of another base branch', [review('opus-thermos', { base: 'dev' }), review('opus-interrogate', { base: 'dev' })], /for base "dev"/],
+    ];
+    for (const [name, comments, re] of cases) {
+      const r = evaluatePr(riskyPr({ comments }), TRUSTED);
+      assert.ok(failing(r, 'senior-review'), name);
+      assert.match(line(r, 'senior-review').note, re, name);
+    }
+    const prose = evaluatePr(riskyPr({ comments: [by('acme', `Senior review: pass (Opus, commit ${HEAD})`)] }), TRUSTED);
+    assert.ok(failing(prose, 'senior-review'), 'a sentence is not a record');
+    assert.ok(failing(evaluatePr(good({ body: BODY.replace('Risk: no', 'Risk: yes (row 5)'), headRefOid: HEAD }), TRUSTED), 'senior-review'), 'a declared row needs both records on safe paths');
+    assert.equal(riskOf({}, ['src/merge-sort.ts', 'components/MergeConflictView.tsx', 'lib/mergeCart.ts']), null, 'a file with "merge" in its name is not the checks');
+    for (const f of ['make-starter.mjs', 'review-record.mjs', 'starter-update.mjs', 'test/make-starter.test.mjs']) assert.match(riskOf({}, [f]) ?? '', /row 6/, `${f} is a gate file`);
+    assert.match(riskOf({}, ['app/api/e2e/login/route.ts']) ?? '', /row 2/, 'a route in a folder named e2e is a route, not a test');
+    const MAIN_RISKY = ['app/api/e2e/login/route.ts', 'lib/mergeAccounts.ts', 'lib/auth.test.ts', 'src/login.spec.ts', 'lib/auth.ts', 'db/migrations/1.sql', 'lib/billing.ts', 'mc/merge.mjs', 'lib/delete-user.ts'];
+    for (const f of [...MAIN_RISKY, 'src/x.ts']) assert.equal(!!strongReviewWhy({ additions: 5 }, [f]), RISKY_PATH.test(f), `${f}: a path that main sends to a strong reviewer still needs one`);
+  });
+
+  test('pr-check prints the risk and senior-review lines and exits 0 with both records', () => {
+    const out = [];
+    const pr = riskyPr({ comments: BOTH, state: 'OPEN', author: { login: 'acme' } });
+    const code = runPrCheck(['acme/app#7'], { fetchPr: () => pr, out: (l) => out.push(l), err: (l) => out.push(l) });
+    const text = out.join('\n');
+    assert.match(text, /^risk: pass - risky: row 2 access: lib\/auth-actions\.ts; the body marks row 2 access$/m, text);
+    assert.match(text, /^senior-review: pass - .*Opus thermos and interrogate passed/m, text);
+    assert.equal(code, 0, text);
+  });
+
+  test('the risk check fails when the file list is missing or cut, and lines hidden in a comment or code fence do not count', () => {
+    const many = Array.from({ length: 100 }, (_, i) => ({ path: `src/part${i}.ts` }));
+    const cut = evaluatePr(good({ changedFiles: 150, files: many }), TRUSTED);
+    assert.ok(failing(cut, 'risk'));
+    assert.match(line(cut, 'risk').note, /cannot be checked: only 100 of 150 changed files are listed/);
+    assert.match(line(evaluatePr(good({ files: [] }), TRUSTED), 'risk').note, /cannot be checked: no changed files are listed/);
+    assert.match(line(evaluatePr(good({ files: many }), TRUSTED), 'risk').note, /may be cut at 100/);
+    assert.equal(line(evaluatePr(good({ changedFiles: 100, files: many }), TRUSTED), 'risk').status, 'pass', 'a full list of 100 is fine');
+    assert.equal(line(evaluatePr(good({ changedFiles: 150, files: many, body: riskyBody }), TRUSTED), 'risk').status, 'pass', 'marked risky: handled as risky, cut list or not');
+
+    const hidden = BODY.replace('Risk: no', '<!--\nRisk: no\n-->\n```\nRisk: no\n```');
+    assert.equal(riskMark(hidden), null);
+    assert.match(line(evaluatePr(good({ body: hidden }), TRUSTED), 'risk').note, /no "Risk:" line/);
+    assert.deepEqual(riskMark('Outcome: done.\r\nRisk: yes (row 2)\r\n').rows, [2], 'CRLF line ends');
+
+    const row5 = evaluatePr(good({ body: BODY.replace('Risk: no', 'Risk: yes (row 5)') }), TRUSTED);
+    assert.match(line(row5, 'tier').note, /^needs you \(risky: the body marks row 5 public on merge\)/, 'a PR marked risky is never routine');
+  });
+
+  test('the path rules: a test is told by its file name, and gate, registry and agent rule files are never plain files', () => {
+    for (const f of ['app/api/test/login/route.ts', 'src/specs/payment.ts', 'supabase/tests/delete_all_users.sql', 'src/shared/GamePassSpec.luau', 'lib/user_roles.ts', 'lib/mfa_setup.ts', 'db/rls_helpers.ts', 'scripts/migrate.ts', 'app/admin/users/route.ts'])
+      assert.notEqual(riskOf({}, [f]), null, f);
+    for (const f of ['src/auth.test.ts', 'e2e/login.spec.ts', 'e2e/login.ts', '__tests__/delete-account.js', 'tests/test_billing.py', 'src/shared/GamePass.spec.luau']) assert.equal(riskOf({}, [f]), null, f);
+    for (const f of ['ready.mjs', 'coord.mjs', 'claim.mjs', 'projects.json', 'gate/queue.mjs', 'test/ready.test.mjs', 'AGENTS.override.md', 'gates/aker-ai-platform.json', 'test/cleanup.test.mjs', 'required-checks.mjs', 'test/required-checks.test.mjs', 'run.mjs', 'test/run.test.mjs'])
+      assert.match(riskOf({}, [f]) ?? '', /^row 6 the checks themselves/, f);
+    for (const f of ['cleanup.mjs', 'worktrees.mjs', 'tools/docker-unstick.ps1']) {
+      assert.deepEqual(riskRows([f]).map((r) => r.row), [3, 6], `${f} removes or moves folders and is the harness's own tool`);
+      assert.equal(tierOf({ additions: 5 }, [f]).tier, 'needs you', f);
+    }
+    for (const f of ['test/cleanup.test.mjs', 'test/cos-worktrees.test.mjs']) assert.deepEqual(riskRows([f]).map((r) => r.row), [6], f);
+    for (const f of ['.agent/rules/style.md', '.agent/workflows/ship.md', 'AGENTS.override.md', '.cursor/notes.md'])
+      assert.equal(tierOf({ additions: 3, deletions: 0, changedFiles: 1 }, [f]).tier, 'needs you', f);
+    assert.equal(tierOf({ additions: 3, deletions: 0, changedFiles: 1 }, ['wiki/topics/notes.md']).tier, 'routine');
   });
 });

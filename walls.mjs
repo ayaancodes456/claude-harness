@@ -4,8 +4,10 @@
 // are read like `sh -c`. On Windows a command name is read without case or a .exe ending (commandName).
 //   1. `git push` goes only to `origin` (a named remote, a URL, or the branch's default push remote).
 //   2. `gh pr ...` and `gh repo ...` name the repo (-R/--repo) and it is the owner/repo of the folder's origin.
-//   3. `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for risky
-//      diffs), Asked vs delivered with a scope pass, a Security audit line, and no open owner questions on a public base.
+//   3. `cos.mjs pr-automerge` and `HARNESS_AUTOMERGE=1 gh pr merge` are refused: the PR steward never merges.
+//      `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for large or risky
+//      diffs), two Opus senior review records for a risky diff, Asked vs delivered with a scope pass, a Security audit
+//      line, and no open owner questions on a public base.
 //   4. `vercel` never creates a project (the owner does) and never goes to production without the owner's go-ahead
 //      (HARNESS_OWNER_GO_LIVE=1 on that one command, set by the hub after the owner says yes in chat). For a real-data
 //      project that is not live yet, the flag is accepted only when `cos.mjs ready <project>` passes; live projects are report only.
@@ -29,6 +31,11 @@
 //      writes. A reader piped into another command (`export $(cat .env | xargs)`) is refused: its output may reach
 //      the chat log.
 //   Rules 8 and 9 have no override: the owner runs such a command in their own terminal.
+//   10. In a project whose `steward` in projects.json is an object, `gh pr merge`, `gh pr ready`, adding a reviewer, a
+//      force push and every `gh` write that posts or changes something on GitHub (pr comment or review, issue comment,
+//      `gh api` writes to its repo) need HARNESS_OWNER_PR=1 on that one command, set by the hub after the owner says yes
+//      in chat. `"post": true` there lets comments and reviews through. One post needs no flag: a one-line
+//      "Reviewed by Ayaan:" reply on a review thread of a PR that a listed author opened, typed alone on its line.
 // Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
 // (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
@@ -247,7 +254,7 @@ export function splitCommands(src, inputs = null) {
   return cmds;
 }
 
-const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/;
 // Prefix commands that run the rest of the line, with the options of theirs that take a value.
 const WRAPPERS = {
   command: [],
@@ -291,8 +298,10 @@ function unwrap(words) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
-    if (ENV_ASSIGN.test(w)) {
-      env[w.slice(0, w.indexOf('='))] = w.slice(w.indexOf('=') + 1);
+    const assign = w.match(ENV_ASSIGN);
+    if (assign) {
+      // `NAME+=x` adds to a value the wall can't read.
+      env[assign[1]] = `${assign[2] ? `$${assign[1]}` : ''}${w.slice(assign[0].length)}`;
       i++;
       continue;
     }
@@ -485,6 +494,10 @@ export const realDeps = {
     if (!loadRegistry) throw registryLoadError ?? new Error('registry loader missing');
     return loadRegistry(join(HARNESS, 'projects.json'));
   },
+  prAuthor: (repo, number, timeout) => {
+    const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '.user.login'], { encoding: 'utf8', timeout });
+    return r.status === 0 ? r.stdout.trim() : null;
+  },
   prCheck: (ref) => {
     const r = spawnSync(process.execPath, [join(HARNESS, 'cos.mjs'), 'pr-check', ref], { encoding: 'utf8', timeout: 60_000 });
     return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, error: r.error?.message };
@@ -508,6 +521,8 @@ let vercelIdsNamed = false;
 let lineSawOther = false;
 let deployPrior = false;
 let lineText = '';
+// The command as the session typed it, before a PowerShell line is rewritten; '' when the two differ.
+let lineTyped = '';
 const LINE_HAS_PLUMBING = /[`<>|]|\$[('"]|(?<!&)&(?!&)/;
 const HARMLESS_BEFORE = new Set(['cd', 'pushd', 'popd', 'export', 'true', ':', 'set', 'unset']);
 // A shell startup file can export the ids for every later command, where no one command shows them.
@@ -1029,12 +1044,327 @@ function checkPublicPush(args, env, cwd, deps, heads) {
   return null;
 }
 
+// ---- pr-automerge ----
+
+// `cos.mjs pr-automerge` merged with no yes from the owner. cos.mjs no longer has it, and the wall still refuses it.
+const AUTOMERGE_RULE = 'No session runs `cos.mjs pr-automerge`: the PR steward never merges. Tell the hub that the PR is ready.';
+const AUTOMERGE_UNREAD = `The wall cannot tell which cos.mjs command this runs, so it may be pr-automerge. Write the command out. ${AUTOMERGE_RULE}`;
+const COS_SCRIPT = /cos\.mjs$/i;
+const NODE_BIN = /^(node|nodejs|bun|deno)$/i;
+// Commands that only name the file or the word.
+const NAMES_ONLY = new Set(['git', 'gh', 'echo', 'printf']);
+const unreadArg = (w) => UNREAD.test(w) || /%\w+%|!\w+!|^@/.test(w);
+
+/** @returns {string | null} why this command may run pr-automerge, or null. `texts` is what the command reads on stdin. */
+function checkPrAutomerge(words, xargs, line, texts) {
+  const [first, ...rest] = words.map(unescaped);
+  const name = commandName(first);
+  if (/^(start-process|saps|start|iex|invoke-expression)$/i.test(name) && /pr-automerge/.test(line)) return AUTOMERGE_UNREAD;
+  if (UNREAD.test(first) && /pr-automerge/.test(line)) return AUTOMERGE_UNREAD;
+  if (FILE_READERS.has(name) || NAMES_ONLY.has(name)) return null;
+  const all = [first, ...rest];
+  const at = all.findIndex((w) => COS_SCRIPT.test(w));
+  const sub = at < 0 ? undefined : all[at + 1];
+  if (sub === 'pr-automerge') return AUTOMERGE_RULE;
+  if (at >= 0 && (sub === undefined ? xargs : unreadArg(sub))) return AUTOMERGE_UNREAD;
+  if (!NODE_BIN.test(name)) return null;
+  const code = [...rest.filter((_, j) => /^(-e|-p|-pe|--eval|--print)$/.test(rest[j - 1] ?? '')), ...rest.filter((a) => /^--(eval|print)=/.test(a)), ...texts];
+  if (rest.includes('pr-automerge') || code.some((t) => /pr-automerge|runAutoMerge/.test(t))) return AUTOMERGE_RULE;
+  const script = rest.find((a) => !a.startsWith('-'));
+  return at < 0 && script !== undefined && unreadArg(script) && /cos\.mjs|pr-automerge/.test(line) ? AUTOMERGE_UNREAD : null;
+}
+
+// ---- steward limits ----
+
+const LIMIT_RULE = "Only the owner's yes in this session allows it: ask the owner in chat. The hub then runs it with HARNESS_OWNER_PR=1 on that one command.";
+const LIMITS = 'projects.json limits its PR steward (no merge, no mark ready, no reviewer, no GitHub post, no force push, no branch delete, no PR close, no workflow or run change).';
+
+// The one post every session may make in a limited project, by the owner's standing approval: a one-line reply on a
+// review thread of the owner's own PR. The whole line as typed must match, so nothing on it can expand in either shell.
+// The body is printable ASCII with no quote and no backslash: PowerShell reads curly quotes as quotes, and passes `"`
+// to a program in a way that can split the argument.
+const REPLY_LINE = /^gh api repos\/([\w.-]+\/[\w.-]+)\/pulls\/(\d+)\/comments\/\d+\/replies(?: -X POST)? (?:-f|--raw-field) body='(Reviewed by Ayaan:[ !#-&(-[\]-~]*)'$/;
+const REPLY_MAX = 280;
+const REPLY_PATH = /^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/comments\/[^/]+\/replies$/i;
+const REPLY_RULE = `The one post allowed here is a reply on a review thread of the owner's own PR, alone on its line: \`gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body='Reviewed by Ayaan: ...'\` (one line, at most ${REPLY_MAX} characters, plain ASCII, no quote or backslash).`;
+
+function isStewardReply(deps) {
+  // Only a space, tab or newline separates words in Bash. Any other character after the closing quote joins the body.
+  const [, repo, number, body] = lineTyped.replace(/^[ \t\n]+|[ \t\n]+$/g, '').match(REPLY_LINE) ?? [];
+  if (!body || body.length > REPLY_MAX) return false;
+  try {
+    const owners = deps.registry().filter((p) => p.stewardLimits && (p.repos ?? []).some((r) => repoOf(r) === repo.toLowerCase()));
+    const timeout = Math.min(10_000, lineDeadline - Date.now());
+    if (!owners.length || timeout <= 0) return false;
+    const author = deps.prAuthor(repo, number, timeout)?.toLowerCase();
+    return owners.every((p) => p.stewardLimits.authors.some((a) => a.toLowerCase() === author));
+  } catch {
+    return false;
+  }
+}
+const limitReason = (what, project) =>
+  project.blind
+    ? `\`${what}\` is not allowed here: the wall cannot tell the target (${project.blind}), and it may be ${project.name}, where ${LIMITS} Write the folder and the repo out. ${LIMIT_RULE}`
+    : `\`${what}\` is not allowed in ${project.name}: ${LIMITS} ${LIMIT_RULE}`;
+
+// What the walk of one command line has seen, for the steward rule: each folder it entered (null for one it can't read),
+// each text it read, the first command that can change a later target unseen, the first that can change git config, and
+// the git facts read for each folder, so that each folder costs its git calls once per line.
+let lineFolders = [];
+let lineTexts = [];
+let lineBlind = null;
+let lineConfig = null;
+let lineGit = new Map();
+const gitOnce = (deps, read, folder) => {
+  const key = `${read} ${folder}`;
+  if (!lineGit.has(key)) lineGit.set(key, deps[read](folder));
+  return lineGit.get(key);
+};
+// The most folders the steward rule reads on one line. Each costs two git calls, and a hook killed at its timeout lets
+// the command run.
+const MAX_FOLDERS = 20;
+
+// PowerShell and cmd ways to set an env variable: env:, SetEnvironmentVariable, a member name or a Set-Item or New-Item
+// with a word built at run time (its path may be one), and cmd `set /p`.
+const ENV_WRITE = /env:|setenvironmentvariable|\[environment\]::\(|\b(set-item|si|new-item|ni)\b[^;&|\n]*\s[($]|\bset\s+\/p\b/i;
+
+// Variables that point cd, gh or git at another folder, repo or config, in any case: Windows ignores the case of names.
+const TARGET_NAME = /^(pwd|oldpwd|cdpath|home|userprofile|xdg_config_home|gh_\w+|git_\w+)$/i;
+// GH_* and GIT_* names that change no folder, repo, remote or config: editors, pagers, prompts, tracing and authors.
+const QUIET_NAME = /^(git_(editor|sequence_editor|pager|terminal_prompt|merge_autoedit|trace\w*|author_\w+|committer_\w+)|gh_(pager|prompt_disabled|no_update_notifier|debug|force_tty|spinner_disabled))$/i;
+// A word that names a target variable outside `$NAME` and `${NAME}`. The command may set it in a way the wall can't read:
+// `declare -n r=GH_REPO`, `for GH_REPO in`, `trap`, cmd `set` in a `for /f`, or a PowerShell env: path built at run time.
+const TARGET_WORD = /(?<![\w${])(gh_\w+|git_\w+|bash_env|cdpath|xdg_config_home|userprofile|oldpwd)(?!\w)/gi;
+// The ones that also change the git config a push reads.
+const CONFIG_NAME = /^(home|userprofile|xdg_config_home|git_dir|git_common_dir|git_config\w*)$/i;
+// Git config keys that change where a push goes or what it overwrites.
+const CONFIG_KEY = /^(include|remote\.|url\.|branch\.)|[$`]/i;
+// Commands that run text or set a variable from text, so the wall can't read what they change.
+const RUNS_TEXT = new Set(['eval', 'source', '.', 'read', 'mapfile', 'readarray', 'iex', 'invoke-expression', 'set-variable', 'sv', 'new-variable', 'nv', 'set-alias', 'new-alias', 'function']);
+const SETS_VAR = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+// A word the wall can't read: a variable, a command substitution or a brace expansion.
+const UNREAD = /[$`]|\{[^{}\s]*(,|\.\.)[^{}\s]*\}/;
+
+/** Notes a command that can change the folder, repo or git config of later commands in a way the wall can't read. */
+function noteHidden(name, args, env) {
+  const n = name.toLowerCase();
+  const assigned = SETS_VAR.has(n) ? args.filter((a) => !a.startsWith('-')).map((a) => a.split(/\+?=/)[0]) : n === ':' ? [args.join('').match(/^\$([\w:]+)=/)?.[1] ?? ''] : [];
+  // `${NAME:=value}` sets NAME in any command.
+  const expanded = args.flatMap((a) => [...a.matchAll(/\$\{(\w+):?=/g)].map((m) => m[1]));
+  // A shell first runs the file that BASH_ENV, ENV, --rcfile or --init-file names.
+  const runs = RUNS_TEXT.has(n) || (n === 'printf' && args.some((a) => a.startsWith('-v'))) || /\.ps1$/i.test(name) || (SHELLS.has(n) && args.some((a) => /^--(rcfile|init-file)$/.test(a)));
+  const set = [...Object.keys(env), ...assigned, ...expanded].find((k) => (TARGET_NAME.test(k) && !QUIET_NAME.test(k)) || /^(env:|bash_env$|env$)|[$`{]/i.test(k));
+  // git and gh set no variable of the line, and their words are messages and bodies.
+  const word = ['unset', 'git', 'gh'].includes(n) ? undefined : [name, ...args].flatMap((a) => [...a.matchAll(TARGET_WORD)].map((m) => m[1])).find((k) => !QUIET_NAME.test(k));
+  const key = set ?? word;
+  const why = runs ? `\`${name}\` runs or reads text` : set !== undefined ? `it sets ${set}` : word !== undefined ? `a word names ${word.toUpperCase()}` : null;
+  if (!why) return;
+  lineBlind ??= why;
+  if (runs || !TARGET_NAME.test(key) || CONFIG_NAME.test(key)) lineConfig ??= why;
+}
+
+const flatPath = (s) => s.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^([a-z]:|\/[a-z](?=\/))/, '').replace(/\/$/, '');
+// A text as gh or git may read it: any case, %XX decoded, quotes dropped, a backslash read as a slash (`slash`) or dropped.
+const flatText = (t, slash) => t.toLowerCase().replace(/%([0-9a-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/['"`]/g, '').replace(/\\/g, slash).replace(/\/+/g, '/');
+const reText = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** owner/name of each repo of a limited project (its checkouts' origins when it lists none), and its folders as text. */
+function projectNames(p, deps) {
+  const repos = (p.repos?.length ? p.repos : (p.checkouts ?? []).map((c) => gitOnce(deps, 'originUrl', c))).map(repoOf).filter(Boolean);
+  const home = flatPath(homeDir());
+  const folders = (p.checkouts ?? []).map(flatPath).filter(Boolean).flatMap((f) => (f.startsWith(`${home}/`) ? [f, ...['~', '$home', '${home}'].map((h) => h + f.slice(home.length))] : [f]));
+  return { repos, folders };
+}
+
+/**
+ * The limited project that a limited action may act on, or null. One rule, which only refuses more. The action may act on
+ * a limited project when (1) `dir` or a folder the line entered is in one, or can't be read; (2) any word on the line, raw
+ * or as the shell gives it, inside quotes too, names one: its repo on any host, in any case, or its folder (-R, --repo,
+ * GH_REPO, a URL and an API path are words on the line too); or (3) the line can change the target in a way the wall
+ * can't read: `blind` says how for this command, lineBlind for an earlier one. A limited project that lists no repos may
+ * own any repo in `named` (the repos the parser read) but the origin of `dir`.
+ */
+function stewardTarget(dir, deps, blind = null, named = []) {
+  let projects;
+  try {
+    projects = deps.registry();
+  } catch {
+    return { name: 'any project while projects.json cannot be read (fix it)', stewardLimits: { post: false } };
+  }
+  const limited = projects.filter((p) => p.stewardLimits);
+  if (!limited.length) return null;
+  const folders = [...new Set([...lineFolders, dir])];
+  const paths = folders.filter((f) => f !== null);
+  const many = paths.length > MAX_FOLDERS;
+  const known = [];
+  for (const f of many ? [] : paths) {
+    if (Date.now() > lineDeadline) break;
+    known.push({ dirs: [f, gitOnce(deps, 'mainCheckout', f)].filter(Boolean), origin: repoOf(gitOnce(deps, 'originUrl', f)) });
+  }
+  const late = !many && known.length < paths.length;
+  const text = lineTexts.join('\n');
+  const texts = [text, unescaped(text)].flatMap((t) => [flatText(t, '/'), flatText(t, '')]);
+  const names = limited.map((p) => ({ p, ...projectNames(p, deps) }));
+  const hit = names
+    .filter(({ p, repos, folders: forms }) =>
+      known.some((f) => repos.includes(f.origin) || f.dirs.some((d) => projectForFolder([{ checkouts: p.checkouts ?? [] }], d))) ||
+      // A repo word may be glued to a short flag: `-Rorg/app`, `-dRorg/app`.
+      texts.some((t) => repos.some((r) => new RegExp(`(?:(?<![\\w.-])|(?<=(?:^|[^\\w.-])-[a-z]+))${reText(r)}(?![\\w-])`).test(t)) || forms.some((f) => new RegExp(`${reText(f)}(?![\\w.-])`).test(t))),
+    )
+    .map(({ p }) => p);
+  const why = hit.length
+    ? null
+    : (blind ??
+      lineBlind ??
+      (many ? `the line reads more than ${MAX_FOLDERS} folders, the start folder included` : null) ??
+      (late ? 'the line is too slow to check' : null) ??
+      (folders.includes(null) ? 'a folder named by a variable, a command or `cd -`' : null) ??
+      (ENV_WRITE.test(text) ? 'a PowerShell or cmd env write' : null) ??
+      (names.some((x) => !x.repos.length) ? 'a limited project with no repo the wall can read' : null) ??
+      (limited.some((p) => !p.repos?.length) && named.some((r) => r !== repoOf(gitOnce(deps, 'originUrl', dir))) ? 'a repo that a limited project with no repos listed may own' : null));
+  if (!hit.length && !why) return null;
+  const ps = hit.length ? hit : limited;
+  return { name: ps.map((p) => p.name).join(' or '), stewardLimits: { post: ps.every((p) => p.stewardLimits.post) }, blind: why };
+}
+
+// gh's own commands, their aliases and its help topics (gh 2.101). Any other first word is a user alias or an extension,
+// which can run a limited command. `co` is left out: it is a default alias that `gh alias set --clobber` can change.
+const GH_COMMANDS = new Set(
+  ('auth browse codespace cs discussion gist issue org pr project release repo skill skills cache run workflow agent-task agent-tasks agent agents ' +
+    'alias api attestation at completion config copilot extension extensions ext gpg-key label licenses preview ruleset rs search secret ssh-key ' +
+    'status variable help accessibility actions environment exit-codes formatting mintty reference telemetry').split(' '),
+);
+// The subcommands of the gh groups that hold limited commands (gh 2.101). Any other word there is read as a limited one.
+const GH_SUBCOMMANDS = Object.fromEntries(
+  Object.entries({
+    pr: 'create new list ls status checkout checks close comment diff edit lock merge ready reopen revert review unlock update-branch view help',
+    issue: 'create new list ls status close comment delete develop edit lock pin reopen transfer unlock unpin view help',
+    repo: 'create new list ls archive autolink clone delete deploy-key edit fork gitignore license read-dir read-file rename set-default sync unarchive view help',
+    run: 'cancel delete download list ls rerun view watch help',
+    workflow: 'disable enable list ls run view help',
+    alias: 'delete import list ls set help',
+  }).map(([group, subs]) => [group, new Set(subs.split(' '))]),
+);
+
+/** What a gh command does that steward limits refuse: {what, post, blind} (post: a comment or review), or null. */
+function limitedGhAct(group, sub, rest) {
+  const has = (re) => rest.some((a) => re.test(a));
+  const cmd = `gh ${group} ${sub}`;
+  if (!GH_COMMANDS.has(group)) return { what: `gh ${group}`, blind: 'gh runs an alias or extension the wall cannot read' };
+  if (GH_SUBCOMMANDS[group] && !GH_SUBCOMMANDS[group].has(sub)) return { what: cmd };
+  if (group === 'alias') return ['set', 'import'].includes(sub) ? { what: cmd, blind: 'a gh alias acts in every folder' } : null;
+  if (group === 'workflow') return ['disable', 'enable', 'run'].includes(sub) ? { what: cmd } : null;
+  if (group === 'run') return ['cancel', 'rerun', 'delete'].includes(sub) ? { what: cmd } : null;
+  if (group === 'pr') {
+    if (sub === 'merge' || sub === 'ready' || sub === 'close') return { what: cmd };
+    if (sub === 'comment' || sub === 'review') return { what: cmd, post: true };
+    if ((sub === 'create' || sub === 'new') && has(/^(--reviewer(=|$)|-[dfwe]*r)/)) return { what: `${cmd} --reviewer` };
+    if (sub === 'edit' && has(/^--add-reviewer(=|$)/)) return { what: `${cmd} --add-reviewer` };
+    if (sub === 'update-branch' && has(/^--rebase(=|$)/)) return { what: `${cmd} --rebase` };
+  }
+  if (group === 'repo') {
+    if (['delete', 'archive', 'rename', 'edit'].includes(sub)) return { what: cmd };
+    return sub === 'sync' && has(/^--force(=|$)/) ? { what: `${cmd} --force` } : null;
+  }
+  if (group === 'issue' && ['comment', 'create', 'new'].includes(sub)) return { what: cmd, post: true };
+  if (['close', 'reopen'].includes(sub) && has(/^(--comment(=|$)|-[a-zA-Z]*c)/)) return { what: `${cmd} --comment`, post: true };
+  return null;
+}
+
+const COMMENT_PATH = /\/(comments|reviews|replies|reactions)(\/|$)/i;
+
+/** @returns {string | null} why steward limits refuse this `gh api` write, or null */
+function ghApiLimited(api, repoFlag, env, cwd, deps, command) {
+  const { endpoint, verb } = api;
+  if (env.HARNESS_OWNER_PR === '1' || !endpoint) return null;
+  const named = repoFlag ?? env.GH_REPO;
+  const unreadRepo = named != null && !repoOf(named) ? 'a repo name the wall cannot read' : null;
+  if (isGraphql(endpoint)) {
+    const texts = graphqlTexts(api, cwd, command);
+    // ghApiMerge refuses a query the wall can't read. A mutation names node ids, so only the folder and the text say whose.
+    // A shell variable in the query (`${a}tation`) can make a mutation the text does not show.
+    if (typeof texts === 'string') return null;
+    const hidden = api.fields.some((f) => f.name === 'query' && f.file === undefined && shellVariable(f.value));
+    if (!hidden && !texts.some((t) => /\bmutation\b/.test(t))) return null;
+    lineTexts.push(...texts);
+    const project = stewardTarget(cwd, deps, unreadRepo, [repoOf(named)].filter(Boolean));
+    return project ? limitReason(hidden ? 'gh api graphql with a shell variable in the query' : 'gh api graphql mutation', project) : null;
+  }
+  if (verb === 'GET' || verb === 'HEAD') return null;
+  const path = apiPath(endpoint, repoFlag, env, cwd, deps);
+  const m = path.match(/^repos\/([^/]+\/[^/]+)/i);
+  if (!m && !/^(repositories\/|[$`])/i.test(path)) return null;
+  const blind = !m || /[$`]/.test(m[1]) ? 'an API path with a repo number or a variable' : unreadRepo;
+  const project = stewardTarget(cwd, deps, blind, m ? [m[1].toLowerCase()] : []);
+  if (!project || (project.stewardLimits.post && COMMENT_PATH.test(path))) return null;
+  if (!REPLY_PATH.test(path)) return limitReason(`gh api ${verb} ${endpoint}`, project);
+  return isStewardReply(deps) ? null : `${limitReason(`gh api ${verb} ${endpoint}`, project)} ${REPLY_RULE}`;
+}
+
+// git takes any unique start of a long option (`--m` is `--mirror`), so each of these counts from its first letters.
+const PUSH_REWRITE = ['force', 'force-with-lease', 'force-if-includes', 'mirror', 'delete', 'prune'];
+// A refspec that forces (`+task`) or deletes (`:task`). A lone `:` pushes the matching branches.
+const REWRITE_REFSPEC = /^(\+|:.)/;
+
+/**
+ * Reads `git push` arguments: `rewrite` when it may overwrite or delete a remote branch (a force, mirror, delete or prune
+ * option, or a `+` or `:` refspec typed or configured), `unread` when a remote or refspec is a word the wall can't read
+ * (it may be one of those), and the remote it names.
+ */
+function readPush(rest, dir, deps) {
+  const positionals = [];
+  let rewrite = false;
+  let repo = null;
+  for (let j = 0; j < rest.length; j++) {
+    const a = rest[j];
+    const long = a.match(/^--([^=]+)/)?.[1];
+    if ((long && PUSH_REWRITE.some((o) => o.startsWith(long))) || /^-[^-o]*[fd]/.test(a)) rewrite = true;
+    if (a === '--repo') repo = rest[++j] ?? '';
+    else if (a.startsWith('--repo=')) repo = a.slice(7);
+    else if (PUSH_VALUE.has(a)) j++;
+    else if (!a.startsWith('-')) positionals.push(a);
+  }
+  if (positionals.some((a) => REWRITE_REFSPEC.test(a))) rewrite = true;
+  if (positionals.length < 2 && dir !== null && deps.configAll(dir, 'remote.origin.push').some((r) => REWRITE_REFSPEC.test(r))) rewrite = true;
+  return { rewrite, unread: positionals.some((a) => UNREAD.test(a)), remote: positionals[0] ?? repo };
+}
+
+/** @returns {string | null} why steward limits refuse this force push, branch delete or push with unread config, or null */
+function checkLimitedPush(args, env, cwd, deps) {
+  if (env.HARNESS_OWNER_PR === '1') return null;
+  const { sub, rest, dir } = parseGit(args, cwd);
+  if (sub !== 'push') return null;
+  const globals = args.slice(0, args.length - rest.length - 1);
+  const config = globals.some((a, j) => a.startsWith('--config-env') || (globals[j - 1] === '-c' && CONFIG_KEY.test(a)));
+  const push = readPush(rest, dir, deps);
+  const what = push.rewrite ? 'git push --force or --delete' : push.unread ? 'git push of a remote or branch that the wall cannot read' : config || lineConfig ? 'git push with git config the wall cannot read' : null;
+  if (!what) return null;
+  const blind = config ? 'git config set on the command' : UNREAD.test(push.remote ?? '') ? 'a remote named by a variable' : null;
+  const project = stewardTarget(dir, deps, blind);
+  return project ? limitReason(what, project) : null;
+}
+
 // ---- gh pr / gh repo ----
 
 // `gh repo` subcommands that don't act on the folder's repo: making a new one, listing, copying someone else's.
 const REPO_FREE = new Set(['create', 'new', 'list', 'ls', 'clone', 'fork', 'gitignore', 'license', 'help']);
 const MERGE_VALUE = new Set(['-b', '--body', '-F', '--body-file', '-t', '--subject', '-A', '--author-email', '--match-head-commit', '-R', '--repo']);
-const PR_URL = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
+const PR_URL = /^https?:\/\/(?:www\.)?github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/i;
+const TEXT_VALUE = new Set(['-b', '--body', '-t', '--title', '--subject', '-c', '--comment', '-F', '--body-file']);
+/**
+ * The arguments that can select a PR, issue or repo, read as gh reads flags: not a body, title, subject or comment. In
+ * `gh pr review` (`review`), -c and --comment take no value.
+ */
+function selectors(args, review) {
+  const text = (f) => TEXT_VALUE.has(f) && !(review && (f === '-c' || f === '--comment'));
+  const out = [];
+  for (let j = 0; j < args.length; j++) {
+    const a = args[j];
+    if (text(a)) j++;
+    else if (!text(a.split('=')[0]) && !text(a.slice(0, 2))) out.push(a);
+  }
+  return out;
+}
 
 /** Takes -R/--repo out of the arguments wherever it sits (gh accepts it before the subcommand too). */
 function takeRepoFlag(args) {
@@ -1052,22 +1382,60 @@ function takeRepoFlag(args) {
 
 /** @returns {string | null} a reason to block, or null */
 function checkGh(all, env, cwd, deps, command) {
-  const api = parseGhApi(takeRepoFlag(all).rest);
-  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, takeRepoFlag(all).repo, env, cwd, deps, command));
+  const { repo: flagged, rest } = takeRepoFlag(all);
+  // Flags before `api` (`gh -XPUT api ...`) are read as flags of `gh api`.
+  const at = rest.indexOf('api');
+  const apiArgs = at > 0 && ghReadings(rest).some((r) => r[0] === 'api') ? ['api', ...rest.slice(0, at), ...rest.slice(at + 1)] : rest;
+  const api = parseGhApi(apiArgs);
+  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, flagged, env, cwd, deps, command) ?? ghApiLimited(api, flagged, env, cwd, deps, command));
   if (refused) return refused;
-  const { repo: flagged, rest: args } = takeRepoFlag(all);
-  const group = args[0];
-  if (group !== 'pr' && group !== 'repo') return null;
-  const sub = args[1];
-  const help = (a) => a === '--help' || a === '-h';
-  if (!sub || sub.startsWith('-') || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) return null;
-  if (group === 'repo' && REPO_FREE.has(sub)) return null;
+  for (const args of ghReadings(rest)) {
+    const reason = checkGhCommand(args, flagged, env, cwd, deps);
+    if (reason) return reason;
+  }
+  return null;
+}
 
+/**
+ * Finds gh's command words two ways, since flags can come before them: as gh does, where a flag with no `=` takes the
+ * next word as its value (`gh pr --body view merge 7` merges), and as the first two words that are not flags.
+ * @returns {string[][]} each reading as [command, subcommand, ...the other arguments]
+ */
+function ghReadings(args) {
+  const plain = args.flatMap((a, j) => (a.startsWith('-') ? [] : [j])).slice(0, 2);
+  const cobra = [];
+  for (let j = 0; j < args.length && cobra.length < 2 && args[j] !== '--'; j++) {
+    const a = args[j];
+    if (!a.startsWith('-')) cobra.push(j);
+    else if (!a.includes('=') && (a.startsWith('--') || a.length === 2) && !/^(-h|--help|--version)$/.test(a)) j++;
+  }
+  const readings = String(plain) === String(cobra) ? [plain] : [plain, cobra];
+  return readings.filter((at) => at.length).map((at) => [...at.map((j) => args[j]), ...args.filter((_, j) => !at.includes(j))]);
+}
+
+/** @returns {string | null} why one reading of a gh command is blocked, or null */
+function checkGhCommand(args, flagged, env, cwd, deps) {
+  const [group, sub] = args;
+  // `gh repo edit -h` and `gh repo create -h` set the homepage.
+  const help = (a) => a === '--help' || (a === '-h' && group !== 'repo');
+  if (GH_COMMANDS.has(group) && (sub === undefined || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-')))) return null;
   const rest = args.slice(2);
   // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
   // must be the origin, since an option value (`--source x/y`) can name a repo too.
   const repoArgs = group === 'repo' ? rest.filter((a) => !a.startsWith('-') && repoOf(a)) : [];
-  const url = rest.map((a) => a.match(PR_URL)).find(Boolean);
+  const act = env.HARNESS_OWNER_PR === '1' ? null : limitedGhAct(group, sub, rest);
+  const picks = selectors(rest, group === 'pr' && sub === 'review');
+  if (act) {
+    const repos = [flagged, env.GH_REPO].filter((r) => r != null);
+    const unread = [...repos, ...picks].some((w) => UNREAD.test(w)) ? 'a repo, PR or issue named by a variable or a brace' : repos.some((r) => !repoOf(r)) ? 'a repo name the wall cannot read' : null;
+    const namedRepos = [...repos, ...picks.filter((w) => /github\.com[:/]/i.test(w))].map(repoOf).filter(Boolean);
+    const project = stewardTarget(cwd, deps, act.blind ?? unread, namedRepos);
+    if (project && !(act.post && project.stewardLimits.post)) return limitReason(act.what, project);
+  }
+  if (group !== 'pr' && group !== 'repo') return null;
+  if (group === 'repo' && REPO_FREE.has(sub)) return null;
+
+  const url = picks.map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.
   const origin = cwd === null ? repoOf(named) : repoOf(deps.originUrl(cwd));
@@ -1077,7 +1445,9 @@ function checkGh(all, env, cwd, deps, command) {
   if (named === null) return `\`${cmd}\` names no repo. Pass ${group === 'repo' ? 'as its argument the repo' : '-R'} ${origin}, the owner/repo of this folder's origin; without it gh may pick another remote such as upstream.`;
   const other = [named, ...repoArgs].find((r) => repoOf(r) !== origin);
   if (other) return `\`${cmd}\` targets ${other}, but this folder's origin is ${origin}. Act only on your own repo: pass -R ${origin}, or cd into that repo's folder first.`;
-  if (url && url[1].toLowerCase() !== origin) return `\`${cmd}\` names a PR in ${url[1]}, but this folder's origin is ${origin}.`;
+  // A PR URL of another repo anywhere on the command, a body included, may be the PR gh acts on.
+  const foreign = rest.map((a) => a.match(PR_URL)).find((m) => m && m[1].toLowerCase() !== origin);
+  if (foreign) return `\`${cmd}\` names a PR in ${foreign[1]}, but this folder's origin is ${origin}.`;
 
   if (group === 'pr' && sub === 'merge') return checkMerge(rest, origin, url, deps, env);
   return null;
@@ -1093,40 +1463,15 @@ function checkMerge(rest, origin, url, deps, env = {}) {
   }
   if (!number) return '`gh pr merge` with no PR number: name the PR by number so its checks can be read first.';
   const ref = `${origin}#${number}`;
+  if (env.HARNESS_AUTOMERGE === '1') return `auto-merge of ${ref} blocked: the PR steward never merges. It tells the hub that the PR is ready, and the owner decides.`;
   const r = deps.prCheck(ref);
   const out = (r.out ?? '').split('\n');
-  if (env.HARNESS_AUTOMERGE === '1') return checkAutoMerge(rest, ref, r, out);
   if (r.code === 0 && /^pr-check \S+: PASS\b/.test(out[0] ?? '')) return null;
   // Only lines before the fenced PR text are check output; the PR body itself is untrusted.
   const fence = out.findIndex((l) => l.startsWith('--- BEGIN'));
   const failing = out.slice(1, fence < 0 ? undefined : fence).filter((l) => /^[\w-]+: FAIL\b/.test(l));
   const why = failing.length ? failing.join('; ') : r.error ? `pr-check did not finish (${r.error})` : out.join(' ').trim().slice(0, 300) || `pr-check exited ${r.code}`;
   return `\`gh pr merge\` blocked: ${ref} is not ready. pr-check says ${why}. Fix each FAIL line as it says, then run \`node ${join(HARNESS, 'cos.mjs')} pr-check ${ref}\` and merge once it shows PASS.`;
-}
-
-/**
- * The PR steward's own merge (`HARNESS_AUTOMERGE=1 gh pr merge N -R repo --squash --delete-branch --match-head-commit <sha>`).
- * Allowed only when pr-check says "auto-merge: pass - ELIGIBLE head=<sha>" (routine tier, private base, clean review of that
- * commit, every step passing) and the command is exactly that shape with the same sha. Anything else is denied.
- * A merge without HARNESS_AUTOMERGE is the hub's, after the owner's yes, and is checked as before.
- */
-function checkAutoMerge(rest, ref, r, out) {
-  const deny = (why) => `auto-merge of ${ref} blocked: ${why}. Only a routine PR into a private branch with a clean review of its latest commit may merge without the owner's yes; list this one for the owner instead.`;
-  const flags = [];
-  let match = null;
-  for (let j = 0; j < rest.length; j++) {
-    const a = rest[j];
-    if (/^#?\d+$/.test(a)) continue;
-    if (a === '--match-head-commit') match = rest[++j] ?? '';
-    else if (a.startsWith('--match-head-commit=')) match = a.slice(20);
-    else flags.push(a);
-  }
-  if (flags.length !== 2 || !flags.includes('--squash') || !flags.includes('--delete-branch')) return deny('the flags must be exactly --squash --delete-branch --match-head-commit <sha>');
-  const fence = out.findIndex((l) => l.startsWith('--- BEGIN'));
-  const head = out.slice(1, fence < 0 ? undefined : fence).map((l) => l.match(/^auto-merge: pass - ELIGIBLE head=([0-9a-f]{40})\b/)).find(Boolean);
-  if (r.code !== 0 || !head) return deny(r.error ? `pr-check did not finish (${r.error})` : 'pr-check does not show "auto-merge: pass - ELIGIBLE"');
-  if (match?.toLowerCase() !== head[1]) return deny('--match-head-commit must be the exact commit pr-check reviewed');
-  return null;
 }
 
 // ---- vercel ----
@@ -1327,13 +1672,14 @@ function parseGhApi(args) {
     if (key !== '--input') fields.push({ name: value.split('=')[0], value: value.slice(value.indexOf('=') + 1), file: from });
   };
   for (let j = 0; j < rest.length; j++) {
-    const a = rest[j];
+    // -i takes no value, so `-iX PUT` is `-i -X PUT`.
+    const a = rest[j].replace(/^-i+(?=[^-i])/, '-');
     const eq = a.indexOf('=');
     const long = a.startsWith('--') && eq > 0;
     const key = long ? a.slice(0, eq) : a;
     const value = () => (long ? a.slice(eq + 1) : (rest[++j] ?? ''));
     if (['-X', '--method'].includes(key)) method = value();
-    else if (/^-i?X./.test(a)) method = a.slice(a.indexOf('X') + 1).replace(/^=/, '');
+    else if (/^-X./.test(a)) method = a.slice(2).replace(/^=/, '');
     else if (FIELD.has(key)) field(key, value());
     else if (/^-[fF]./.test(a)) field(a.slice(0, 2), a.slice(2));
     else if (valued.has(key)) value();
@@ -1356,9 +1702,23 @@ const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePul
 const USE_PR_MERGE = 'merges without the pr-check requirement. Use `gh pr merge <number> -R <owner/repo>` instead.';
 const isGraphql = (endpoint) => /(^|\/)graphql\/?$/i.test(endpoint.split(/[?#]/)[0]);
 
+// Shell (`$'\x6d'`, `$'\155'`) and JSON (`\u006d`) escapes: a word written with them is the word gh sends.
+const unescaped = (t) =>
+  t.replace(/\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3}))/g, (m, x, u, U, o) => {
+    const code = o === undefined ? parseInt(x ?? u ?? U, 16) : parseInt(o, 8);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : m;
+  });
+
+/**
+ * True when a query holds a shell variable: `${a}`, `$1`, or a `$name` the query does not declare (`$name: Type`). Quotes
+ * are gone by now, so a GraphQL variable looks the same as a shell one; only an undeclared name can't be GraphQL.
+ */
+const shellVariable = (q) => /\$(?![A-Za-z_])/.test(q) || [...q.matchAll(/\$([A-Za-z_]\w*)/g)].some(([, n]) => !new RegExp(`\\$${n}\\s*:`).test(q));
+
 /**
  * Everything a `gh api graphql` call may send: its arguments, the whole line (the query can come from a variable or a
- * heredoc) and the files it reads. A string when part of it can't be read: stdin, a missing file, a `$(...)` query.
+ * heredoc) and the files it reads, each also with its escapes decoded. A string when part of it can't be read: stdin, a
+ * missing file, a `$(...)` query.
  */
 function graphqlTexts({ args, files, fields }, cwd, command) {
   const texts = [...args, command];
@@ -1368,7 +1728,7 @@ function graphqlTexts({ args, files, fields }, cwd, command) {
     texts.push(text);
   }
   const sub = fields.find((f) => f.name === 'query' && f.file === undefined && /\$\(|`/.test(f.value));
-  return sub ? 'a command substitution' : texts;
+  return sub ? 'a command substitution' : texts.flatMap((t) => [t, unescaped(t)]);
 }
 
 /** @returns {string | null} a reason to block this `gh api` call as a merge that skips pr-check, or null */
@@ -1410,6 +1770,19 @@ function bodyField({ fields, input }, name, cwd) {
   }
 }
 
+/** The REST path of an endpoint. gh fills {owner}, {repo} and {branch} from the current folder's repo (or GH_REPO); `$` marks a part the wall can't know. */
+function apiPath(endpoint, repoFlag, env, cwd, deps) {
+  const current = repoOf(repoFlag ?? env.GH_REPO ?? (cwd === null ? null : deps.originUrl(cwd)));
+  return endpoint
+    .replace(/^https?:\/\/[^/]+\//i, '')
+    .replace(/^\//, '')
+    .split(/[?#]/)[0]
+    .replace(/\/$/, '')
+    .replace(/\{owner\}/gi, current?.split('/')[0] ?? '$')
+    .replace(/\{repo\}/gi, current?.split('/')[1] ?? '$')
+    .replace(/\{branch\}/gi, () => (cwd === null ? null : deps.branch(cwd)) ?? '$');
+}
+
 /** @returns {string | null} why this `gh api` call may not write a public branch without the owner's go-ahead, or null */
 function ghApiBranchWrite(api, repoFlag, env, cwd, deps, command) {
   if (env.HARNESS_OWNER_PUSH === '1' || !api.endpoint) return null;
@@ -1449,16 +1822,7 @@ function ghApiBranchWrite(api, repoFlag, env, cwd, deps, command) {
   }
 
   if (verb === 'GET' || verb === 'HEAD') return null;
-  // gh fills {owner}, {repo} and {branch} from the current folder's repo (or GH_REPO); `$` marks a part the wall can't know.
-  const current = repoOf(repoFlag ?? env.GH_REPO ?? (cwd === null ? null : deps.originUrl(cwd)));
-  const path = endpoint
-    .replace(/^https?:\/\/[^/]+\//i, '')
-    .replace(/^\//, '')
-    .split(/[?#]/)[0]
-    .replace(/\/$/, '')
-    .replace(/\{owner\}/gi, current?.split('/')[0] ?? '$')
-    .replace(/\{repo\}/gi, current?.split('/')[1] ?? '$')
-    .replace(/\{branch\}/gi, () => (cwd === null ? null : deps.branch(cwd)) ?? '$');
+  const path = apiPath(endpoint, repoFlag, env, cwd, deps);
   const m = path.match(REST_BRANCH_WRITE);
   if (!m) return null;
   const repo = /^[^/$`]+\/[^/$`]+$/.test(m[1]) ? m[1].toLowerCase() : null;
@@ -1754,7 +2118,8 @@ export function fromPowerShell(src) {
 }
 
 /** cmd.exe command text as sh text: a backslash is a plain character and `^` escapes the next one. */
-const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1');
+// `cd /d X` in cmd also changes the drive: it is `cd X`.
+const fromCmd = (src) => src.replace(/\\/g, '/').replace(/\^([\s\S])/g, '\\$1').replace(/\b(cd|chdir)\s+\/d\s+/gi, '$1 ');
 
 // powershell/pwsh options that take a value (lower case, without the dash).
 const PS_VALUE = new Set(['executionpolicy', 'ep', 'ex', 'windowstyle', 'w', 'version', 'v', 'outputformat', 'o', 'of', 'inputformat', 'if', 'i', 'configurationname', 'config', 'workingdirectory', 'wd', 'psconsolefile', 'settingsfile', 'custompipename']);
@@ -1844,12 +2209,32 @@ function assignsNameOf(word, command) {
   return options.some((o) => isVercelBin(o) || isGitBin(o));
 }
 
+// A hook killed at its 45 s timeout lets the line run, so the wall bounds the work for one line. It reads at most 20 git,
+// gh and vercel commands, scripts and nested texts included: a git push check costs about five git calls (350 ms on
+// Windows). After 15 s it reads no more folders, git or gh commands and refuses the line. One git read can take 5 s, so
+// one command's checks can still take about 25 s after that.
+const MAX_TOOL_COMMANDS = 20;
+const LINE_MS = 15_000;
+let lineToolCommands = 0;
+let lineDeadline = 0;
+const TOO_SLOW = `this line is too long or too slow to check: the wall reads at most ${MAX_TOOL_COMMANDS} git, gh or vercel commands, scripts included, and stops after ${LINE_MS / 1000} s, because a hook that runs out of time lets the line run. Split it into shorter lines.`;
+
+// A shell, a script file, a path run as a command (`./x`, `/c/x`) or a git `!` alias, with quotes and backslashes dropped.
+const RUNS_UNREAD = /(^|[^\w.-])(sh|bash|zsh|dash|ksh|csh|tcsh|fish|source|pwsh|powershell|cmd)(\.exe)?(?![\w.-])|(^|[\s;&|(])\.{0,2}\/|(^|[;&|(]\s*)\.\s|\.(sh|bash|zsh|ps1|cmd|bat)(?![\w.-])|alias\.\S*=!/i;
+const runsUnread = (command) => RUNS_UNREAD.test(command.replace(/['"\\]/g, ''));
+
 /**
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
+ * @param {Record<string, string>} inherited the variables set inline on the command that runs this one
+ * @param {string} [typed] the command before fromPowerShell rewrote it
  * @returns {string | null} why it is blocked, or null to let it run
  */
-export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
+export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, typed = command) {
+  // The wall reads three levels of eval, sh -c, wrappers, scripts and git aliases. A deeper text is refused when it may
+  // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, it builds a word from
+  // a variable or a command, or it runs a shell, a script file or a git `!` alias, whose text the wall does not read.
+  if (depth > 3) return /\b(gh|git|vercel|vc|pr-automerge)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) || runsUnread(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -1858,10 +2243,19 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     vercelIdsNamed = false;
     lineSawOther = false;
     lineText = command;
+    lineTyped = typed.trim() === command.trim() ? command : '';
     lineAliases = new Map();
     lineLate = null;
     scriptLevel = 0;
+    lineFolders = [cwd];
+    lineTexts = [];
+    lineBlind = null;
+    lineConfig = null;
+    lineGit = new Map();
+    lineToolCommands = 0;
+    lineDeadline = Date.now() + LINE_MS;
   }
+  lineTexts.push(command);
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
   // backslashes are dropped first (`VERCEL_PROJ''ECT_ID`); `export $(...)` and `set -a` can set it without naming it.
   const bare = command.replace(/['"\\]/g, '');
@@ -1874,9 +2268,14 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   const heads = new Map();
   const inputs = [];
   const commands = splitCommands(command, inputs);
+  // The words as the shell gives them to the program, too: `org/a$''pp` is org/app to gh.
+  lineTexts.push(...commands.map((words) => words.join(' ')));
   for (const s of inputs) if (!scriptLevel && s.file !== undefined && !s.words.length) lineLate ??= checkSecretStdin([], [], [s.file]);
   for (const raw of commands) {
     if (raw.length === 1 && raw[0] === OPEN) {
+      // `name() { ... }` defines a function: a later call runs its body with arguments the wall can't see.
+      const at = commands.indexOf(raw);
+      if (commands[at + 1]?.[0] === CLOSE && commands[at - 1]?.length === 1) lineBlind ??= `the shell function ${commands[at - 1][0]}`;
       saved.push(dir);
       continue;
     }
@@ -1888,9 +2287,10 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     const unwrapped = unwrap(raw);
     const env = { ...inherited, ...unwrapped.env };
     const words = unwrapped.words;
+    noteHidden(words.length ? commandName(words[0]) : '', words.slice(1), unwrapped.env);
     // `env -C dir cmd` runs cmd in dir; a folder named by a variable is unknown.
     const here = unwrapped.chdir === null || dir === null ? dir : /[$`]/.test(unwrapped.chdir) ? null : resolve(dir, hostPath(unwrapped.chdir));
-    if (unwrapped.inner && depth < 3) {
+    if (unwrapped.inner) {
       const nested = decide(unwrapped.inner, here, deps, depth + 1, env);
       if (nested) return nested;
     }
@@ -1898,50 +2298,58 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (!scriptLevel) lineLate ??= checkSecretStdin(words, raw, stdin.flatMap((s) => (s.file === undefined ? [] : [s.file])));
     if (!words.length) continue;
     words[0] = words[0].replace(/^=/, '');
+    // An empty variable as the command name leaves the next word as the command: `$NOPE gh pr merge`.
+    if (/^\$(\w+|\{\w+\})$/.test(words[0]) && words.length > 1) {
+      const nested = decide(words.slice(1).map(shQuote).join(' '), here, deps, depth + 1, env);
+      if (nested) return nested;
+    }
+    // A command substitution stays one word with spaces and parses the same at each level, so the depth bounds this.
+    // A command name with a space is no gh, git or vercel.
     if (/\s/.test(words[0]) && depth < 3) {
       const nested = decide(words.join(' '), here, deps, depth + 1, env);
       if (nested) return nested;
       if (/\s/.test(commandName(words[0]))) continue;
     }
     const name = commandName(words[0]);
+    // Vercel lookups keep their own 30 s budget (vercelDeadline).
+    if (/^(git|gh|vercel|vc)$/i.test(name) && (++lineToolCommands > MAX_TOOL_COMMANDS || (/^(git|gh)$/i.test(name) && Date.now() > lineDeadline))) return TOO_SLOW;
     const args = words.slice(1);
+    const automerge = checkPrAutomerge(words, unwrapped.xargs, lineText, stdin.map(stdinText).filter((t) => t !== undefined));
+    if (automerge) return automerge;
     if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;
     if (name === 'popd' || name.toLowerCase() === 'pop-location') {
       dir = null;
+      lineFolders.push(dir);
       continue;
     }
     if (name === 'cd' || name === 'pushd' || PS_CD.has(name.toLowerCase())) {
       const target = args.map((a) => a.replace(/^-(literal)?path:/i, '')).find((a) => !a.startsWith('-') || a === '-');
-      if (target === '-') {
-        dir = null;
-        continue;
-      }
-      const t = hostPath(target ?? '~');
-      // A folder named by a variable or command can't be known here; checks that need it are skipped.
-      dir = dir === null || /[$`]/.test(t) ? null : resolve(dir, t);
+      const t = target === '-' ? '$OLDPWD' : !target && PS_CD.has(name.toLowerCase()) ? '$INPUT' : hostPath(target ?? '~');
+      // A folder named by a variable, a command, a PowerShell pipe (`gc f | sl`), cmd %X% or xargs {} can't be known here;
+      // checks that need it are skipped.
+      dir = dir === null || /[$`]|%\w+%|\{\}/.test(t) ? null : resolve(dir, t);
+      lineFolders.push(dir);
       continue;
     }
-    if (depth < 3) {
-      for (const run of scriptRuns(words[0], name, args, here)) {
-        if (--scriptBudget < 0) {
-          // Out of budget: only a script that mentions vercel is worth refusing.
-          if (/\b(vercel|vc)\b/i.test(run.text)) return 'this command runs too many nested scripts to check; run the vercel command directly so it can be read.';
-          continue;
-        }
-        scriptLevel++;
-        const inner = decide(run.text, run.dir, deps, depth + 1, env);
-        scriptLevel--;
-        if (inner) return inner;
+    for (const run of scriptRuns(words[0], name, args, here)) {
+      if (--scriptBudget < 0) {
+        // Out of budget: only a script that mentions vercel is worth refusing.
+        if (/\b(vercel|vc)\b/i.test(run.text)) return 'this command runs too many nested scripts to check; run the vercel command directly so it can be read.';
+        continue;
       }
+      scriptLevel++;
+      const inner = decide(run.text, run.dir, deps, depth + 1, env);
+      scriptLevel--;
+      if (inner) return inner;
     }
-    if (name === 'eval' && depth < 3) {
+    if (name === 'eval') {
       const inner = decide(args.join(' '), dir, deps, depth + 1, env);
       if (inner) return inner;
       continue;
     }
-    if (SHELLS.has(name) && depth < 3) {
+    if (SHELLS.has(name)) {
       const c = args.indexOf('-c');
       const flagC = c >= 0 ? c : args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
       const at = args[flagC + 1] === '--' ? flagC + 2 : flagC + 1;
@@ -1960,7 +2368,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (name === 'cmd') {
       // `cmd /c text` runs the rest of the line; Git Bash writes the switch as //c.
       const c = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a));
-      if (c >= 0 && c + 1 < args.length && depth < 3) {
+      if (c >= 0 && c + 1 < args.length) {
         const inner = decide(fromCmd(args.slice(c + 1).join(' ')), here, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -1969,7 +2377,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if (name === 'powershell' || name === 'pwsh') {
       const ps = psCommandText(name, args);
       if (ps?.refuse) return ps.refuse;
-      if (ps && depth < 3) {
+      if (ps) {
         const inner = decide(fromPowerShell(ps.text), here, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -1978,7 +2386,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     if ((['rm', 'mv', 'unlink', 'rmdir', 'find', 'trash', 'shred'].includes(name) && args.some((a) => /\.vercel\b/.test(a))) || (name === 'git' && args.includes('clean'))) unlinked = true;
     if ((/[$`]/.test(words[0]) && (/(^|[^\w-])(vercel|vc)(?![\w-])/i.test(command.replace(/['"\\]/g, '')) || assignsNameOf(words[0], command))) || substitutesGit(words[0]) || /\\(x[0-9a-f]|u[0-9a-f]|[0-7])/i.test(words[0])) return 'a command name built from a variable, a substitution or an escape code can\'t be checked when the line mentions vercel, or when it may be vercel, gh or git. Run the command by its plain name.';
     if (/^(.*\/)?[^/]*(vercel|vc)[^/]*$/i.test(words[0]) && /[{*?[]/.test(words[0]) && !isVercelBin(words[0])) return 'a command name built from a glob or brace expansion that includes vercel can\'t be checked. Run `vercel` by its plain name.';
-    if (depth < 3 && (STRING_RUNNERS.has(name) || name === 'git')) {
+    if (STRING_RUNNERS.has(name) || name === 'git') {
       // Programs that run a string they are given as a command line: `watch 'vercel --prod'`, `git rebase -x '...'`, `git -c alias.d='!...' d`.
       const lines = args.flatMap((a, j) => {
         const alias = a.match(/^(?:alias\.[^=]+=)?!([\s\S]*)$/);
@@ -1990,7 +2398,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
         if (nested) return nested;
       }
     }
-    if (name === 'find' && depth < 3) {
+    if (name === 'find') {
       const e = args.findIndex((a) => a === '-exec' || a === '-execdir' || a === '-ok');
       if (e >= 0) {
         const end = args.findIndex((a, j) => j > e && (a === ';' || a === '+'));
@@ -2016,7 +2424,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (vercelArgs) {
       // A `.vercel` removed earlier on the same line is gone by the time vercel runs.
-      if (['-r', '--recursive'].some((f) => args.includes(f)) && VERCEL_RUNNERS.has(name) && depth < 3) vdir = null;
+      if (['-r', '--recursive'].some((f) => args.includes(f)) && VERCEL_RUNNERS.has(name)) vdir = null;
       const sp = parseVercel(vercelArgs);
       const spFirst = sp.positionals[0];
       const spSub = VERCEL_ALIAS[spFirst] ?? spFirst;
@@ -2028,7 +2436,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       // `vercel env run -- <command>` runs the command: check it too.
       const parsed = parseVercel(vercelArgs);
       const dashes = vercelArgs.indexOf('--');
-      if (dashes >= 0 && parsed.positionals[0] === 'env' && parsed.positionals[1] === 'run' && depth < 3) {
+      if (dashes >= 0 && parsed.positionals[0] === 'env' && parsed.positionals[1] === 'run') {
         const inner = decide(vercelArgs.slice(dashes + 1).map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' '), vdir, deps, depth + 1, env);
         if (inner) return inner;
       }
@@ -2036,23 +2444,28 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     }
     if (name === 'gh') {
       if (unwrapped.xargs && takeRepoFlag(args).rest[0] === 'api') return '`xargs gh api` adds arguments the wall can\'t see, so it may merge or write a public branch. Run `gh api` with its arguments written out.';
-      const reason = checkGh(args, env, dir, deps, command);
+      const reason = checkGh(args, env, here, deps, command);
       if (reason) return reason;
     }
     if (name !== 'git') continue;
     const alias = expandAlias(args, here ?? cwd, deps);
     if (alias.refuse) return alias.refuse;
     if (alias.shell !== undefined) {
-      const nested = depth < 3 ? decide(alias.shell, here, deps, depth + 1, env) : 'these git aliases nest too deep for the wall to read. Run the git command they stand for.';
+      const nested = decide(alias.shell, here, deps, depth + 1, env);
       if (nested) return nested;
       continue;
     }
     const gitArgs = alias.args;
     const { sub, rest, dir: gitDir } = parseGit(gitArgs, here);
     if (sub === 'send-pack') return '`git send-pack` pushes without the checks `git push` gets. Use `git push origin <your-branch>`.';
+    if ((sub === 'config' && rest.filter((a) => !a.startsWith('-')).length > 1 && !rest.some((a) => /^(--get|--list|-l$|get$|list$)/.test(a))) || (sub === 'remote' && ['add', 'set-url', 'rename'].includes(rest[0]))) {
+      const why = `\`git ${sub}\` changes the git config`;
+      lineBlind ??= why;
+      lineConfig ??= why;
+    }
     if (unwrapped.xargs && sub === 'push') return '`xargs git push` adds arguments the wall can\'t see, so it may push to another remote or a public branch. Write the push out: `git push origin <your-branch>`.';
     lineLate ??= checkDiscard(sub, unwrapped.xargs ? [...rest, XARGS_INPUT] : rest, gitDir, deps);
-    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
+    const reason = checkGit(gitArgs, dir ?? cwd, deps) ?? checkPublicPush(gitArgs, env, here, deps, heads) ?? checkLimitedPush(gitArgs, env, here, deps) ?? (sub === 'config' ? noteAliasConfig(rest) : null);
     if (reason) return reason;
     trackSwitch(gitArgs, here, deps, heads);
   }
@@ -2067,7 +2480,7 @@ export function main(stdin, deps = realDeps, write = (s) => process.stdout.write
     if (tool !== 'Bash' && tool !== 'PowerShell') return;
     const command = input?.tool_input?.command;
     if (typeof command !== 'string') return;
-    const reason = decide(tool === 'PowerShell' ? fromPowerShell(command) : command, input.cwd || process.cwd(), deps);
+    const reason = decide(tool === 'PowerShell' ? fromPowerShell(command) : command, input.cwd || process.cwd(), deps, 0, {}, command);
     if (!reason) return;
     write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Harness wall (walls.mjs): ${reason}` } }));
   } catch {

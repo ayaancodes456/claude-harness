@@ -11,7 +11,14 @@ import { basename, dirname, join } from 'node:path';
 
 export const DEFAULT_PROJECTS_DIR = join(homedir(), '.claude', 'projects');
 /** Where the desktop app keeps one JSON file per chat, which names the CLI transcript it runs (`cliSessionId`). */
-export const DEFAULT_DESKTOP_DIR = join(homedir(), 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
+/** Where the desktop app keeps its Code sessions. On Windows it is %LOCALAPPDATA%/Claude-Data/<profile>/claude-code-sessions. */
+export function desktopSessionsDir({ platform = process.platform, home = homedir(), env = process.env } = {}) {
+  if (platform !== 'win32') return join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
+  const data = join(env.LOCALAPPDATA ?? join(home, 'AppData', 'Local'), 'Claude-Data');
+  const profiles = existsSync(data) ? readdirSync(data).filter((d) => existsSync(join(data, d, 'claude-code-sessions'))) : [];
+  return profiles.length ? join(data, profiles.sort()[0], 'claude-code-sessions') : join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code-sessions');
+}
+export const DEFAULT_DESKTOP_DIR = desktopSessionsDir();
 /** Weekly limits reset up to 7 days later, so look a little further back than that. */
 const LOOKBACK_MS = 8 * 24 * 3600_000;
 /** When a limit record names no reset time, assume the five-hour session window. */

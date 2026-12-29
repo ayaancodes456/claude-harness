@@ -5,10 +5,13 @@
 //   node ~/Projects/claude-harness/gate/until-ready.mjs off
 //   node ~/Projects/claude-harness/gate/until-ready.mjs status
 
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { treeFingerprint } from "./fingerprint.mjs";
+import { excludeLoopState, loadGate } from "./gate-config.mjs";
+import { posixShell } from "../run.mjs";
 
 const sid = process.env.CLAUDE_CODE_SESSION_ID;
 if (!sid) {
@@ -25,12 +28,17 @@ const marker = join(loop, `${sid}.pstack.json`);
 const [cmd, ...goal] = process.argv.slice(2);
 
 if (cmd === "on") {
-  const configFile = join(dir, ".claude", "gate.json");
-  if (!existsSync(configFile)) {
+  const gate = loadGate(dir);
+  if (!gate) {
     console.error(`No .claude/gate.json in ${dir}: this project has no gate yet. Draft one as the until-ready skill says ("No gate yet").`);
     process.exit(2);
   }
-  const config = JSON.parse(readFileSync(configFile, "utf8"));
+  const { config } = gate;
+  if (gate.fromHarness) {
+    const excluded = excludeLoopState(dir);
+    console.log(`Gate from the harness: ${gate.file}`);
+    if (excluded) console.log(`Added .claude/loop/ to ${excluded} (local only, never committed).`);
+  }
   mkdirSync(loop, { recursive: true });
   rmSync(deadEnds, { force: true });
   rmSync(marker, { force: true });
@@ -41,6 +49,15 @@ if (cmd === "on") {
   if (config.rules?.length) {
     console.log("Project rules:");
     for (const r of config.rules) console.log(`- ${r}`);
+  }
+  // Slow work that the first gate run needs. It holds a queue slot, so that run waits for it.
+  if (config.prepare) {
+    const log = join(loop, `${sid}.prepare.log`);
+    const out = openSync(log, "w");
+    const queue = join(dirname(fileURLToPath(import.meta.url)), "queue.mjs");
+    const { sh, env } = posixShell();
+    spawn(process.execPath, [queue, "run", "--", sh, "-c", config.prepare], { cwd: dir, env, detached: true, windowsHide: true, stdio: ["ignore", out, out] }).unref();
+    console.log(`Started in the background: ${config.prepare}\n  Log: ${log}`);
   }
 } else if (cmd === "ran") {
   const [skill, ...note] = goal;

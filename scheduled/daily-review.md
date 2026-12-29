@@ -12,7 +12,9 @@ Everything below the line is the prompt.
 
 ---
 
-Run the daily harness review. Read ~/Projects/claude-harness/REVIEW.md in full and follow it exactly. It tells you how to build the digest of the last 24 hours of Claude Code sessions (python3 -I ~/Projects/claude-harness/digest.py), what to look for, what you may change on your own (only memory notes, ledger.md and the report), and the report format.
+Run the daily harness review. Run each command with the Bash tool. PowerShell does not expand `~` for `node` or `python3`.
+
+Read ~/Projects/claude-harness/REVIEW.md in full and follow it exactly. It tells you how to build the digest of the last 24 hours of Claude Code sessions (python3 -I ~/Projects/claude-harness/digest.py), what to look for, what you may change on your own (only memory notes, ledger.md and the report), and the report format.
 
 Also run `node ~/Projects/claude-harness/gate/leak-scan.mjs --sites` as REVIEW.md says; any finding goes at the top of the report under "Needs you".
 

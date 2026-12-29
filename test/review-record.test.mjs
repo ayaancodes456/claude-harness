@@ -104,7 +104,7 @@ describe('pr-check review-record line', () => {
   const block = (r) => writeBlock(r);
   const brokenBlock = `<!-- harness-review-record\n{"commit": "${HEAD}", oops\n-->`;
   const prOf = (blocks, over = {}) => ({ author: { login: 'me' }, body: 'text', headRefOid: HEAD, baseRefName: 'main', comments: blocks.map((b) => ({ author: { login: 'me' }, body: b })), ...over });
-  const line = (pr, trusted) => reviewRecordLine(pr, pr.headRefOid, trusted);
+  const line = (pr, trusted = ['me']) => reviewRecordLine(pr, pr.headRefOid, trusted);
   const by = (login, body) => ({ author: { login }, body });
 
   test('pass: a valid passing record for the head', () => {
@@ -113,8 +113,8 @@ describe('pr-check review-record line', () => {
     assert.match(r.note, /typed review of aaaaaaa by opus: correctness, scope, security; 2 findings, 1 nits/);
   });
 
-  test('pass: a record in the PR body counts', () => {
-    assert.equal(line({ body: `x\n${block(rec())}`, headRefOid: HEAD, comments: [] }).status, 'pass');
+  test('pass: a record in the body of a PR by a trusted login counts', () => {
+    assert.equal(line(prOf([], { body: `x\n${block(rec())}` })).status, 'pass');
   });
 
   test('FAIL: findings, with the count of high/critical and the first as file:line', () => {
@@ -184,11 +184,14 @@ describe('pr-check review-record line', () => {
     assert.equal(line(both).status, 'pass');
   });
 
-  test('the PR author counts (any case); so does a trusted login, but not for a PR by someone else without it', () => {
-    assert.equal(line(prOf([], { author: { login: 'Me' }, comments: [by('ME', block(rec()))] })).status, 'pass');
-    const other = prOf([], { comments: [by('boss', block(rec()))] });
-    assert.equal(line(other).status, 'FLAG');
-    assert.equal(line(other, ['Boss']).status, 'pass');
+  test('only a trusted login counts (any case): a PR author off the list gives no record, in the body or a comment', () => {
+    const own = prOf([], { author: { login: 'Me' }, comments: [by('ME', block(rec()))] });
+    assert.equal(line(own).status, 'pass');
+    const theirs = prOf([], { author: { login: 'mallory' }, body: block(rec()), comments: [by('mallory', block(rec()))] });
+    assert.equal(line(theirs).status, 'FLAG');
+    assert.equal(line(theirs, ['Mallory']).status, 'pass');
+    const boss = prOf([], { author: { login: 'mallory' }, comments: [by('boss', block(rec()))] });
+    assert.equal(line(boss, ['Boss']).status, 'pass');
   });
 
   test('writeBlock refuses a block over 30,000 characters', () => {
@@ -203,10 +206,10 @@ describe('pr-check review-record line', () => {
     assert.equal(empty.lines.find((l) => l.name === 'review-record').status, 'FLAG');
     assert.equal(empty.lines.some((l) => l.name === 'review-record' && l.status === 'FAIL'), false);
     const pr = prOf([block(rec({ reviewer: 'opus' }))]);
-    const r = evaluatePr(pr);
+    const r = evaluatePr(pr, { trusted: ['me'] });
     assert.equal(r.lines.find((l) => l.name === 'review-record').status, 'pass');
     assert.equal(r.lines.find((l) => l.name === 'reviewer').status, 'FAIL', 'a record names no body reviewer');
-    assert.equal(evaluatePr(prOf([block(rec({ verdict: 'findings', findings: [finding()] }))])).ok, false);
+    assert.equal(evaluatePr(prOf([block(rec({ verdict: 'findings', findings: [finding()] }))]), { trusted: ['me'] }).ok, false);
   });
 });
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Links the cos, wiki, until-ready, security-audit, scope-review, senior-review, aker-verify and aker-cos skills, the history-reader, test-runner and reader agents and global CLAUDE.md into ~/.claude and
 # registers the hooks: the wrong-folder and chat-size warning (UserPromptSubmit), the
 # until-ready gate (Stop) and the push/gh/merge walls (PreToolUse on Bash and PowerShell), adds the deny rules of global/permissions.json
 # and each project's protectedPaths to permissions.deny, and sets CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000 in settings.json env when unset. Safe to rerun. Pass --dry-run to only print actions.
@@ -134,6 +135,8 @@ link "$HARNESS/skills/until-ready" "$CLAUDE_DIR/skills/until-ready" refuse
 link "$HARNESS/skills/security-audit" "$CLAUDE_DIR/skills/security-audit" refuse
 link "$HARNESS/skills/scope-review" "$CLAUDE_DIR/skills/scope-review" refuse
 link "$HARNESS/skills/aker-verify" "$CLAUDE_DIR/skills/aker-verify" refuse
+link "$HARNESS/skills/senior-review" "$CLAUDE_DIR/skills/senior-review" refuse
+link "$HARNESS/skills/aker-cos" "$CLAUDE_DIR/skills/aker-cos" refuse
 link "$HARNESS/agents/history-reader.md" "$CLAUDE_DIR/agents/history-reader.md" refuse
 link "$HARNESS/agents/test-runner.md" "$CLAUDE_DIR/agents/test-runner.md" refuse
 link "$HARNESS/agents/reader.md" "$CLAUDE_DIR/agents/reader.md" refuse
@@ -165,6 +168,7 @@ const [harness, file, dry, here] = process.argv.slice(2);
 // folder) so a rerun replaces it instead of adding a second one.
 const HOOKS = [
   { event: 'UserPromptSubmit', command: `node "${harness}/cos.mjs" hook`, timeout: 5, ours: /cos\.mjs"? hook$/ },
+  { event: 'SessionStart', command: `node "${harness}/cos.mjs" coord --hook`, timeout: 30, ours: /cos\.mjs"? coord --hook$/ },
   { event: 'Stop', command: `node "${harness}/gate/qa-gate.mjs"`, timeout: 1800, ours: /gate\/qa-gate\.mjs"?$/ },
   { event: 'PreToolUse', matcher: 'Bash|PowerShell', command: `node "${harness}/walls.mjs"`, timeout: 45, ours: /\/walls\.mjs"?$/ },
 ];

@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from '../../run.mjs';
+import { portsFor } from './ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LOGINS = 'C:/Users/ayaan/Desktop/aker-work/local-stack/LOGINS.md';
@@ -98,11 +100,37 @@ function ensureLogin(container) {
   if (r.status !== 0) throw new Error(`ensure-login.py failed in ${container}:\n${r.stderr.trim().split('\n').slice(-5).join('\n')}`);
 }
 
+function worktreeRoot() {
+  const root = out('git', ['rev-parse', '--show-toplevel']).trim();
+  if (!root) throw new Error('run this from inside an Aker worktree');
+  return root;
+}
+
+async function ports() {
+  const { frontend, backend } = await portsFor(worktreeRoot());
+  console.log(`frontend ${frontend}\nbackend ${backend}`);
+}
+
+async function frontend(backendPort) {
+  const root = worktreeRoot();
+  const own = await portsFor(root);
+  const url = `http://127.0.0.1:${backendPort ?? own.backend}`;
+  console.log(`http://verify.localhost:${own.frontend} -> backend ${url} (${root})`);
+  const server = spawn('corepack', ['pnpm', 'exec', 'next', 'dev', '-p', String(own.frontend)], {
+    cwd: join(root, 'frontend'),
+    env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: '0', BACKEND_INTERNAL_URL: url },
+    stdio: 'inherit',
+  });
+  server.on('exit', (code) => { process.exitCode = code ?? 1; });
+}
+
 const [cmd, arg] = process.argv.slice(2);
 try {
   if (cmd === 'doctor') await doctor();
   else if (cmd === 'ensure-login') ensureLogin(arg);
-  else throw new Error('usage: node aker-stack.mjs doctor | ensure-login <backend container>');
+  else if (cmd === 'ports') await ports();
+  else if (cmd === 'frontend') await frontend(arg);
+  else throw new Error('usage: node aker-stack.mjs doctor | ports | frontend [backend port] | ensure-login <backend container>');
 } catch (e) {
   console.error(e.message);
   process.exit(1);
