@@ -42,7 +42,7 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
-import { loadGate } from "./gate-config.mjs";
+import { HARNESS, loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
 import { posixShell } from "../run.mjs";
 
@@ -134,7 +134,8 @@ if (!gate) {
 }
 const { config } = gate;
 // "{random}" in an env value becomes a fresh secret each run (throwaway logins).
-const env = { ...process.env, ...heldEnv };
+// HARNESS_DIR tells a script in an extras folder which harness runs it.
+const env = { ...process.env, ...heldEnv, HARNESS_DIR: HARNESS };
 for (const [k, v] of Object.entries(config.env || {})) env[k] = String(v).replaceAll("{random}", () => randomBytes(12).toString("hex"));
 const shell = posixShell(env);
 const max = state.max || config.tries || 5;

@@ -23,6 +23,9 @@ const isDate = (v) => {
   return iso === v && v <= new Date().toISOString().slice(0, 10);
 };
 
+/** A path with a leading ~ (as projects.json writes it) as an absolute path. */
+export const expandHome = (p) => String(p).replace(/^~(?=[\\/]|$)/, homedir());
+
 /** The OS realpath (long names, true case), or the resolved path when it does not exist; lower-cased on Windows and macOS, whose disks ignore case. */
 export const canon = (p) => {
   let r;

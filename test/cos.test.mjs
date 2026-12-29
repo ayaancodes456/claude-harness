@@ -392,6 +392,7 @@ describe('install.sh', () => {
     const r = installFrom(dir, home);
     assert.equal(r.status, 0, r.stderr);
     assertInstalled(join(home, '.claude/skills/private-skill'), join(extra, 'skills', 'private-skill'));
+    assert.match(r.stderr, /extras folder .*no-such-extra is missing/);
   });
 
   test('a second run changes no byte and prints only already lines for the rules', () => {

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { treeFingerprint } from "./fingerprint.mjs";
-import { excludeLoopState, loadGate } from "./gate-config.mjs";
+import { HARNESS, excludeLoopState, loadGate } from "./gate-config.mjs";
 import { posixShell } from "../run.mjs";
 
 const sid = process.env.CLAUDE_CODE_SESSION_ID;
@@ -30,13 +30,13 @@ const [cmd, ...goal] = process.argv.slice(2);
 if (cmd === "on") {
   const gate = loadGate(dir);
   if (!gate) {
-    console.error(`No .claude/gate.json in ${dir}: this project has no gate yet. Draft one as the until-ready skill says ("No gate yet").`);
+    console.error(`No gate for ${dir}: no .claude/gate.json, and no gates/<project-id>.json in the harness or an extras folder. If projects.json lists an extras folder that is not cloned yet ("node ${HARNESS.replaceAll("\\", "/")}/extras.mjs" warns), clone it first. Else draft a gate as the until-ready skill says ("No gate yet").`);
     process.exit(2);
   }
   const { config } = gate;
-  if (gate.fromHarness) {
+  if (gate.held) {
     const excluded = excludeLoopState(dir);
-    console.log(`Gate from the harness: ${gate.file}`);
+    console.log(`Gate held outside the repo: ${gate.file}`);
     if (excluded) console.log(`Added .claude/loop/ to ${excluded} (local only, never committed).`);
   }
   mkdirSync(loop, { recursive: true });
@@ -55,7 +55,7 @@ if (cmd === "on") {
     const log = join(loop, `${sid}.prepare.log`);
     const out = openSync(log, "w");
     const queue = join(dirname(fileURLToPath(import.meta.url)), "queue.mjs");
-    const { sh, env } = posixShell();
+    const { sh, env } = posixShell({ ...process.env, HARNESS_DIR: HARNESS });
     spawn(process.execPath, [queue, "run", "--", sh, "-c", config.prepare], { cwd: dir, env, detached: true, windowsHide: true, stdio: ["ignore", out, out] }).unref();
     console.log(`Started in the background: ${config.prepare}\n  Log: ${log}`);
   }

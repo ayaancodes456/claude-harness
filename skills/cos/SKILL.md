@@ -42,7 +42,7 @@ When you start (or after a compaction), read, in order:
 3. The newest brief, `H/reports/cos-20*.md`, if one exists.
 4. `H/wiki/index.md`, then the wiki pages these name.
 5. For each project with a profile, `H/skills/cos/profiles/<id>.md` or
-   `<extra>/profiles/<id>.md` (projects.json `extras`): the profile, then
+   `<extra>/profiles/<id>.md` (`node H/extras.mjs` lists them): the profile, then
    its start files.
 
 ## One memory

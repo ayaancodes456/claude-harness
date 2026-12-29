@@ -46,7 +46,7 @@ after(() => rmSync(base, { recursive: true, force: true }));
 describe('gate resolver', () => {
   test('the harness gate is the fallback, with {harness} filled in', () => {
     const gate = loadGate(repo, { harness });
-    assert.equal(gate.fromHarness, true);
+    assert.equal(gate.held, true);
     assert.equal(gate.config.steps[0].run, `echo "${harness.replaceAll('\\', '/')}"; exit 1`);
   });
 
@@ -71,7 +71,7 @@ describe('gate resolver', () => {
   test("the checkout's gate wins", () => {
     own(linked, { steps: [] });
     try {
-      assert.deepEqual(findGate(linked, { harness }), { file: join(linked, '.claude', 'gate.json'), fromHarness: false });
+      assert.deepEqual(findGate(linked, { harness }), { file: join(linked, '.claude', 'gate.json'), held: false });
     } finally {
       rmSync(join(linked, '.claude'), { recursive: true });
     }
@@ -96,7 +96,7 @@ describe('gate resolver', () => {
   test('until-ready on starts from a harness gate in a worktree', () => {
     const r = spawnSync(process.execPath, [join(harness, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: linked, env: { ...process.env, CLAUDE_CODE_SESSION_ID: 's2' }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Gate from the harness/);
+    assert.match(r.stdout, /Gate held outside the repo/);
     assert.ok(existsSync(join(repo, '.claude', 'loop', 's2.json')));
     assert.equal(git(repo, 'status', '--porcelain'), '');
   });
@@ -146,6 +146,24 @@ describe('extras folders', () => {
 
   test('a listed extras folder that does not exist is skipped', () => {
     assert.equal(findGate(repo, { harness, registry: extrasRegistry([join(base, 'gone')]) }), null);
+  });
+
+  test('a harness gate wins over an extras gate with the same id', () => {
+    const registry = extrasRegistry([extra()]);
+    const mine = join(harness, 'gates', 'private-app.json');
+    mkdirSync(join(harness, 'gates'), { recursive: true });
+    writeFileSync(mine, JSON.stringify({ steps: [] }));
+    try {
+      assert.equal(findGate(repo, { harness, registry }).file, mine);
+    } finally {
+      rmSync(mine);
+    }
+  });
+
+  test('extras that is not a list of folders fails with a message that names it', () => {
+    const registry = join(base, 'extras-bad.json');
+    writeFileSync(registry, JSON.stringify({ extras: '~/x', projects: [{ id: 'private-app', checkouts: [repo] }] }));
+    assert.throws(() => findGate(repo, { harness, registry }), /"extras" must be a list of folders/);
   });
 });
 
