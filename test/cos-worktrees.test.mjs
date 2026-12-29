@@ -209,6 +209,24 @@ describe('removeWorktree', () => {
     assert.ok(existsSync(join(late, '.env.local')));
   });
 
+  test('a detached HEAD is stale only when a remote-tracking branch holds its commit', () => {
+    const path = join(tmp, 'detached');
+    git(repo, 'worktree', 'add', '--detach', path);
+    writeFileSync(join(path, 'work.md'), 'unpushed');
+    git(path, 'add', 'work.md');
+    git(path, 'commit', '-m', 'work on a detached HEAD');
+    // The commit is now only in this worktree's HEAD reflog.
+    git(path, 'checkout', '--detach', 'main');
+    const state = () => worktreeStates([{ id: 'p', checkouts: [repo] }], { now: Date.parse(LATER), processes: [] }).find((w) => w.path.endsWith(`${sep}detached`));
+    assert.deepEqual(state(), { ...state(), state: 'keep', why: 'detached HEAD on no remote-tracking branch' });
+    git(repo, 'update-ref', 'refs/remotes/origin/main', 'main');
+    try {
+      assert.deepEqual(state(), { ...state(), state: 'stale', why: 'detached HEAD is merged' });
+    } finally {
+      git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+    }
+  });
+
   test('names a worktree that git leaves on disk with no error as half removed', { skip: process.platform !== 'win32' && 'git for Windows only' }, () => {
     const left = join(tmp, 'left');
     git(repo, 'worktree', 'add', '-b', 'left', left);

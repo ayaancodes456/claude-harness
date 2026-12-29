@@ -135,17 +135,19 @@ function hiddenChanges(cwd) {
 /**
  * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
- * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root.
+ * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root. `unpushedHead` is
+ * true for a detached HEAD that no remote-tracking branch holds: it may be the only way back to commits made on it.
  */
 export function inspectWorktree(wt, baseRef, { now = Date.now() } = {}) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [] };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], unpushedHead: false };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
-  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)) };
+  const unpushedHead = !wt.branch && !git(wt.path, 'for-each-ref', '--count=1', '--contains', 'HEAD', '--format=x', 'refs/remotes/').out;
+  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
 }
 
 const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
@@ -164,7 +166,7 @@ const ownerFiles = ({ ignored, hidden, nested }) => [
 export function worktreeState(w, holds = []) {
   const work = [w.dirty > 0 && `${w.dirty} uncommitted`, !w.merged && w.ahead > 0 && `${w.ahead} unmerged`, ...ownerFiles(w)].filter(Boolean);
   if (work.length) return { state: 'work', why: work.join(', ') };
-  const keep = [...holds, w.missing && 'missing', w.locked && 'locked', w.ageDays < 1 && 'less than a day old', !w.merged && 'not merged'].filter(Boolean);
+  const keep = [...holds, w.missing && 'missing', w.locked && 'locked', w.ageDays < 1 && 'less than a day old', !w.merged && 'not merged', w.unpushedHead && 'detached HEAD on no remote-tracking branch'].filter(Boolean);
   if (keep.length) return { state: 'keep', why: keep.join(', ') };
   return { state: 'stale', why: w.branch ? `branch ${w.branch} is merged` : 'detached HEAD is merged' };
 }
