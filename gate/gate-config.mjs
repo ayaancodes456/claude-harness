@@ -1,6 +1,7 @@
 // Finds a checkout's gate. .claude/gate.json in the checkout wins. Without it,
 // the harness can hold the gate in gates/<project-id>.json, for a repo that must
-// not carry one. "{harness}" in a harness gate is the harness folder.
+// not carry one. An extras folder (extras.mjs) can hold it the same way. In a
+// held gate, "{harness}" is the harness folder and "{here}" is the gate's folder.
 //   node gate-config.mjs local <dir>   print the gate's "local" files (worktree.sh)
 
 import { execFileSync } from "node:child_process";
@@ -8,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { extraFolders } from "../extras.mjs";
 import { canon, projectForFolder } from "../ready.mjs";
 
 const HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,8 +32,9 @@ export function findGate(dir, { harness = HARNESS, registry = join(harness, "pro
   const own = join(dir, ".claude", "gate.json");
   if (existsSync(own)) return { file: own, fromHarness: false };
   id ??= projectId(dir, registry);
-  const held = id && join(harness, "gates", `${id}.json`);
-  return held && existsSync(held) ? { file: held, fromHarness: true } : null;
+  if (!id) return null;
+  const held = [harness, ...extraFolders(registry)].map((root) => join(root, "gates", `${id}.json`)).find((f) => existsSync(f));
+  return held ? { file: held, fromHarness: true } : null;
 }
 
 /** findGate plus the parsed file. Throws on a gate that is not valid JSON. */
@@ -39,7 +42,8 @@ export function loadGate(dir, options = {}) {
   const gate = findGate(dir, options);
   if (!gate) return null;
   let text = readFileSync(gate.file, "utf8");
-  if (gate.fromHarness) text = text.replaceAll("{harness}", (options.harness ?? HARNESS).replaceAll("\\", "/"));
+  const slash = (p) => p.replaceAll("\\", "/");
+  if (gate.fromHarness) text = text.replaceAll("{harness}", slash(options.harness ?? HARNESS)).replaceAll("{here}", slash(dirname(gate.file)));
   return { ...gate, config: JSON.parse(text) };
 }
 

@@ -41,10 +41,9 @@ When you start (or after a compaction), read, in order:
 2. The newest handoff, `ls H/reports/cos-handoff-*.md | tail -1`, if one exists.
 3. The newest brief, `H/reports/cos-20*.md`, if one exists.
 4. `H/wiki/index.md`, then the wiki pages these name.
-5. For each project in `H/projects.json` with a profile,
-   `H/skills/cos/profiles/<id>.md`: the profile, then its start files.
-
-`/acme-cos` is this hub with the Acme profile only.
+5. For each project with a profile, `H/skills/cos/profiles/<id>.md` or
+   `<extra>/profiles/<id>.md` (projects.json `extras`): the profile, then
+   its start files.
 
 ## One memory
 

@@ -315,7 +315,7 @@ function canonical(p) {
   }
 }
 
-function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
+function collectCheckout(path, { id, registry, useGh, fakePrs, fakeMerged }) {
   /** @type {Record<string, any>} */
   const s = {
     path,
@@ -361,7 +361,7 @@ function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
   s.worktrees = listWorktrees(path);
   const baseRef = baseRefOf(path);
   for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef));
-  s.hasGate = findGate(path, { id }) !== null;
+  s.hasGate = findGate(path, { id, registry }) !== null;
   try {
     s.activeGates = readdirSync(join(path, '.claude', 'loop')).filter((f) => f.endsWith('.json')).length;
   } catch {
@@ -592,7 +592,7 @@ function cmdStatus(projects, flags, _positional, registryFile) {
     console.log(NO_PROJECTS);
     return;
   }
-  const report = gatherStatus(projects, { useGh: !flags['no-gh'], fakePrs: flags['fake-prs'], fakeMerged: flags['fake-merged'] });
+  const report = gatherStatus(projects, { registry: registryFile, useGh: !flags['no-gh'], fakePrs: flags['fake-prs'], fakeMerged: flags['fake-merged'] });
   attachSecretsToStatus(report, projects, { online: !flags['no-gh'], cached: flags['cached-secrets'] === true, gh: GH, cacheFile: secretsCacheFor(registryFile) });
   for (const entry of report) entry.costFlags = costFlags(projects.find((p) => p.id === entry.id));
   const fakeUptime = process.env.COS_UPTIME_SEC;

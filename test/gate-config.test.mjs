@@ -37,6 +37,7 @@ before(() => {
   cpSync(join(ROOT, 'gate'), join(harness, 'gate'), { recursive: true });
   copyFileSync(join(ROOT, 'run.mjs'), join(harness, 'run.mjs'));
   copyFileSync(join(ROOT, 'ready.mjs'), join(harness, 'ready.mjs'));
+  copyFileSync(join(ROOT, 'extras.mjs'), join(harness, 'extras.mjs'));
   writeFileSync(join(harness, 'projects.json'), JSON.stringify({ projects: [{ id: 'app', checkouts: [repo] }] }));
   writeFileSync(join(harness, 'gates', 'app.json'), JSON.stringify({ steps: [{ name: 'held', run: 'echo "{harness}"; exit 1' }], local: ['.env.local'] }));
 });
@@ -122,12 +123,40 @@ describe('gate resolver', () => {
   });
 });
 
-test('cos status shows a gate for a project whose gate the harness holds', () => {
+describe('extras folders', () => {
+  const extrasRegistry = (extras) => {
+    const registry = join(base, `extras-${extras.length}.json`);
+    writeFileSync(registry, JSON.stringify({ extras, projects: [{ id: 'private-app', checkouts: [repo] }] }));
+    return registry;
+  };
+  const extra = () => {
+    const dir = join(base, 'extra');
+    mkdirSync(join(dir, 'gates'), { recursive: true });
+    writeFileSync(join(dir, 'gates', 'private-app.json'), JSON.stringify({ steps: [{ name: 'x', run: 'node "{here}/x.mjs" "{harness}"' }] }));
+    return dir;
+  };
+
+  test('an extras folder can hold the gate, with {here} as its gates folder', () => {
+    const dir = extra();
+    const gate = loadGate(repo, { harness, registry: extrasRegistry([dir]) });
+    assert.equal(gate.file, join(dir, 'gates', 'private-app.json'));
+    const slash = (p) => p.replaceAll('\\', '/');
+    assert.equal(gate.config.steps[0].run, `node "${slash(join(dir, 'gates'))}/x.mjs" "${slash(harness)}"`);
+  });
+
+  test('a listed extras folder that does not exist is skipped', () => {
+    assert.equal(findGate(repo, { harness, registry: extrasRegistry([join(base, 'gone')]) }), null);
+  });
+});
+
+test('cos status shows a gate for a project whose gate an extras folder holds', () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'gatecos-')));
   try {
     const app = newRepo(join(dir, 'app'));
+    mkdirSync(join(dir, 'extra', 'gates'), { recursive: true });
+    writeFileSync(join(dir, 'extra', 'gates', 'private-app.json'), JSON.stringify({ steps: [] }));
     const registry = join(dir, 'projects.json');
-    writeFileSync(registry, JSON.stringify({ projects: [{ id: 'work-app', name: 'A', checkouts: [app] }] }));
+    writeFileSync(registry, JSON.stringify({ extras: ['extra'], projects: [{ id: 'private-app', name: 'A', checkouts: [app] }] }));
     const r = spawnSync(process.execPath, [join(ROOT, 'cos.mjs'), 'status', '--no-gh', '--registry', registry], { encoding: 'utf8' });
     assert.match(r.stdout, /gate yes/);
   } finally {

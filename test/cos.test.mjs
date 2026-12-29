@@ -257,7 +257,6 @@ describe('install.sh', () => {
     assert.equal(r.status, 0, r.stderr);
     assertInstalled(join(home, '.claude/skills/cos'), join(MAIN, 'skills/cos'));
     assertInstalled(join(home, '.claude/skills/until-ready'), join(MAIN, 'skills/until-ready'));
-    assertInstalled(join(home, '.claude/skills/acme-cos'), join(MAIN, 'skills/acme-cos'));
     const stop = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')).hooks.Stop.flatMap((g) => g.hooks);
     assert.deepEqual(stop, [{ type: 'command', command: `node "${HARNESS}/gate/qa-gate.mjs"`, timeout: 1800 }]);
     assertInstalled(join(home, '.claude/CLAUDE.md'), join(MAIN, 'global/CLAUDE.md'));
@@ -382,6 +381,17 @@ describe('install.sh', () => {
     const r = installFrom(sandbox(), home);
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(settingsOf(home).permissions.deny, GENERIC);
+  });
+
+  test('links the skills of each extras folder and skips a missing one', () => {
+    const extra = mkdtempSync(join(tmp, 'extra-'));
+    mkdirSync(join(extra, 'skills', 'private-skill'), { recursive: true });
+    writeFileSync(join(extra, 'skills', 'private-skill', 'SKILL.md'), '---\nname: private-skill\n---\n');
+    const dir = sandbox({ extras: [extra, join(tmp, 'no-such-extra')], projects: [] });
+    const home = freshHome();
+    const r = installFrom(dir, home);
+    assert.equal(r.status, 0, r.stderr);
+    assertInstalled(join(home, '.claude/skills/private-skill'), join(extra, 'skills', 'private-skill'));
   });
 
   test('a second run changes no byte and prints only already lines for the rules', () => {

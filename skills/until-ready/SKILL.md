@@ -114,7 +114,7 @@ The Stop hook runs the project's checks. It can take a few minutes.
 
 The hub runs `pr-check` when the owner asks, and before it marks a PR ready.
 Never add a reviewer to a PR until the owner says yes in this session. Never
-mark an Acme PR ready without the owner.
+mark a PR of a project with steward limits ready without the owner.
 
 If the repo has no remote, skip the push and PR and report the branch name.
 
@@ -126,8 +126,8 @@ When the PR is merged: `git worktree remove ../<repo>-tasks/<slug>`.
 
 ## No gate yet
 
-The harness can hold a gate in `gates/<project-id>.json`. `until-ready.mjs on`
-finds it. Do not put a gate file in that project's repo.
+The harness, or an extras folder that projects.json lists, can hold a gate in
+`gates/<project-id>.json`. `until-ready.mjs on` finds it. Do not put a gate file in that project's repo.
 
 A gate is `.claude/gate.json` in the repo. It defines "ready" for the
 project, so the owner approves it once:

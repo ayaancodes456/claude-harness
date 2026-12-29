@@ -1,5 +1,6 @@
 #!/bin/sh
-# Links the cos, wiki, until-ready, security-audit, scope-review, senior-review, acme-verify and acme-cos skills, the history-reader, test-runner and reader agents and global CLAUDE.md into ~/.claude and
+# Links the cos, wiki, until-ready, security-audit, scope-review and senior-review skills, the skills of each extras folder
+# in projects.json (extras.mjs), the history-reader, test-runner and reader agents and global CLAUDE.md into ~/.claude and
 # registers the hooks: the wrong-folder and chat-size warning (UserPromptSubmit), the
 # until-ready gate (Stop) and the push/gh/merge walls (PreToolUse on Bash and PowerShell), adds the deny rules of global/permissions.json
 # and each project's protectedPaths to permissions.deny, and sets CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000 in settings.json env when unset. Safe to rerun. Pass --dry-run to only print actions.
@@ -134,14 +135,25 @@ link "$HARNESS/skills/wiki" "$CLAUDE_DIR/skills/wiki" refuse
 link "$HARNESS/skills/until-ready" "$CLAUDE_DIR/skills/until-ready" refuse
 link "$HARNESS/skills/security-audit" "$CLAUDE_DIR/skills/security-audit" refuse
 link "$HARNESS/skills/scope-review" "$CLAUDE_DIR/skills/scope-review" refuse
-link "$HARNESS/skills/acme-verify" "$CLAUDE_DIR/skills/acme-verify" refuse
 link "$HARNESS/skills/senior-review" "$CLAUDE_DIR/skills/senior-review" refuse
-link "$HARNESS/skills/acme-cos" "$CLAUDE_DIR/skills/acme-cos" refuse
 link "$HARNESS/agents/history-reader.md" "$CLAUDE_DIR/agents/history-reader.md" refuse
 link "$HARNESS/agents/test-runner.md" "$CLAUDE_DIR/agents/test-runner.md" refuse
 link "$HARNESS/agents/reader.md" "$CLAUDE_DIR/agents/reader.md" refuse
 link "$HARNESS/global/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md" warn
 link "$HARNESS/global/pstack-models.md" "$CLAUDE_DIR/pstack-models.md" warn
+
+# Each extras folder that exists adds its own skills. A missing folder is skipped.
+EXTRAS=$(node "$HERE/extras.mjs" "$HARNESS/projects.json") || STATUS=1
+while IFS= read -r extra; do
+  [ -n "$extra" ] || continue
+  for skill in "$extra"/skills/*/; do
+    [ -d "$skill" ] || continue
+    skill=${skill%/}
+    link "$skill" "$CLAUDE_DIR/skills/${skill##*/}" refuse
+  done
+done <<EOF
+$EXTRAS
+EOF
 
 # Keep settings.json as it was before the first install, once. Later runs
 # never overwrite that copy.
