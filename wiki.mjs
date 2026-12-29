@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findGh } from './cos.mjs';
+import { mainCheckout } from './coord.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 const STALE_DAYS = 14;
@@ -663,8 +664,8 @@ function main() {
   const [command, ...rest] = process.argv.slice(2);
   try {
     const { flags, positional } = parseArgs(rest);
-    const wikiDir = resolve(flags.wiki ?? join(SELF_DIR, 'wiki'));
-    const registry = resolve(flags.registry ?? join(SELF_DIR, 'projects.json'));
+    const wikiDir = resolve(flags.wiki ?? join(mainCheckout(SELF_DIR), 'wiki'));
+    const registry = resolve(flags.registry ?? join(mainCheckout(SELF_DIR), 'projects.json'));
     switch (command) {
       case 'lint': return cmdLint(loadWiki(wikiDir, registry));
       case 'ingest': return cmdIngest(wikiDir, flags, positional);

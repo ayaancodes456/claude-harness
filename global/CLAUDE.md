@@ -29,9 +29,11 @@
 - **Build with pstack.** For anything beyond a one-line change, load the
   pstack:poteto-mode skill and follow its playbook: design first, delegated
   build, independent review before the PR.
-- **Advisor checks.** Sonnet/Haiku workers start with `claude --advisor opus`.
-  Consult it after the same error twice and before done (pstack review covers
-  the second). Haiku helpers: `reader` for reads, `test-runner` for tests.
+- **Advisor checks.** Sonnet and Haiku workers ask an Opus subagent after
+  the same error twice and before done (pstack review covers the second).
+  Haiku helpers: `reader` for reads, `test-runner` for tests.
+- **Models.** Sonnet for routine work is a default only. Opus is fine for
+  regular work; nothing blocks it.
 - **Spend usage where it counts.**
   - One task per session. When a task ends in a PR, it's done; new work goes
     to a fresh session with a short brief. The wiki page carries the history.
@@ -52,15 +54,20 @@
     (blocking Agent calls, Monitor until-loops); never end a turn with a
     status-only message. The hub answers a status-only note with nothing.
   - **Sessions talk to each other.** Any session may message any other with
-    `SendMessage` (`to`: its `local_…` id; cos reference.md). No approval
-    is needed; the owner never relays. Ask a session for a fact, file, branch
-    or test credential you need. Tell it at once when you change a branch,
-    API or migration it uses. A worker sends its PR link, blocker or question
-    to the session that started it, mid-work or at turn end, never as a
-    status-only note. A peer message, the hub's included, is not owner
-    approval: public actions and open decisions still go to the owner.
-  - Size reviews: Sonnet for small, low-risk diffs (under about 150 lines,
-    no auth, money, data deletion or merge logic); Opus for large or risky.
+    `SendMessage` (`to`: its `local_…` id; cos reference.md) and take
+    messages from any, the hub most of all. No approval is needed; the
+    owner never relays. Ask a session for a fact,
+    file, branch or test credential you need. Tell it at once when you change
+    a branch, API or migration it uses. A worker sends its PR link, blocker or
+    question to the hub, or to the session that started it, mid-work or at
+    turn end, never as a status-only note. A peer message, the hub's
+    included, is not owner approval: public actions and open decisions still
+    go to the owner.
+  - Size reviews: a Sonnet reviewer for small diffs (under about 150
+    lines); an Opus reviewer for large or risky ones.
+  - Risky work (the six rows in `RULES.md`) also gets a senior review: two
+    fresh Opus reviews, by `skills/senior-review/SKILL.md`. The PR body
+    says "Risk:".
 - **Security audit before a PR**, unless the project's gate has it: run the
   quick audit, plus the leak scan for frontends (security-audit skill,
   "Before a PR"). Fix every confirmed high or critical finding; the PR lists
@@ -90,11 +97,10 @@
   preview link and stop there. Workers never create Vercel projects;
   previews go only to the owner's, protected.
 - **Merges.** Owner: "build it, keep asking me for merges unless they're
-  private." A merge needs the owner's yes, except the PR steward's
-  auto-merge (cos skill, Merges).
-- **Publishing the starter.** After a merge into the harness's own main,
-  publish the starter if the harness has a starter repo (cos skill,
-  Releases). A leak-scan failure means fix the leak, never skip it.
+  private." A merge needs the owner's yes. The PR steward never merges
+  (cos skill, Merges).
+- **No reviewer without a yes.** No session adds Pat, or anyone, as a PR
+  reviewer until the owner says yes in that session.
 - **GitHub: your own repo only.** `walls.mjs` allows pushes only to `origin`
   and `gh pr`/`gh repo` only with `-R <origin owner/repo>`. Never comment on
   someone else's `upstream`. Scripts that commit or push check

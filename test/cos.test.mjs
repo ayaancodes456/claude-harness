@@ -61,7 +61,7 @@ let registry;
 const dirs = {};
 
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'cos-test-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'cos-test-')));
   dirs.dirty = join(tmp, 'dirty');
   dirs.local = join(tmp, 'local');
   dirs.bare = join(tmp, 'remote.git');
@@ -257,6 +257,7 @@ describe('install.sh', () => {
     assert.equal(r.status, 0, r.stderr);
     assertInstalled(join(home, '.claude/skills/cos'), join(MAIN, 'skills/cos'));
     assertInstalled(join(home, '.claude/skills/until-ready'), join(MAIN, 'skills/until-ready'));
+    assertInstalled(join(home, '.claude/skills/acme-cos'), join(MAIN, 'skills/acme-cos'));
     const stop = JSON.parse(readFileSync(join(home, '.claude/settings.json'), 'utf8')).hooks.Stop.flatMap((g) => g.hooks);
     assert.deepEqual(stop, [{ type: 'command', command: `node "${HARNESS}/gate/qa-gate.mjs"`, timeout: 1800 }]);
     assertInstalled(join(home, '.claude/CLAUDE.md'), join(MAIN, 'global/CLAUDE.md'));

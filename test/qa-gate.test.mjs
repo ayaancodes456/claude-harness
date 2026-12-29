@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = realpathSync(join(fileURLToPath(import.meta.url), '..', '..'));
 const GATE = join(ROOT, 'gate', 'qa-gate.mjs');
+
+process.env.HARNESS_QUEUE_DIR = mkdtempSync(join(tmpdir(), 'qagate-queue-'));
 
 let repo;
 let n = 0;
@@ -31,6 +33,31 @@ const stop = (sid) => {
   return JSON.parse(r.stdout).reason;
 };
 const GIVE_UP = /Stop and report/;
+
+test('a gate that retries waits at its first place in the queue, then clears that place', async (t) => {
+  const sid = session();
+  output('not ok 1 - login works\n');
+  const stateFile = join(repo, '.claude', 'loop', `${sid}.json`);
+  writeFileSync(stateFile, JSON.stringify({ goal: 'g', dir: repo, attempts: 0, queuedAt: 1234 }));
+  const queue = join(repo, 'queue');
+  mkdirSync(join(queue, 'slots'), { recursive: true });
+  const slot = join(queue, 'slots', 'slot-0.json');
+  writeFileSync(slot, JSON.stringify({ pid: process.pid, name: 'holder', dir: '/', at: Date.now() }));
+  const env = { ...process.env, HARNESS_QUEUE_DIR: queue, HARNESS_QUEUE_SLOTS: '1' };
+  delete env.HARNESS_QUEUE_HELD;
+  const gate = spawn('node', [GATE], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  t.after(() => gate.kill());
+  let out = '';
+  gate.stdout.on('data', (d) => { out += d; });
+  gate.stdin.end(JSON.stringify({ session_id: sid, cwd: repo }));
+  const tickets = () => (existsSync(join(queue, 'wait')) ? readdirSync(join(queue, 'wait')) : []);
+  for (let i = 0; i < 200 && !tickets().length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match(tickets()[0], /^000000000001234-/);
+  rmSync(slot);
+  await new Promise((r) => gate.on('close', r));
+  assert.match(JSON.parse(out).reason, /login works/);
+  assert.equal('queuedAt' in JSON.parse(readFileSync(stateFile, 'utf8')), false);
+});
 
 describe('gate loop convergence', () => {
   test('the same failure twice in a row ends the loop early', () => {
@@ -95,6 +122,28 @@ describe('gate loop convergence', () => {
     output('not ok 1 - a\n');
     assert.doesNotMatch(stop(sid), GIVE_UP);
     output('npm WARN deprecated x\nconsole.error boom\nnot ok 1 - a\n');
+    assert.match(stop(sid), GIVE_UP);
+  });
+
+  test('fixing one of several pytest failures is not a repeat', () => {
+    const sid = session();
+    const pytest = (...names) => ['=== short test summary info ===', ...names.map((n) => `FAILED tests/test_a.py::test_${n} - assert 1 == 2`), `${names.length} failed, 9 passed in 1.20s`].join('\n');
+    output(pytest('a', 'b', 'c', 'd', 'e'));
+    stop(sid);
+    output(pytest('a', 'b', 'c', 'd'));
+    assert.doesNotMatch(stop(sid), GIVE_UP);
+    output(pytest('a', 'b', 'c', 'd'));
+    assert.match(stop(sid), GIVE_UP);
+  });
+
+  test('two Acme reports that list the same 30 ids but count other new ids are not a repeat', () => {
+    const sid = session();
+    const acme = (n) => [...Array.from({ length: 30 }, (_, i) => `FAILED tests/test_a.py::test_${i}`), `... and ${n - 30} more`, `Failing test ids: base 5, head ${n + 5}, new ${n}, fixed 0.`].join('\n');
+    output(acme(40));
+    stop(sid);
+    output(acme(35));
+    assert.doesNotMatch(stop(sid), GIVE_UP);
+    output(acme(35));
     assert.match(stop(sid), GIVE_UP);
   });
 
@@ -382,9 +431,6 @@ describe('pstack evidence', () => {
 });
 
 describe('a step that checked nothing', () => {
-  // These test the step runner, not the pstack evidence step.
-  before(() => { process.env.GATE_PSTACK = 'off'; });
-  after(() => { delete process.env.GATE_PSTACK; });
   // A gate whose one step prints out.txt and exits 0.
   const run = (text) => {
     const sid = session();
@@ -399,9 +445,9 @@ describe('a step that checked nothing', () => {
     }
   });
 
-  test('passes when something ran', () => {
+  test('passes on to the pstack evidence step when something ran', () => {
     for (const text of ['ℹ tests 10\nℹ fail 0\n', 'Ran 3 tests in 0.1s\n', '  10 passing (2ms)\n  0 failing\n', 'checked 40 files, 0 findings\n', 'collected 0 items / 2 deselected / 2 selected\n', 'No test found for this patient\n', '10 passed, 0 failed\n', 'ok 1 - shows "No tests found" for an empty folder\n', '']) {
-      assert.match(run(text), /Gate passed/, JSON.stringify(text));
+      assert.match(run(text), /pstack evidence missing/, JSON.stringify(text));
     }
   });
 
@@ -412,9 +458,37 @@ describe('a step that checked nothing', () => {
   });
 });
 
+// PowerShell 5.1 has only Git's cmd folder on PATH: no sh and none of the tools that Git Bash adds.
+describe('with no sh on PATH', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const gitRoot = () => join(spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout.trim(), '..', '..', '..');
+  const powershellEnv = (sid) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
+    return { ...env, CLAUDE_CODE_SESSION_ID: sid, PATH: [join(process.execPath, '..'), join(gitRoot(), 'cmd'), join(process.env.SystemRoot, 'System32')].join(';') };
+  };
+
+  test('a gate step runs in sh with the tools of Git Bash', () => {
+    const sid = session();
+    output('step output from sh\n');
+    const r = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), env: powershellEnv(sid), encoding: 'utf8' });
+    assert.match(JSON.parse(r.stdout).reason, /step output from sh/);
+  });
+
+  test('until-ready on runs the gate "prepare" command', async () => {
+    const sid = `prep${++n}`;
+    const done = join(repo, 'prepared.txt');
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ prepare: 'echo ready | cat > prepared.txt', steps: [{ name: 'tests', run: 'true' }] }));
+    const r = spawnSync(process.execPath, [join(ROOT, 'gate', 'until-ready.mjs'), 'on', 'goal'], { cwd: repo, env: powershellEnv(sid), encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const text = () => (existsSync(done) ? readFileSync(done, 'utf8').trim() : '');
+    for (let i = 0; i < 100 && text() !== 'ready'; i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.equal(text(), 'ready');
+    rmSync(done);
+  });
+});
+
 describe('a held lock, a signal or a crash never lets the stop pass', () => {
   const SKIP_QUEUE = { HARNESS_QUEUE_HELD: '1' };
-  const ENV = { ...process.env, ...SKIP_QUEUE, GATE_PSTACK: 'off', GATE_LOCK_WAIT_MS: '500' };
+  const ENV = { ...process.env, ...SKIP_QUEUE, GATE_LOCK_WAIT_MS: '500' };
   const stateOf = (sid) => join(repo, '.claude', 'loop', `${sid}.json`);
   const lockOf = (sid) => `${stateOf(sid)}.lock`;
   const hook = (sid, args = [], env = {}) => spawnSync(process.execPath, [...args, GATE], { input: JSON.stringify({ session_id: sid, cwd: repo }), encoding: 'utf8', env: { ...ENV, ...env }, timeout: 20_000 });

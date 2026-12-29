@@ -188,7 +188,7 @@ process.stdout.write(JSON.stringify({ is_error: false, structured_output: { summ
   after(() => rmSync(tmp, { recursive: true, force: true }));
 
   test('audits the files at the PR head commit, not the stale checkout it runs in', () => {
-    const r = spawnSync('node', [SCRIPT, '--pr', `me/proj#${process.pid}`], { cwd: tmp, encoding: 'utf8', env: { ...process.env, GH_BIN: ghFake, PATH: `${join(tmp, 'bin')}:${process.env.PATH}`, CLAUDE_BIN: claudeFake, HOME: tmp } });
+    const r = spawnSync('node', [SCRIPT, '--pr', `me/proj#${process.pid}`], { cwd: tmp, encoding: 'utf8', env: { ...process.env, GH_BIN: ghFake, PATH: `${join(tmp, 'bin')}${delimiter}${process.env.PATH}`, CLAUDE_BIN: claudeFake, HOME: tmp } });
     assert.equal(r.status, 0, r.stderr);
     const s = JSON.parse(readFileSync(seen, 'utf8'));
     assert.notEqual(s.cwd, tmp, 'runs outside the project checkout');

@@ -7,6 +7,7 @@ import { evaluatePr, policyFor, runPrCheck } from '../cos-tools.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from '../required-checks.mjs';
 
 const BODY = `Outcome: done.
+Risk: no
 
 ## Asked vs delivered
 

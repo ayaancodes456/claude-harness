@@ -2,10 +2,10 @@
 // agent-engineering-harness/lib/contracts.mjs; the finding evidence follows skills/security-audit/report-schema.json.
 //
 //   cos.mjs review-record <file.json> [--commit <sha>]   validate a record and print the block to paste into the PR
-//   cos.mjs pr-marker review --record <file.json>        the signed marker (auto-merge path) from a record
+//   cos.mjs pr-marker review --record <file.json>        the signed review marker from a record
 import { readFileSync } from 'node:fs';
 
-export const MODEL_NAMES = ['opus', 'sonnet', 'haiku', 'fable', 'gpt', 'codex', 'gemini'];
+export const MODEL_NAMES = ['opus', 'sonnet', 'haiku'];
 const AREAS = ['correctness', 'scope', 'security'];
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'nit'];
 const MAX_FINDINGS = 32;
@@ -17,6 +17,10 @@ const KEYS = ['version', 'commit', 'base', 'reviewer', 'covers', 'verdict', 'sco
 const FINDING_KEYS = ['severity', 'area', 'file', 'line', 'text'];
 const REVIEWER = new RegExp(`^(?:${MODEL_NAMES.join('|')})(?:[-.][a-z0-9.-]+)?$`, 'i');
 const blocking = (f) => f.severity === 'critical' || f.severity === 'high';
+
+// A risky PR needs both of these reviews. A fresh Opus runs each one, and its record names it in `reviewer`.
+export const SENIOR_REVIEWS = ['thermos', 'interrogate'];
+const SENIOR_REVIEWER = new RegExp(`^opus(?:[-.][a-z0-9.]+)*-(${SENIOR_REVIEWS.join('|')})$`, 'i');
 
 function assert(ok, message) {
   if (!ok) throw new Error(message);
@@ -92,20 +96,25 @@ export function readBlocks(text) {
   return found;
 }
 
-const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the PR body or a comment of the PR author or a trusted login';
+const HOW_TO = 'write a review record (shape: skills/cos/reference.md "Review record"), check it with `cos.mjs review-record <file> --commit <head sha>`, and paste the block it prints into the body of a PR by a trusted login, or into a comment by a trusted login';
+
+/** A record is unsigned text, so only the body and the comments that a trusted login wrote count. */
+function allowedBlocks(pr, trusted) {
+  const allowed = new Set(trusted.map((l) => String(l).toLowerCase()));
+  const comments = Array.isArray(pr?.comments) ? pr.comments : [];
+  return [pr, ...comments].filter((x) => allowed.has(String(x?.author?.login ?? '').toLowerCase())).flatMap((x) => readBlocks(x.body));
+}
 
 /**
- * The pr-check `review-record` line, from the records of the PR body and of the comments by the PR author or a trusted login.
+ * The pr-check `review-record` line, from the records that a trusted login wrote in the PR body or a comment.
  * A missing record, or one of an older commit, is a FLAG; a record or broken block that names the head can FAIL.
- * @param {string[]} [trusted] logins whose comments count (compared without case), besides the PR author
+ * @param {string[]} [trusted] logins whose PR body and comments count (compared without case)
  * @returns {{status: 'pass' | 'FLAG' | 'FAIL', note: string}}
  */
 export function reviewRecordLine(pr, head, trusted = []) {
   const h = typeof head === 'string' ? head.toLowerCase() : '';
   if (!/^[0-9a-f]{40}$/.test(h)) return { status: 'FLAG', note: 'head commit unknown' };
-  const allowed = new Set([pr?.author?.login, ...trusted].filter(Boolean).map((l) => String(l).toLowerCase()));
-  const comments = (Array.isArray(pr?.comments) ? pr.comments : []).filter((c) => allowed.has(String(c?.author?.login ?? '').toLowerCase()));
-  const blocks = [pr?.body, ...comments.map((c) => c?.body)].flatMap(readBlocks);
+  const blocks = allowedBlocks(pr, trusted);
   if (!blocks.length) return { status: 'FLAG', note: `no review record: ${HOW_TO}` };
   const mine = blocks.filter((b) => b.commit === h || (b.commit === null && b.error));
   const bad = mine.find((b) => b.error);
@@ -128,6 +137,22 @@ export function reviewRecordLine(pr, head, trusted = []) {
   const r = mine.at(-1).record;
   const nits = r.findings.filter((f) => f.severity === 'nit').length;
   return { status: 'pass', note: `typed review of ${h.slice(0, 7)} by ${r.reviewer}: ${r.covers.join(', ')}; ${r.findings.length} findings, ${nits} nits` };
+}
+
+/**
+ * The pr-check `senior-review` line of a risky PR: an Opus thermos record and an Opus interrogate record of the head,
+ * and no record of the head that fails. Nothing proves that a fresh reviewer wrote a record.
+ * @returns {{status: 'pass' | 'FAIL', note: string}}
+ */
+export function seniorReviewLine(pr, head, trusted = []) {
+  const typed = reviewRecordLine(pr, head, trusted);
+  if (typed.status === 'FAIL') return { status: 'FAIL', note: `${typed.note}. Fix it in a new commit and get both reviews of that commit` };
+  const h = typeof head === 'string' ? head.toLowerCase() : '';
+  if (!/^[0-9a-f]{40}$/.test(h)) return { status: 'FAIL', note: 'head commit unknown' };
+  const done = allowedBlocks(pr, trusted).filter((b) => b.commit === h && b.record).map((b) => SENIOR_REVIEWER.exec(b.record.reviewer)?.[1].toLowerCase());
+  const missing = SENIOR_REVIEWS.filter((name) => !done.includes(name));
+  if (missing.length) return { status: 'FAIL', note: `no Opus ${missing.join(' or ')} record of commit ${h.slice(0, 7)}: a fresh Opus that did not write the change runs skills/senior-review/SKILL.md, then adds its record with reviewer "opus-<review name>"` };
+  return { status: 'pass', note: `Opus ${SENIOR_REVIEWS.join(' and ')} passed commit ${h.slice(0, 7)}` };
 }
 
 /** Reads and validates a record file. Throws one message. */

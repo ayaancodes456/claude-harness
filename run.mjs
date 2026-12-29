@@ -129,6 +129,23 @@ function plan(cmd, args = [], options = {}) {
   return [comspec, ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true }];
 }
 
+/**
+ * The POSIX sh that runs gate commands, and the env to run it with. On Windows outside Git Bash
+ * (PowerShell 5.1), PATH holds only Git's cmd folder. Then it is the sh.exe of that Git, with
+ * Git's usr/bin first on PATH as in Git Bash, so commands such as cat and sed run too.
+ * @returns {{sh: string, env: object}}
+ */
+export function posixShell(env = process.env) {
+  if (!WIN || which('sh', env)) return { sh: 'sh', env };
+  const r = cp.spawnSync('git', ['--exec-path'], { encoding: 'utf8', env, windowsHide: true });
+  if (r.status !== 0) return { sh: 'sh', env };
+  // --exec-path is <Git>/mingw64/libexec/git-core.
+  const bin = join(r.stdout.trim(), '..', '..', '..', 'usr', 'bin');
+  if (!runnable(join(bin, 'sh.exe'))) return { sh: 'sh', env };
+  const key = Object.keys(env).sort().find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  return { sh: join(bin, 'sh.exe'), env: { ...env, [key]: `${bin}${delimiter}${pathOf(env)}` } };
+}
+
 export const spawnSync = (cmd, args, options) => cp.spawnSync(...plan(cmd, args, options));
 export const spawn = (cmd, args, options) => cp.spawn(...plan(cmd, args, options));
 export const execFileSync = (cmd, args, options) => cp.execFileSync(...plan(cmd, args, options));

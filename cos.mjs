@@ -8,13 +8,17 @@ import { DEFAULT_DESKTOP_DIR, DEFAULT_PROJECTS_DIR, findPaused, markResumed } fr
 import { USER_FILES } from './starter-update.mjs';
 import { uptimeWarningOn } from './uptime.mjs';
 import { scopeStatus } from './scope-check.mjs';
+import { copyDrift, dockerHealth } from './machine.mjs';
+import { coordReport, renderCoord, sharedQueue } from './coord.mjs';
 import { runTool } from './cos-tools.mjs';
+import { findGate } from './gate/gate-config.mjs';
 import { runReviewRecord } from './review-record.mjs';
-import { runAutoMerge, runMarker, runSweep } from './pr-sweep.mjs';
+import { runMarker, runSweep } from './pr-sweep.mjs';
 import { defaultStateDir, sizeWarning } from './size-guard.mjs';
-import { baseRefOf, hasOpenWork, inspectWorktree, linkedWorktrees, removeWorktree, staleReason } from './worktrees.mjs';
+import { baseRefOf, inspectWorktree, plain, removeWorktree, systemProcesses, unreadShells, worktreeState, worktreeStates } from './worktrees.mjs';
 import { costFlags, parseOps } from './ops.mjs';
 import { parseProtectedPaths } from './permissions.mjs';
+import { resolveProjectPr } from './pr-policy.mjs';
 import { findProject, readyLines, readyOk, renderReady } from './ready.mjs';
 import { attachSecretsToStatus, parseSecrets, resolveSecrets, renderSecrets, secretsJson, writeSecretsPage } from './secrets.mjs';
 
@@ -32,7 +36,7 @@ const IGNORE_LINES = ['.claude/loop/', '.env', '.env.*', '!.env.example', 'node_
 export { USER_FILES };
 
 const DEFAULT_ROOT = '~/Projects';
-const VALUE_FLAGS = new Set(['registry', 'harness', 'what', 'root', 'owner', 'fake-prs', 'fake-merged', 'id', 'name', 'keywords', 'to', 'message', 'from', 'mark', 'paused-at', 'projects-dir', 'desktop-dir', 'marks-file', 'now', 'fake-checks']);
+const VALUE_FLAGS = new Set(['registry', 'harness', 'what', 'root', 'owner', 'fake-prs', 'fake-merged', 'id', 'name', 'keywords', 'to', 'message', 'from', 'mark', 'paused-at', 'projects-dir', 'desktop-dir', 'marks-file', 'now', 'fake-checks', 'processes']);
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const CLAUDE_MD = (name, what) => `# ${name}
@@ -52,7 +56,7 @@ Nothing is live yet. When this project gets a deploy, list here what makes it pu
 
 /**
  * @typedef {{branches: string[], remotes: string[], notes: string[]}} PublicSurface
- * @typedef {{id: string, name: string, what: string, checkouts: string[], aliases: string[], keywords: string[], public: PublicSurface | null, repos: string[], site: string | null, secrets: import('./secrets.mjs').SecretSpec[], protectedPaths: string[]}} Project
+ * @typedef {{id: string, name: string, what: string, checkouts: string[], aliases: string[], keywords: string[], public: PublicSurface | null, repos: string[], site: string | null, secrets: import('./secrets.mjs').SecretSpec[], protectedPaths: string[], stewardLimits: {authors: string[], post: boolean} | null}} Project
  */
 
 function expandHome(p) {
@@ -76,6 +80,7 @@ function parseProject(p, where) {
   if (typeof p?.id !== 'string' || typeof p?.name !== 'string' || !Array.isArray(p?.checkouts)) {
     throw new Error(`${where} needs string id, string name, and a checkouts array`);
   }
+  const { limits } = resolveProjectPr(p);
   return {
     id: p.id,
     name: p.name,
@@ -89,6 +94,7 @@ function parseProject(p, where) {
     secrets: parseSecrets(p.secrets, where),
     ops: parseOps(p.ops, where),
     protectedPaths: parseProtectedPaths(p.protectedPaths, where),
+    stewardLimits: limits,
   };
 }
 
@@ -303,13 +309,13 @@ export function prBlockReason(pr, surface, defaultBranch) {
 
 function canonical(p) {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return resolve(p);
   }
 }
 
-function collectCheckout(path, { useGh, fakePrs, fakeMerged }) {
+function collectCheckout(path, { id, useGh, fakePrs, fakeMerged }) {
   /** @type {Record<string, any>} */
   const s = {
     path,
@@ -354,8 +360,8 @@ function collectCheckout(path, { useGh, fakePrs, fakeMerged }) {
 
   s.worktrees = listWorktrees(path);
   const baseRef = baseRefOf(path);
-  for (const w of s.worktrees) Object.assign(w, inspectWorktree(path, w, baseRef));
-  s.hasGate = existsSync(join(path, '.claude', 'gate.json'));
+  for (const w of s.worktrees) Object.assign(w, inspectWorktree(w, baseRef));
+  s.hasGate = findGate(path, { id }) !== null;
   try {
     s.activeGates = readdirSync(join(path, '.claude', 'loop')).filter((f) => f.endsWith('.json')).length;
   } catch {
@@ -421,7 +427,7 @@ function gatherStatus(projects, opts) {
     public: p.public,
     checkouts: p.checkouts.map((path) => {
       try {
-        const state = collectCheckout(path, opts);
+        const state = collectCheckout(path, { ...opts, id: p.id });
         for (const pr of state.prs) pr.classification = classifyPr(pr, p.public, state.defaultBranch);
         return { ...state, attention: attentionFor(state) };
       } catch (e) {
@@ -448,7 +454,7 @@ function describeCheckout(c, { full = false } = {}) {
   if (c.worktrees.length) {
     if (full) parts.push(`worktrees: ${c.worktrees.map((w) => `${tilde(w.path)} [${w.branch ?? 'detached'}]`).join(', ')}`);
     else {
-      const open = c.worktrees.filter((w) => hasOpenWork(w) || prBranches(c).has(w.branch));
+      const open = c.worktrees.filter((w) => worktreeState(w).state === 'work' || prBranches(c).has(w.branch));
       parts.push(`worktrees: ${c.worktrees.length}${open.length ? `, ${open.length} with open work (${open.slice(0, 4).map(describeWorktree).join(', ')}${open.length > 4 ? ', ...' : ''})` : ', none with open work'}`);
     }
   }
@@ -461,8 +467,8 @@ function describeCheckout(c, { full = false } = {}) {
 const prBranches = (c) => new Set(c.prs.map((pr) => pr.branch));
 
 function describeWorktree(w) {
-  const bits = [!w.merged && w.ahead > 0 ? `${w.ahead} unmerged` : null, w.dirty > 0 ? `${w.dirty} uncommitted` : null].filter(Boolean);
-  return `${w.branch ?? basename(w.path)}${bits.length ? ` ${bits.join(', ')}` : ' open PR'}`;
+  const { state, why } = worktreeState(w);
+  return `${w.branch ?? basename(w.path)} ${state === 'work' ? why : 'open PR'}`;
 }
 
 export function describePublic(surface, defaultBranch = 'main') {
@@ -562,7 +568,7 @@ const secretsCacheFor = (registryFile) => join(dirname(resolve(registryFile)), '
 const NO_PROJECTS = 'No projects yet. Register a folder with `node cos.mjs add <folder>`, or start one with `node cos.mjs new <slug> --what "..."`.';
 
 /** Installed scheduled task -> its prompt in this repo's scheduled/ folder. */
-const SCHEDULED_PROMPTS = { 'resume-paused-sessions': 'resume-paused.md', 'cos-morning-brief': 'morning-brief.md', 'daily-harness-review': 'daily-review.md', 'pr-steward': 'pr-steward.md' };
+const SCHEDULED_PROMPTS = { 'resume-paused-sessions': 'resume-paused.md', 'cos-morning-brief': 'morning-brief.md', 'daily-harness-review': 'daily-review.md', 'pr-steward': 'pr-steward.md', 'cos-cleanup': 'cleanup.md' };
 
 const normalizePrompt = (text) => text.replaceAll(homedir(), '~').trim();
 
@@ -593,53 +599,47 @@ function cmdStatus(projects, flags, _positional, registryFile) {
   const uptimeSec = Number(fakeUptime ?? osUptime());
   const machine = { uptimeDays: Math.floor(uptimeSec / 86_400), warning: uptimeWarningOn(fakeUptime === undefined ? process.platform : 'darwin', uptimeSec) };
   const drift = scheduledDrift(process.env.COS_SCHEDULED_DIR ?? join(homedir(), '.claude', 'scheduled-tasks'));
-  if (flags.json) console.log(JSON.stringify(projects.length ? { machine, scheduledDrift: drift, projects: report } : { projects: report }, null, 2));
-  else console.log(renderStatus(report, [machine.warning, ...drift.map((d) => d.message)].filter(Boolean), { full: flags.full === true }));
-}
-
-/** Linked worktrees whose work is already in the default branch (or whose remote branch is gone) and that hold nothing uncommitted. */
-export function findStaleWorktrees(projects, { now = Date.now(), skip = [] } = {}) {
-  const registered = new Set(projects.flatMap((p) => p.checkouts.map(canonical)));
-  const seen = new Set(skip.map(canonical));
-  const stale = [];
-  let total = 0;
-  for (const p of projects) {
-    for (const checkout of p.checkouts.filter((c) => existsSync(join(c, '.git')))) {
-      const baseRef = baseRefOf(checkout);
-      for (const wt of linkedWorktrees(checkout)) {
-        const key = canonical(wt.path);
-        if (registered.has(key) || seen.has(key)) continue;
-        seen.add(key);
-        total++;
-        const info = inspectWorktree(checkout, wt, baseRef, now);
-        const reason = staleReason(info);
-        if (reason) stale.push({ project: p.id, repo: checkout, path: wt.path, branch: wt.branch, reason });
-      }
-    }
+  const copies = copyDrift(process.env.COS_CLAUDE_DIR ?? join(homedir(), '.claude'), SELF_DIR);
+  const docker = dockerHealth();
+  if (flags.json) console.log(JSON.stringify(projects.length ? { machine, scheduledDrift: drift, copyDrift: copies, docker, projects: report } : { projects: report }, null, 2));
+  else {
+    const notices = [machine.warning, ...drift.map((d) => d.message), ...copies.map((d) => d.message), docker?.up === false && docker.line].filter(Boolean);
+    console.log(renderStatus(report, notices, { full: flags.full === true }));
+    if (docker?.up) console.log(docker.line);
   }
-  return { stale, total };
 }
 
-function cmdWorktrees(projects, flags) {
-  const { stale, total } = findStaleWorktrees(projects, { skip: [process.cwd()] });
+function cmdWorktrees(projects, flags, positional) {
+  const now = flags.now ? Date.parse(flags.now) : Date.now();
+  if (!Number.isFinite(now)) return refuse('worktrees: --now needs an ISO time');
+  // Only the tests set COS_TEST_FLAGS. A fake process list or time would skip the checks of a real removal.
+  if (flags.remove && (flags.processes || flags.now) && process.env.COS_TEST_FLAGS !== '1') return refuse('worktrees: --remove takes no --processes or --now: --processes and --now are for tests only');
+  // The owner says yes to a list of paths. A worktree that becomes stale after that yes is not on it.
+  if (flags.remove && !positional.length) return refuse('worktrees: --remove needs the paths of the worktrees that the owner said yes to');
+  const listProcesses = () => (flags.processes ? JSON.parse(readFileSync(flags.processes, 'utf8')) : systemProcesses());
+  const processes = listProcesses();
+  const states = worktreeStates(projects, { now, processes });
+  const stale = states.filter((w) => w.state === 'stale');
+  const shells = unreadShells(processes);
   if (flags.json && !flags.remove) {
-    console.log(JSON.stringify({ total, stale }, null, 2));
+    console.log(JSON.stringify({ total: states.length, stale, unreadShells: shells }, null, 2));
     return;
   }
-  console.log(`${stale.length} of ${total} linked worktrees are stale (merged or gone from the remote, nothing uncommitted, older than a day).`);
-  for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.reason})`);
-  if (!stale.length) return;
+  console.log(`${stale.length} of ${states.length} linked worktrees are stale (merged, no file of the owner's that git would delete, more than a day old, no process seen in them).`);
+  for (const w of stale) console.log(`- ${w.project}: ${tilde(w.path)} (${w.why})`);
+  if (stale.length && shells) console.log(shells);
   if (!flags.remove) {
-    console.log('Nothing removed. Rerun with --remove to remove them (git refuses any that gained changes).');
+    if (stale.length) console.log('Nothing removed. Remove a worktree only after the owner says yes. First close each shell, editor, dev server and file watcher that uses it. The checks do not see all of them, for example a PowerShell 5.1 window that went into it with cd or Set-Location, or a file watcher. Then run this command again with --remove and the paths. It inspects each worktree again just before its removal.');
     return;
   }
+  const targets = positional.map((p) => states.find((w) => plain(w.path) === plain(canonical(p))) ?? { path: p });
   let removed = 0;
-  for (const w of stale) {
-    const r = removeWorktree(w.repo, w.path);
+  for (const w of targets) {
+    const r = w.repo ? removeWorktree(w.repo, w.path, { projects, now, listProcesses }) : { ok: false, out: 'not a linked worktree of a project' };
     if (r.ok) removed++;
-    else console.log(`- not removed: ${tilde(w.path)}`);
+    else console.log(`- ${r.half ? 'half removed' : 'not removed'}: ${tilde(w.path)} (${r.out})`);
   }
-  console.log(`Removed ${removed} of ${stale.length}.`);
+  console.log(`Removed ${removed} of ${targets.length}.`);
 }
 
 function cmdSecrets(projects, flags, _positional, registryFile) {
@@ -1157,8 +1157,8 @@ function cmdHook(projects, flags) {
 
 function main() {
   const [command, ...rest] = process.argv.slice(2);
-  if (command === 'pr-sweep' || command === 'pr-marker' || command === 'pr-automerge') {
-    process.exitCode = command === 'pr-sweep' ? runSweep(rest) : command === 'pr-marker' ? runMarker(rest) : runAutoMerge(rest);
+  if (command === 'pr-sweep' || command === 'pr-marker') {
+    process.exitCode = command === 'pr-sweep' ? runSweep(rest) : runMarker(rest);
     return;
   }
   if (command === 'review-record') {
@@ -1192,13 +1192,13 @@ function main() {
     return;
   }
 
-  if (command === 'publish-starter' || command === 'publish-codex-starter' || command === 'update') {
-    const file = { update: 'starter-update.mjs', 'publish-starter': 'make-starter.mjs', 'publish-codex-starter': 'make-codex-starter.mjs' }[command];
+  if (command === 'publish-starter' || command === 'update') {
+    const file = { update: 'starter-update.mjs', 'publish-starter': 'make-starter.mjs' }[command];
     runStarterCommand(file, command, { flags, positional, harness: SELF_DIR }).catch((e) => refuse(e.message, 1));
     return;
   }
 
-  if (!flags.registry && command !== 'hook') ensureUserFiles(SELF_DIR);
+  if (!flags.registry && command !== 'hook' && command !== 'coord') ensureUserFiles(SELF_DIR);
 
   const writers = { new: cmdNew, add: cmdAdd, retire: cmdRetire };
   if (writers[command]) {
@@ -1230,12 +1230,31 @@ function main() {
     return;
   }
 
+  if (command === 'cleanup') {
+    import('./cleanup.mjs').then((m) => m.main(rest)).catch((e) => refuse(`cleanup: ${e.message}`, 1));
+    return;
+  }
+
   if (command === 'mc') {
     if (!existsSync(join(SELF_DIR, 'mc', 'server.mjs'))) {
       console.log('Mission control is not included in this install.');
       return;
     }
     import('./mc/server.mjs').then((mc) => mc.main(rest));
+    return;
+  }
+
+  if (command === 'coord') {
+    try {
+      const projects = loadRegistry(registryFile);
+      const remote = spawnSync('git', ['-C', SELF_DIR, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 3000 }).stdout?.trim();
+      const owner = githubRepoOf(remote ?? '')?.split('/')[0];
+      const report = coordReport(projects, { requestsFile: sharedQueue(SELF_DIR), gh: findGh() ?? 'gh', owner });
+      console.log(flags.json ? JSON.stringify(report, null, 2) : renderCoord(report));
+    } catch (e) {
+      if (flags.hook) console.log(`Shared-work check failed (${e.message}). Run \`node cos.mjs coord\` by hand and tell the owner.`);
+      else refuse(e.message, 1);
+    }
     return;
   }
 
@@ -1250,7 +1269,7 @@ function main() {
 
   const commands = { status: cmdStatus, worktrees: cmdWorktrees, route: cmdRoute, ready: cmdReady, secrets: cmdSecrets, paused: cmdPaused, ff: cmdFf };
   if (!commands[command]) {
-    console.error('usage: cos.mjs status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | pr-automerge <owner/repo#N> [--dry-run] | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run] | publish-codex-starter [--to <url>] [--dry-run]   (--registry <path>)');
+    console.error('usage: cos.mjs coord [--json] [--hook] | status [--json] [--no-gh] [--cached-secrets] [--full] | worktrees [--json] [--remove <path> ...] | cleanup [--json] [--apply] [--days N] | ctx [--session <id>|--transcript <path>] [--json] | hindex [build|find <words>|show <id>] | startup [--json] | usage [--hours 48] [--growth 80000 | --cap <tokens>] [--projects-dir <dir>] [--reads] | new <slug> --what "..." | add <folder> | ready <project id or alias> | secrets [--json | --write-page] | retire <id> | route "<text>" [--json] | ff <folder> <sync-branch> <target-branch> [--json] | pr-check <owner/repo#N | N> [-R repo] | pr-sweep [--json] [--project <id>] | review-record <file.json> [--commit <sha>] | pr-marker review --record <file.json> | pr-marker steward --commit <sha> --try <n> | stop-rule --all <pct> --fable <pct> [--five-hour <pct>] [--now <ISO time>] [--workers N] | rate --start-all A --start-fable B --now-all C --now-fable D --worker-hours H | cap --working N [--want W] | worker-model <role> | learned | paused [--json] [--due] [--mark <sessionId> [--paused-at <iso>]] | hook | init | update [--check] [--adopt] [--from <url>] | publish-starter [--to <url>] [--dry-run]   (--registry <path>)');
     process.exitCode = 2;
     return;
   }

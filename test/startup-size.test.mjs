@@ -2,7 +2,7 @@ import { pathToFileURL as __pu } from "node:url";
 const __u = (p) => (/^[a-zA-Z]:/.test(p) ? __pu(p).href : p);
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ const { measure, varying, frontmatter, approxTokens } = await import(__u(join(RO
 
 let tmp;
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'start-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'start-')));
   writeFileSync(join(tmp, 'extra.md'), 'imported text '.repeat(10));
   writeFileSync(join(tmp, 'CLAUDE.md'), 'Rules, written 2026-11-05.\n\n' + '@' + 'extra.md\n');
   mkdirSync(join(tmp, 'skills', 's1'), { recursive: true });
@@ -44,6 +44,37 @@ describe('startup size', () => {
     assert.ok(by['skill descriptions'].bytes < 100, 'the skill body must not count');
     assert.ok(by['agent descriptions'].bytes > 0);
     assert.equal(m.total.bytes, m.items.reduce((a, i) => a + i.bytes, 0));
+  });
+
+  test('counts project CLAUDE.md, the shared memory of a worktree and enabled plugin listings', (t) => {
+    // Its own temp folder: the suite folder has a CLAUDE.md that a child folder would load.
+    const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'start-repo-')));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    const claudeDir = join(tmp, 'cl');
+    const repo = join(tmp, 'My_Repo.x');
+    mkdirSync(repo);
+    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: repo });
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    const tree = join(tmp, 'tree');
+    git('worktree', 'add', '-q', tree);
+    writeFileSync(join(tree, 'CLAUDE.md'), 'project rules');
+    let key = repo.replace(/[^A-Za-z0-9]/g, '-');
+    if (process.platform === 'win32') key = key[0].toLowerCase() + key.slice(1);
+    mkdirSync(join(claudeDir, 'projects', key, 'memory'), { recursive: true });
+    writeFileSync(join(claudeDir, 'projects', key, 'memory', 'MEMORY.md'), 'remember this');
+    const plugin = join(tmp, 'plugin');
+    for (const [name, extra] of [['on', ''], ['hidden', 'disable-model-invocation: true\n']]) {
+      mkdirSync(join(plugin, 'skills', name), { recursive: true });
+      writeFileSync(join(plugin, 'skills', name, 'SKILL.md'), `---\nname: ${name}\n${extra}---\nbody`);
+    }
+    mkdirSync(join(claudeDir, 'plugins'));
+    writeFileSync(join(claudeDir, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: { 'p@m': [{ installPath: plugin }], 'off@m': [{ installPath: plugin }] } }));
+    writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'p@m': true, 'off@m': false } }));
+    const by = Object.fromEntries(measure({ claudeDir, home: homedir(), cwd: tree }).items.map((i) => [i.name, i.bytes]));
+    assert.equal(by['project CLAUDE.md'], 'project rules'.length);
+    assert.equal(by['MEMORY.md index'], 'remember this'.length);
+    assert.equal(by['plugin skills and agents'], '---\nname: on\n---\n'.length);
   });
 
   test('cos startup prints one line per item plus a total', () => {

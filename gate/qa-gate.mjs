@@ -4,7 +4,8 @@
 // report what still fails.
 //
 // Runs as a global Stop hook from ~/Projects/claude-harness/gate. Each project
-// keeps its checks in .claude/gate.json:
+// keeps its checks in .claude/gate.json, or the harness keeps them in
+// gates/<project-id>.json (see gate-config.mjs):
 //   { "env": {...}, "steps": [{ "name", "run" }], "serve": "cmd -p {port}",
 //     "qa": "cmd {url}", "local": [untracked files], "rules": [lines],
 //     "tries": 5 }
@@ -12,14 +13,14 @@
 // ~/Projects/claude-harness/gate/security-audit.mjs" } (see security-audit.mjs).
 // Put it last: it can take 10 minutes of the hook's 30.
 // "serve" and "qa" are optional: QA runs against the served local build.
+// "prepare" is optional: a command that "until-ready.mjs on" starts in the background.
 // The run waits in a machine-wide queue (queue.mjs); steps see HARNESS_QUEUE_HELD=1.
 // "rules" are project rules for the task (files not to touch, what not to run).
 // After every step and QA pass, one more step, "pstack evidence", needs proof
 // that pstack:deslop and pstack:no-comments ran on the diff that ships: a Skill
 // tool call for each in the session transcript (or its subagents), and a marker
 // from `until-ready.mjs ran <skill> "<note>"` made after that call, on a tree
-// no file has changed since (see fingerprint.mjs). GATE_PSTACK=off skips this
-// step and is the Codex gate's switch only (Codex has no pstack skills).
+// no file has changed since (see fingerprint.mjs).
 //
 // The gate is per session: state lives in <main checkout>/.claude/loop/
 // <session id>.json, written by until-ready.mjs, and names the folder the work
@@ -41,7 +42,9 @@ import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
+import { loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
+import { posixShell } from "../run.mjs";
 
 process.on("uncaughtException", (e) => {
   writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause, then end your turn again.\n${e?.stack || e}\n`);
@@ -124,15 +127,16 @@ if (state.done) {
 }
 
 const dir = state.dir;
-const configFile = join(dir, ".claude", "gate.json");
-if (!existsSync(configFile)) {
+const gate = loadGate(dir);
+if (!gate) {
   rmSync(stateFile, { force: true });
   process.exit(0);
 }
-const config = JSON.parse(readFileSync(configFile, "utf8"));
+const { config } = gate;
 // "{random}" in an env value becomes a fresh secret each run (throwaway logins).
 const env = { ...process.env, ...heldEnv };
 for (const [k, v] of Object.entries(config.env || {})) env[k] = String(v).replaceAll("{random}", () => randomBytes(12).toString("hex"));
+const shell = posixShell(env);
 const max = state.max || config.tries || 5;
 const tail = (text, n = 40) => text.trim().split("\n").slice(-n).join("\n");
 
@@ -143,7 +147,8 @@ const tail = (text, n = 40) => text.trim().split("\n").slice(-n).join("\n");
 const ERROR_LINE = /\b(not ok|fail(ed|ure|s)?|error|exception|assert\w*|cannot|unexpected|✗|✖)\b|^\s*(✗|✖|×)|^(GET|POST|PUT|PATCH|DELETE|HEAD) \S+.*\b[45]\d\d\b/i;
 const PASSING = /^(ok\b|✔|✓|test result: ok)|\b0 (failed|failures?|errors?)\b|^#?\s*(ℹ )?(fail|pass)\s+0\b/i;
 const NOISE = /^(npm (warn|notice)|warning\b|\(node:|console\.(error|warn|log|info)\b|deprecat)/i;
-const FAILURE_START = /^(not ok\b|✖|✗|×|FAIL\b)/;
+// pytest names each failed test in a "FAILED tests/x.py::t" or "ERROR tests/x.py" line.
+const FAILURE_START = /^(not ok\b|✖|✗|×|FAIL\b|(FAILED|ERROR) \S+\.py\b)/;
 // Only roots that change between runs or machines: temp dirs, home, the checkout.
 const roots = [[dir, "<checkout>"], [mainCheckout(dir), "<checkout>"], [homedir(), "<home>"], [realpathSync(tmpdir()), "<tmp>"], [tmpdir(), "<tmp>"]]
   .filter(([r]) => r && r.length > 1)
@@ -167,14 +172,16 @@ function signature(stepName, out) {
   const real = lines.filter((l) => !PASSING.test(l) && !NOISE.test(l) && ERROR_LINE.test(l));
   const shown = (real.length ? real : lines.slice(-1)).slice(0, 3).map(normalizeLine);
   const count = lines.filter((l) => FAILURE_START.test(l)).length;
-  return `${stepName.replace(/ \(.*/, "")}: ${count} failing | ${shown.join(" | ")}`;
+  // The Acme report lists at most 30 new ids, so its own count of new ids is part of the signature.
+  const added = /^Failing test ids: .*\bnew (\d+)\b/m.exec(out)?.[1];
+  return `${stepName.replace(/ \(.*/, "")}: ${count} failing${added ? `, new ${added}` : ""} | ${shown.join(" | ")}`;
 }
 
 // A check that ran over nothing passes vacuously: a runner's own "zero" summary fails the step.
 const VACUOUS = /^(?:(?:ℹ|#) tests 0$|\(node:\d+\) Warning: node:test run\(\) is being called recursively|Ran 0 tests\b|=*\s*(?:collected 0 items$|no tests ran\b)|No (?:test files|tests) found(?:, exiting| related to|$)|0 passed, 0 failed\b|(?:warning: )?No Python files found\b| *Tests +no tests$|Tests:\s+0 total\b| *0 passing\b|(?:OK:? )?(?:checked|scanned) 0 (?:files|tests|pages|items)\b|(?:OK:? )?0 (?:files|tests|pages|items) (?:checked|scanned)\b).*$/im;
 
 function sh(cmd) {
-  const r = spawnSync("sh", ["-c", cmd], { cwd: dir, env, encoding: "utf8", maxBuffer: 64 << 20 });
+  const r = spawnSync(shell.sh, ["-c", cmd], { cwd: dir, env: shell.env, encoding: "utf8", maxBuffer: 64 << 20 });
   const out = `${r.stdout || ""}${r.stderr || ""}`;
   const none = r.status === 0 && out.replace(/\x1b\[[0-9;]*m/g, "").match(VACUOUS);
   if (none) return { ok: false, out: `${out}\nError: the step exited 0 but checked nothing ("${none[0].trim()}"). Point it at the tests or files it should run.` };
@@ -193,7 +200,7 @@ async function qa() {
   if (!config.serve) return sh(config.qa);
   const port = await freePort(3131);
   const url = `http://localhost:${port}`;
-  server = spawn("sh", ["-c", config.serve.replaceAll("{port}", port)], { cwd: dir, env, stdio: "ignore", detached: true });
+  server = spawn(shell.sh, ["-c", config.serve.replaceAll("{port}", port)], { cwd: dir, env: shell.env, stdio: "ignore", detached: true });
   try {
     let up = false;
     for (let i = 0; i < 90 && !up; i++) {
@@ -247,9 +254,7 @@ function skillRuns(transcript) {
 
 let startTree = null;
 let startTreeError = null;
-if (process.env.GATE_PSTACK !== "off") {
-  try { startTree = treeFingerprint(dir); } catch (e) { startTreeError = e.message; }
-}
+try { startTree = treeFingerprint(dir); } catch (e) { startTreeError = e.message; }
 
 function evidence() {
   const problems = [];
@@ -270,26 +275,23 @@ function evidence() {
   }
   return problems.length ? { ok: false, out: `pstack evidence missing:\n- ${problems.join("\n- ")}` } : { ok: true, out: "pstack:deslop and pstack:no-comments ran on the current diff." };
 }
-if (process.env.GATE_PSTACK !== "off") steps.push(["pstack evidence", evidence]);
+steps.push(["pstack evidence", evidence]);
 
-// The whole run holds one machine-wide slot (gate/queue.mjs). The hook gets
-// 1800s, so wait at most 8 min; past that, ask Claude to end its turn again
-// (no attempt used) instead of running beside everyone else. After 3 such
-// retries in a row, run without a slot: a stuck queue must not loop forever.
 let failed = null;
 let summary = "";
+state.queuedAt ||= Date.now();
 try {
   await withSlot(async () => {
+    delete state.queuedAt;
+    writeFileSync(stateFile, JSON.stringify(state, null, 2));
     for (const [name, run] of steps) {
       const r = await run();
       if (!r.ok) { failed = { name, out: r.out }; break; }
       summary = tail(r.out, 8);
     }
-  }, { name: `gate ${dir}`, dir, timeoutMs: 8 * 60_000, onTimeout: (state.queueRetries || 0) >= 3 ? "run" : "fail" });
-  state.queueRetries = 0;
+  }, { name: `gate ${dir}`, dir, timeoutMs: 8 * 60_000, since: state.queuedAt });
 } catch (e) {
   if (!(e instanceof QueueTimeout)) throw e;
-  state.queueRetries = (state.queueRetries || 0) + 1;
   block(`Gate: queue busy, retry. Other sessions held every test slot for 8 minutes (\`node ~/Projects/claude-harness/gate/queue.mjs status\` shows who). Nothing was run and no try was used. End your turn again and the gate retries.`);
 }
 
