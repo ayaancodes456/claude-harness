@@ -308,7 +308,7 @@ export function askedExcerpt(body, cap = ASKED_CAP) {
 }
 
 export function renderPrCheck(label, { ok, lines }, body = '') {
-  const head = `pr-check ${label}: ${ok ? 'PASS' : 'FAIL'} (a check only: merging stays the hub's act after the owner's yes; the one exception is an "auto-merge: pass" line)`;
+  const head = `pr-check ${label}: ${ok ? 'PASS' : 'FAIL'} (a check only: merging needs the owner's yes)`;
   return [head, ...lines.map((l) => `${l.name}: ${l.status}${l.note ? ` - ${String(l.note).replace(/[\u0000-\u001f\u2028\u2029]+/g, ' ')}` : ''}`), ...askedExcerpt(body)].join('\n');
 }
 

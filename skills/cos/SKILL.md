@@ -227,7 +227,7 @@ Public: what the global Releases rule and the project's `public` field say.
 
 - **Go ahead**: push task branches, Vercel preview deploys (behind the
   owner's login), tests and local servers.
-- **Merges need the owner's yes**, except the steward's auto-merge. Auto mode
+- **Merges need the owner's yes.** Auto mode
   blocks the hub from merging, even into private branches (see Merges).
 - **Owner reviews first**: merging or pushing into a public branch, pushing
   to a public remote, `vercel deploy --prod`, live database migrations, and
@@ -239,21 +239,22 @@ Public: what the global Releases rule and the project's `public` field say.
 ### Merges
 
 The owner: "build it, keep asking me for merges unless they're private."
-Only the PR steward (`scheduled/pr-steward.md`) merges without a yes, and only when
-`pr-check` shows `auto-merge: pass - ELIGIBLE` (reference.md, "PR steward").
+No session merges without a yes. The PR steward (`scheduled/pr-steward.md`) never
+merges: it sends one "ready to merge" line for a PR that `pr-check` passes
+(reference.md, "PR steward"). No session runs `cos.mjs pr-automerge`.
 
 `pr-check` shows a `review-record` line (reference.md, "Review record"). A FAIL
 stays on that commit: send the PR back to its worker for a new commit and a new
 review of it.
 
 Don't ask about routine PRs one at a time. Gather every ready PR into a private
-base (`node H/cos.mjs pr-sweep` lists them as `owner`, status lists them under
+base (`node H/cos.mjs pr-sweep` lists them as `ready`, status lists them under
 "Chief of Staff can merge"; `flag` rows ran out of steward tries), run `node H/cos.mjs pr-check <owner/repo#N>` on each, and drop
 any that fails. Ask once with `AskUserQuestion`: "Ready to merge", each PR on
 its own line (link, one line on what it does, the reviewer's verdict),
 buttons "Merge all" and "Pick some". On a yes, merge each with `gh pr merge
 <n> -R <origin repo> --squash --delete-branch`, then report them done. `pr-check` only checks;
-merging stays your act after the owner's yes (the steward's auto-merge aside).
+merging stays your act after the owner's yes.
 
 A go-live PR (into a public branch, under "Ready for your review") never goes in
 that batch. Each gets its own question with its preview link, because the

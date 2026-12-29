@@ -2459,3 +2459,135 @@ describe('steward limits', () => {
     assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/aker', deps()), LIMIT);
   });
 });
+
+describe('pr-automerge', () => {
+  const deps = { originUrl: () => 'https://github.com/acme/tool.git', mainCheckout: () => null, defaultBranch: () => 'main', branch: () => 'task', branchExists: () => false, config: () => null, configAll: () => [], registry: () => [], prCheck: () => ({ code: 0, out: '' }) };
+  const run = (cmd, shell) => decideRaw(shell === 'ps' ? fromPowerShell(cmd) : cmd, '/tool', deps);
+
+  test('every way to run it is refused', () => {
+    for (const [cmd, shell] of [
+      ['node cos.mjs pr-automerge acme/app#7'],
+      ['node cos.mjs pr-automerge acme/app#7 --dry-run'],
+      ['node ~/Projects/claude-harness/cos.mjs pr-automerge acme/app#7'],
+      ['node "C:/Users/a b/claude-harness/cos.mjs" pr-automerge acme/app#7'],
+      ['node --no-warnings cos.mjs pr-automerge acme/app#7'],
+      ['cd /h && node cos.mjs "pr-auto"merge acme/app#7'],
+      ["node cos.mjs $'pr-\\x61utomerge' acme/app#7"],
+      ['./cos.mjs pr-automerge acme/app#7'],
+      ['timeout 60 node cos.mjs pr-automerge acme/app#7'],
+      ['npx cos.mjs pr-automerge acme/app#7'],
+      ['node queue.mjs run node cos.mjs pr-automerge acme/app#7'],
+      ['sh -c "node cos.mjs pr-automerge acme/app#7"'],
+      ["echo 'node cos.mjs pr-automerge acme/app#7' | bash"],
+      ['node $SCRIPT pr-automerge acme/app#7'],
+      ['node c?s.mjs pr-automerge acme/app#7'],
+      ["node -e \"import('./pr-sweep.mjs').then((m) => m.runAutoMerge(['acme/app#7']))\""],
+      ["node <<'EOF'\nimport('./pr-sweep.mjs').then((m) => m.runAutoMerge(['acme/app#7']));\nEOF"],
+      ['& node C:\\h\\cos.mjs pr-automerge acme/app#7', 'ps'],
+      ["Start-Process node -ArgumentList 'cos.mjs','pr-automerge','acme/app#7'", 'ps'],
+      ['cmd //c "node cos.mjs pr-automerge acme/app#7"'],
+    ]) assert.match(run(cmd, shell) ?? `allowed: ${cmd}`, /pr-automerge/, cmd);
+  });
+
+  test('a cos.mjs command the wall cannot read is refused as "cannot tell"', () => {
+    for (const [cmd, shell] of [
+      ['node cos.mjs $CMD acme/app#7'],
+      ['node cos.mjs "$(cat cmd.txt)" acme/app#7'],
+      ['node cos.mjs pr-{automerge,sweep} acme/app#7'],
+      ['echo acme/app#7 | xargs node cos.mjs'],
+      ['node cos.mjs %CMD% acme/app#7'],
+      ['node cos.mjs @args', 'ps'],
+      ['s=cos.mjs; node $s $c'],
+      ['c="node cos.mjs pr-automerge"; $c acme/app#7'],
+    ]) assert.match(run(cmd, shell) ?? `allowed: ${cmd}`, /cannot tell/, cmd);
+  });
+
+  test('other cos.mjs commands and reading the code stay allowed', () => {
+    for (const cmd of [
+      'node cos.mjs pr-sweep --json',
+      'node cos.mjs pr-check acme/app#7',
+      'node cos.mjs status "$ARGS"',
+      'grep -n pr-automerge cos.mjs',
+      'git log -S pr-automerge -- cos.mjs',
+      'echo "cos.mjs pr-automerge is for the owner"',
+    ]) assert.equal(run(cmd), null, cmd);
+  });
+});
+
+describe('the steward reply', () => {
+  const project = (over = {}) => ({ id: 'aker', name: 'Aker', checkouts: [], repos: ['org/app'], public: { branches: ['main'], remotes: [], notes: [] }, stewardLimits: { authors: ['Me'], post: false }, ...over });
+  const deps = ({ author = () => 'me', registry = () => [project()] } = {}) => ({ originUrl: () => 'https://github.com/org/app.git', mainCheckout: () => null, defaultBranch: () => 'main', branch: () => 'task', branchExists: () => false, config: () => null, configAll: () => [], prCheck: () => ({ code: 0, out: '' }), registry, prAuthor: author });
+  const PATH = 'repos/org/app/pulls/7/comments/99/replies';
+  const BODY = 'Reviewed by Ayaan: fixed in 1a2b3c4, the migration now skips an index that already exists.';
+  const reply = (body = BODY, path = PATH, flag = '-f') => `gh api ${path} ${flag} body='${body}'`;
+  const why = (cmd, d = deps(), shell) => decideRaw(shell === 'ps' ? fromPowerShell(cmd) : cmd, '/aker', d, 0, {}, cmd);
+  const refused = (cmd, d, shell) => assert.match(why(cmd, d, shell) ?? `allowed: ${cmd}`, /limits its PR steward/, cmd);
+
+  test('the exact reply on an owner PR is allowed, in Bash and PowerShell', () => {
+    const asked = [];
+    const d = deps({ author: (repo, n, timeout) => (asked.push([repo, n, timeout > 0 && timeout <= 10_000]), 'ME') });
+    for (const cmd of [reply(), reply(BODY, PATH, '--raw-field'), `gh api ${PATH} -X POST -f body='${BODY}'`, reply('Reviewed by Ayaan: no change, $x `y` (z) | ; & stay as text.'), reply(`Reviewed by Ayaan:${'a'.repeat(262)}`), `${reply()}\n`]) assert.equal(why(cmd, d), null, cmd);
+    assert.equal(why(reply(), d, 'ps'), null, 'PowerShell');
+    assert.deepEqual(asked[0], ['org/app', '7', true]);
+  });
+
+  test('the path must match exactly', () => {
+    for (const path of ['/repos/org/app/pulls/7/comments/99/replies', `${PATH}/`, `${PATH}?x=1`, `https://api.github.com/${PATH}`, 'repos/org/app/issues/7/comments', 'repos/org/app/pulls/7/comments', 'repos/org/app/pulls/comments/99/replies', 'repos/org/app/pulls/7/comments/abc/replies', 'repos/{owner}/{repo}/pulls/7/comments/99/replies', 'repos/org/app/pulls/7/reviews']) refused(reply(BODY, path));
+  });
+
+  test('the repo must be one of the project repos, and the PR author a listed author', () => {
+    refused(reply(BODY, 'repos/org/other/pulls/7/comments/99/replies'));
+    refused(reply(), deps({ registry: () => [project({ repos: [] })] }));
+    refused(reply(), deps({ author: () => 'moe' }));
+    refused(reply(), deps({ author: () => null }));
+    refused(reply(), deps({ author: () => '' }));
+    refused(reply(), deps({ author: () => { throw new Error('gh failed'); } }));
+    refused(reply(), deps({ registry: () => [project(), project({ id: 'two', stewardLimits: { authors: ['other'], post: false } })] }));
+    refused(reply(), deps({ registry: () => { throw new Error('bad json'); } }));
+  });
+
+  test('only one raw body field, and no other flag or method', () => {
+    for (const cmd of [
+      reply(BODY, PATH, '-F'),
+      reply(BODY, PATH, '--field'),
+      `${reply()} -f event=APPROVE`,
+      `${reply()} -F body=@secret.txt`,
+      `${reply()} --input x.json`,
+      `${reply()} -H 'Accept: x'`,
+      `${reply()} --hostname evil.example`,
+      `${reply()} -X PATCH`,
+      `${reply()} -X DELETE`,
+      `${reply()} --jq .id`,
+      `gh api ${PATH} -f in_reply_to=1`,
+      `gh api ${PATH} -f 'body=${BODY}'`,
+      `gh api ${PATH} -f body="${BODY}"`,
+      `gh api ${PATH} -f body=x`,
+    ]) refused(cmd);
+  });
+
+  test('the body is one plain line of at most 280 characters that starts with the mark', () => {
+    for (const body of ['Looks good', ' Reviewed by Ayaan: x', 'reviewed by ayaan: x', `Reviewed by Ayaan:${'a'.repeat(263)}`, 'Reviewed by Ayaan: a\nb', 'Reviewed by Ayaan: a\tb', 'Reviewed by Ayaan: say "hi"', 'Reviewed by Ayaan: a\\b', 'Reviewed by Ayaan: a’ ; x ’', 'Reviewed by Ayaan: café']) refused(reply(body));
+  });
+
+  test('nothing else may be on the line, and nothing may expand', () => {
+    for (const cmd of [
+      `${reply()}; gh pr ready 7 -R org/app`,
+      `${reply()} && echo done`,
+      `cd /aker && ${reply()}`,
+      `GH_HOST=evil.example ${reply()}`,
+      `B=x; ${reply()}`,
+      `sh -c "${reply('Reviewed by Ayaan: x')}"`,
+      `gh api ${PATH} -f body='Reviewed by Ayaan: '"$X"`,
+      `gh api ${PATH} -f body='Reviewed by Ayaan: x'$(cat f)`,
+      `gh api repos/org/app/pulls/$N/comments/99/replies -f body='${BODY}'`,
+    ]) refused(cmd);
+    for (const cmd of [`$r = ${reply()}`, `${reply()} <# note #>`, `gh api ${PATH} -f body="Reviewed by Ayaan: $x"`]) refused(cmd, deps(), 'ps');
+  });
+
+  test('every other post stays refused', () => {
+    refused('gh pr comment 7 -R org/app -b x');
+    refused("gh api repos/org/app/issues/7/comments -f body='Reviewed by Ayaan: x'");
+    refused("gh api repos/org/app/pulls/7/reviews -f body='Reviewed by Ayaan: x'");
+  });
+});
+
