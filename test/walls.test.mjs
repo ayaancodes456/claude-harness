@@ -2109,7 +2109,11 @@ describe('steward limits', () => {
       'own repo': /names no repo|targets \S+, but this folder's origin|names a PR in/,
       'push URL': /pushes to a URL/,
       'api merge': /merges without the pr-check|reads its query from/,
+      depth: /more than three levels deep/,
     };
+    const script = join(tmp, 'alias-merge.sh');
+    writeFileSync(script, 'gh pr merge 7 -R org/app --squash\n');
+    const q = (t) => `'${t.replace(/'/g, `'\\''`)}'`;
     const table = [
       ["/aker", "gh pr merge 538 -R org/app --squash", "steward"],
       ["/aker", "gh pr merge 538 -R org/app --auto --squash", "steward"],
@@ -2219,6 +2223,8 @@ describe('steward limits', () => {
       ["/tool", "$e=[Environment]; $e::('Set'+'EnvironmentVariable')('GH_REPO', (gc f)); gh issue comment 7 -b hi", "steward", 'ps'],
       ["/tool", "&('Set-'+'Item') ('en'+'v:GH_REPO') (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
       ["/tool", "cmd /c \"for /f %i in (f) do set GH_REPO=%i&& gh issue comment 7 -b hi\"", "steward"],
+      // Refused at 80119a8 and c8d6b3f, allowed at e4a57d6 (round-6 thermos finding 2).
+      ["/aker", `sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, "depth"],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
@@ -2429,6 +2435,12 @@ describe('steward limits', () => {
     const script = join(tmp, 'deep-merge.sh');
     writeFileSync(script, 'gh pr merge 7 -R org/app --squash\n');
     assert.match(why(`eval eval eval bash ${script}`, '/tool') ?? 'allowed', /more than three levels deep/);
+    // At depth 4 the wall reads no script: a text that runs a shell, a script file or a `!` alias is refused.
+    for (const cmd of [`bash ${script}`, `b''ash ${script}`, 'sh', 'x.sh', `. ${script}`, 'source f', './m', 'cmd //c m', 'pwsh -File m', 'npx alias.x=!m'])
+      assert.match(decide(cmd, '/tool', deps(), 4) ?? 'allowed', /more than three levels deep/, cmd);
+    assert.equal(decide('echo hi', '/tool', deps(), 4), null);
+    const q = (t) => `'${t.replace(/'/g, `'\\''`)}'`;
+    assert.match(why(`sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, '/aker') ?? 'allowed', /more than three levels deep/);
   });
 
   test('PowerShell: Set-Location -Path:(...) and Set-Item with the built path after -Value make the target unknown', () => {

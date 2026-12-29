@@ -2219,6 +2219,10 @@ let lineToolCommands = 0;
 let lineDeadline = 0;
 const TOO_SLOW = `this line is too long or too slow to check: the wall reads at most ${MAX_TOOL_COMMANDS} git, gh or vercel commands, scripts included, and stops after ${LINE_MS / 1000} s, because a hook that runs out of time lets the line run. Split it into shorter lines.`;
 
+// A shell, a script file, a path run as a command (`./x`, `/c/x`) or a git `!` alias, with quotes and backslashes dropped.
+const RUNS_UNREAD = /(^|[^\w.-])(sh|bash|zsh|dash|ksh|csh|tcsh|fish|source|pwsh|powershell|cmd)(\.exe)?(?![\w.-])|(^|[\s;&|(])\.{0,2}\/|(^|[;&|(]\s*)\.\s|\.(sh|bash|zsh|ps1|cmd|bat)(?![\w.-])|alias\.\S*=!/i;
+const runsUnread = (command) => RUNS_UNREAD.test(command.replace(/['"\\]/g, ''));
+
 /**
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
@@ -2228,9 +2232,9 @@ const TOO_SLOW = `this line is too long or too slow to check: the wall reads at 
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}, typed = command) {
   // The wall reads three levels of eval, sh -c, wrappers, scripts and git aliases. A deeper text is refused when it may
-  // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, or it builds a word from
-  // a variable or a command.
-  if (depth > 3) return /\b(gh|git|vercel|vc|pr-automerge)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
+  // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, it builds a word from
+  // a variable or a command, or it runs a shell, a script file or a git `!` alias, whose text the wall does not read.
+  if (depth > 3) return /\b(gh|git|vercel|vc|pr-automerge)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) || runsUnread(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
