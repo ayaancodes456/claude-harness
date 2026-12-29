@@ -19,7 +19,7 @@ Enforcer kinds: **hook** (Claude Code runs it; a block stops the tool call),
 | New sites and apps get a real folder | nothing | nothing |
 | Done for UI or wording changes: unslop and a pstack review | `cos.mjs pr-check` `reviewer` line needs a named review; nothing checks that unslop ran | check (review only) |
 | Every feature works fully on a phone (375 and 390, screenshots in the PR) | `pr-check` `phone-shots` line, FLAG only: it never blocks | check, warn only |
-| Loop until ready | `gate/qa-gate.mjs` Stop hook, once `/until-ready` is on; nothing turns it on | hook, opt-in |
+| Loop until ready | `gate/qa-gate.mjs` Stop hook, once `/until-ready` is on; nothing turns it on. The Aker gate's pytest step (`gates/aker-ai-platform.mjs`) fails when NOI_GOLDEN_DIR is missing or empty, or when a golden test skips, errors, xfails or xpasses. Partial: a test that reads NOI_GOLDEN_DIR only through a conftest.py fixture is not a golden test to the gate, so it runs in a shard, where its skip passes | hook, opt-in |
 | Build with pstack | the pstack SessionStart hook injects the mandate; nothing checks it was followed | hook, warn only |
 | Advisor checks: Sonnet/Haiku workers ask an Opus subagent after the same error twice and before done. Not `claude --advisor`: it turns off on 2027-01-05 (code.claude.com/docs/en/advisor) | nothing | nothing |
 | Models: Sonnet for routine is a default only; nothing blocks Opus | `settings.json` `model` and `pstack-models.md` set defaults; no check refuses Opus | nothing |

@@ -4,8 +4,8 @@
 //
 // Aker main has failing tests. So pytest passes when no test id fails more often
 // in the worktree than in its base commit (merge-base of HEAD and origin/main).
-// The golden tests run in their own container, and a golden test that skips
-// fails the step. The base result is cached per base commit in
+// The golden tests run in their own container. A golden test that skips, errors,
+// xfails or xpasses fails the step. The base result is cached per base commit in
 // ~/.claude/harness-gate/aker-ai-platform (HARNESS_GATE_CACHE moves it).
 
 import { createHash } from "node:crypto";
