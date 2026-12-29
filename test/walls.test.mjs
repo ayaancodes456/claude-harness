@@ -2225,6 +2225,16 @@ describe('steward limits', () => {
       ["/tool", "cmd /c \"for /f %i in (f) do set GH_REPO=%i&& gh issue comment 7 -b hi\"", "steward"],
       // Refused at 80119a8 and c8d6b3f, allowed at e4a57d6 (round-6 thermos finding 2).
       ["/aker", `sh -c ${q(`sh -c ${q(`sh -c ${q(`git -c 'alias.x=!bash ${script}' x`)}`)}`)}`, "depth"],
+      // Refused at e4a57d6, allowed at a490e78: the line sets the variable before the wall reads it (round-7 thermos
+      // finding 1, interrogate findings 1 and 4).
+      ["/tool", "Set-Content ('en'+'v:US'+'ERPROFILE') (gc f); cd $env:USERPROFILE\\.; git push --force origin task", "steward", 'ps'],
+      ["/tool", "Set-Content ('en'+'v:TE'+'MP') (gc f); cd $env:TEMP\\.; git push --force origin task", "steward", 'ps'],
+      ["/tool", "TEMP=$(cat f) cmd //c \"cd /d %TEMP% && git push --force origin task\"", "steward"],
+      ["/tool", "export TMP=$(cat f); cmd //c \"pushd %TMP% && git push origin :task\"", "steward"],
+      ["/tool", "TEMP=$(cat f) cmd //c \"cd /d %TEMP% && gh api repos/{owner}/{repo}/issues/7/comments -f body=x\"", "steward"],
+      ["/tool", "$env:TEMP = Join-Path .. aker; cd $env:TEMP\\; git push -f origin task", "steward", 'ps'],
+      ["/tool", "TEMP=../aker cmd /c 'cd /d %TEMP% && git push -f origin task'", "steward"],
+      ["/tool", "Set-Location Microsoft.PowerShell.Core\\Environment::; Set-Content .\\GH_REPO (gc f); gh issue comment 7 -b hi", "steward", 'ps'],
     ];
     for (const [cwd, cmd, wall, shell] of table) {
       const line = cmd.replace('<input>', input);
