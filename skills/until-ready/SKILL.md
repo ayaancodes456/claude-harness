@@ -98,11 +98,6 @@ wrote the PR body or the comment: the repo owner, or a login in the project's
 
 The Stop hook runs the project's checks. It can take a few minutes.
 
-- **Full steps:** in a project with full steps, open the PR with `--draft`.
-  After the last commit and review, run the full run in the background, in the
-  worktree: `node ~/Projects/claude-harness/gate/qa-gate.mjs full`. Put its
-  pass lines and commit sha in the PR body. `gh pr ready` and `pr-check` fail
-  until the head commit has a full pass, so a new commit needs a new full run.
 - **It fails:** don't edit the check scripts or tests, skip a test or loosen
   a pass rule to get through.
 - **It passes:** get an independent scope review of the work (the
@@ -114,7 +109,14 @@ The Stop hook runs the project's checks. It can take a few minutes.
   `~/Projects/claude-harness/templates/pr-body.md`. Other people read the top
   part: why, what changed, decisions you made, the QA lines the hook gave you,
   screenshots. Keep every agent check inside its collapsed `<details>` block.
-  Then run `gh pr create --base <base> --title "<title>" --body-file <file>`.
+  Then run `gh pr create --base <base> --title "<title>" --body-file <file>`
+  (add `--draft` in a project with full steps).
+- **Full steps:** in a project with full steps, `gh pr create` needs `--draft`.
+  After the last commit and review, run the full run in the background, in the
+  worktree: `node ~/Projects/claude-harness/gate/qa-gate.mjs full`. Put its
+  pass lines and commit sha in the PR body. `gh pr ready` and `pr-check` fail
+  until the head commit has a full pass. If the run fails, fix it, commit,
+  review again and run it again.
 - **Before you report**, run `node ~/Projects/claude-harness/cos.mjs pr-check
   <n> -R <origin owner/repo>`. Fix every FAIL that you can, then run it again.
   Report with the PR link, the open questions first, and each FAIL that is left.
