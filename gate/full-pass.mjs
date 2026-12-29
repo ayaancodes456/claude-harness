@@ -1,0 +1,32 @@
+// The record of a full gate pass: one file per head commit sha. `qa-gate.mjs full` writes it. walls.mjs and pr-check
+// read it for a project whose gate has a step with "full": true.
+
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+export const FULL_RUN = `node "${join(HERE, "qa-gate.mjs").replaceAll("\\", "/")}" full`;
+
+export const fullPassFile = (sha) => join(process.env.HARNESS_FULL_PASS_DIR || join(homedir(), ".claude", "harness-gate", "full-pass"), sha.toLowerCase());
+
+export const hasFullPass = (sha) => /^[0-9a-f]{40}$/i.test(sha ?? "") && existsSync(fullPassFile(sha));
+
+function hasFullStep(folder, file) {
+  const path = join(folder, file);
+  return existsSync(path) && (JSON.parse(readFileSync(path, "utf8")).steps ?? []).some((s) => s.full);
+}
+
+function checkoutOf(dir) {
+  while (!existsSync(join(dir, ".git")) && dirname(dir) !== dir) dir = dirname(dir);
+  return dir;
+}
+
+/** Whether a PR of `repo`, worked on in `cwd`, needs a full pass. Throws on a gate file that can't be read. */
+export function needsFullPass(projects, repo, cwd = null) {
+  if (cwd && [cwd, checkoutOf(cwd)].some((dir) => hasFullStep(dir, ".claude/gate.json"))) return true;
+  const want = String(repo ?? "").toLowerCase();
+  return projects.some((p) => (p.repos ?? []).some((r) => String(r).toLowerCase() === want) && hasFullStep(join(HERE, "..", "gates"), `${p.id}.json`));
+}

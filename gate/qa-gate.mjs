@@ -12,6 +12,9 @@
 // A step can be the security audit: { "name": "security audit", "run": "node
 // ~/Projects/claude-harness/gate/security-audit.mjs" } (see security-audit.mjs).
 // Put it last: it can take 10 minutes of the hook's 30.
+// A step with "full": true is too slow for every stop. The Stop hook skips it. `node qa-gate.mjs full`, run in the
+// folder with the work committed, runs every step and QA, and records the head commit (full-pass.mjs). It reads no
+// stdin and no session state, and counts no tries. walls.mjs and pr-check read the record before a PR goes ready.
 // "serve" and "qa" are optional: QA runs against the served local build.
 // "prepare" is optional: a command that "until-ready.mjs on" starts in the background.
 // The run waits in a machine-wide queue (queue.mjs); steps see HARNESS_QUEUE_HELD=1.
@@ -35,13 +38,14 @@
 // stop.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
+import { FULL_RUN, fullPassFile } from "./full-pass.mjs";
 import { loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
 import { posixShell } from "../run.mjs";
@@ -51,8 +55,10 @@ process.on("uncaughtException", (e) => {
   process.exit(2);
 });
 
-const input = JSON.parse(readFileSync(0, "utf8") || "{}");
-const here = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const FULL = process.argv[2] === "full";
+const input = FULL ? {} : JSON.parse(readFileSync(0, "utf8") || "{}");
+const here = FULL ? process.cwd() : input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
 
 function mainCheckout(dir) {
   try {
@@ -64,7 +70,7 @@ function mainCheckout(dir) {
 }
 
 const stateFile = join(mainCheckout(here), ".claude", "loop", `${input.session_id}.json`);
-if (!input.session_id || !existsSync(stateFile)) process.exit(0);
+if (!FULL && (!input.session_id || !existsSync(stateFile))) process.exit(0);
 
 const deadFile = `${stateFile.replace(/\.json$/, "")}.deadends.md`;
 const markerFile = `${stateFile.replace(/\.json$/, "")}.pstack.json`;
@@ -97,7 +103,7 @@ const takeLock = () => {
 };
 const waitEnds = Date.now() + LOCK_WAIT_MS;
 let heldSince = 0;
-while (!takeLock()) {
+while (!FULL && !takeLock()) {
   let pid, takenAt;
   try { pid = Number(readFileSync(lock, "utf8")); takenAt = statSync(lock).mtimeMs; } catch (e) { if (e.code === "ENOENT") continue; throw e; }
   const outlivedTheHook = Date.now() - takenAt > LOCK_STALE_MS;
@@ -108,8 +114,8 @@ while (!takeLock()) {
   await sleep(250);
 }
 
-if (!existsSync(stateFile)) process.exit(0);
-const state = JSON.parse(readFileSync(stateFile, "utf8"));
+if (!FULL && !existsSync(stateFile)) process.exit(0);
+const state = FULL ? { dir: git(here, "rev-parse", "--show-toplevel") } : JSON.parse(readFileSync(stateFile, "utf8"));
 const holderGaveVerdict = heldSince && Date.parse(state.verdict?.at) >= Math.floor(heldSince);
 if (holderGaveVerdict) say(state.verdict.reason);
 const block = (reason) => {
@@ -129,6 +135,10 @@ if (state.done) {
 const dir = state.dir;
 const gate = loadGate(dir);
 if (!gate) {
+  if (FULL) {
+    writeSync(2, `Gate, full run: ${dir} has no gate, so nothing was run.\n`);
+    process.exit(2);
+  }
   rmSync(stateFile, { force: true });
   process.exit(0);
 }
@@ -215,8 +225,41 @@ async function qa() {
   }
 }
 
-const steps = (config.steps || []).map((s) => [s.name, () => sh(s.run)]);
+const steps = (config.steps || []).filter((s) => FULL || !s.full).map((s) => [s.name, () => sh(s.run)]);
 if (config.qa) steps.push([`QA (${config.qa})`, qa]);
+if (FULL) await fullRun();
+
+async function fullRun() {
+  const refuse = (why) => {
+    writeSync(2, `Gate, full run: ${why}\nNo pass was recorded.\n`);
+    process.exit(1);
+  };
+  const uncommitted = () => git(dir, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).claude/loop", ":(exclude).claude/security-audit");
+  const before = uncommitted();
+  if (before) refuse(`commit first. These files are not committed:\n${before}`);
+  const head = git(dir, "rev-parse", "HEAD");
+  rmSync(fullPassFile(head), { force: true });
+  let failed = null;
+  try {
+    await withSlot(async () => {
+      for (const [name, run] of steps) {
+        const r = await run();
+        if (!r.ok) { failed = { name, out: r.out }; break; }
+      }
+    }, { name: `gate full ${dir}`, dir, timeoutMs: 8 * 60_000 });
+  } catch (e) {
+    if (!(e instanceof QueueTimeout)) throw e;
+    refuse("other sessions held every test slot for 8 minutes, so nothing was run. Run it again.");
+  }
+  if (failed) refuse(`"${failed.name}" failed in ${dir}.\n\n${tail(failed.out)}`);
+  const after = uncommitted();
+  if (after || git(dir, "rev-parse", "HEAD") !== head) refuse(`HEAD or the tree changed during the run.\n${after}`);
+  const names = steps.map(([n]) => n);
+  mkdirSync(dirname(fullPassFile(head)), { recursive: true });
+  writeFileSync(fullPassFile(head), JSON.stringify({ dir, at: new Date().toISOString(), steps: names }, null, 2));
+  console.log(`Gate, full run passed on commit ${head}\n${names.map((n) => `pass: ${n}`).join("\n")}`);
+  process.exit(0);
+}
 
 const PSTACK_SKILLS = ["deslop", "no-comments"];
 
@@ -305,7 +348,9 @@ if (!failed) {
   state.done = true;
   rmSync(deadFile, { force: true });
   rmSync(markerFile, { force: true });
-  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}\nFinish as the until-ready skill says (on a task branch: commit, push the branch, open a PR), then write the report with these QA lines. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
+  const later = (config.steps || []).filter((s) => s.full).map((s) => s.name);
+  const laterNote = later.length ? `\nNot run in this early try: ${later.join(", ")}. Open the PR as a DRAFT (gh pr create --draft). Before the PR goes ready, commit, then run \`${FULL_RUN}\` in the background in ${dir}.` : "";
+  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}${laterNote}\nFinish as the until-ready skill says (on a task branch: commit, push the branch, open a PR), then write the report with these QA lines. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
 }
 const sig = signature(failed.name, failed.out);
 const repeated = state.lastSignature === sig;

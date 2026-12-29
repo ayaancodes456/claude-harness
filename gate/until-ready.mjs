@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { treeFingerprint } from "./fingerprint.mjs";
+import { FULL_RUN } from "./full-pass.mjs";
 import { excludeLoopState, loadGate } from "./gate-config.mjs";
 import { posixShell } from "../run.mjs";
 
@@ -43,9 +44,11 @@ if (cmd === "on") {
   rmSync(deadEnds, { force: true });
   rmSync(marker, { force: true });
   writeFileSync(file, JSON.stringify({ goal: goal.join(" ") || "(no goal given)", dir, attempts: 0, started: new Date().toISOString() }, null, 2));
-  const checks = [...(config.steps || []).map((s) => s.run), ...(config.qa ? [config.qa] : [])];
+  const checks = [...(config.steps || []).filter((s) => !s.full).map((s) => s.run), ...(config.qa ? [config.qa] : [])];
   console.log(`Gate on for this session, checking ${dir}. You can't stop until these pass:`);
   for (const c of checks) console.log(`  ${c}`);
+  const later = (config.steps || []).filter((s) => s.full).map((s) => s.name);
+  if (later.length) console.log(`Not run at each stop: ${later.join(", ")}. Before the PR goes ready, commit, then run: ${FULL_RUN}`);
   if (config.rules?.length) {
     console.log("Project rules:");
     for (const r of config.rules) console.log(`- ${r}`);
