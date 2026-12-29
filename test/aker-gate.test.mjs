@@ -189,7 +189,7 @@ test('only the golden run gets the NOI_GOLDEN_DIR folder, read-only and with no 
   const { golden, gate } = akerRepo(t, 'aker-golden-');
   const r = gate();
   assert.equal(r.status, 0, r.out + r.err);
-  assert.match(r.out, /^Golden tests: 3 passed, 0 skipped, 0 failing ids\.$/m);
+  assert.match(r.out, /^Golden tests: 3 passed, 0 skipped, 0 xfailed, 0 xpassed, 0 failing ids, 0 with errors\.$/m);
   assert.deepEqual(r.runs.map(isGolden), [true, false, true, false], 'the base and the head, each golden first');
   for (const args of r.runs) {
     assert.equal(mountsGolden(args), isGolden(args), args.join(' '));
@@ -222,18 +222,28 @@ test('the gate reads NOI_GOLDEN_DIR from the Windows user variables when the pro
   assert.ok(r.runs[0].includes(`type=bind,source=${golden},target=/golden,readonly`), r.runs[0].join(' '));
 });
 
-test('a golden test that skips fails the gate, and so does a golden run that passes none', (t) => {
-  const { gate } = akerRepo(t, 'aker-goldskip-');
+test('a golden test that skips, errors, xfails or xpasses fails the gate, also when the base has it, and so does a golden run that passes none', (t) => {
+  const { tmp, gate } = akerRepo(t, 'aker-goldskip-');
+  let runs = 0;
+  // A new cache for each run, so that the base runs these lines too.
+  const run = (lines) => gate({ FAKE_PYTEST: JSON.stringify({ golden: lines, goldenBase: lines }), HARNESS_GATE_CACHE: join(tmp, `cache-${runs++}`) });
   const fails = (lines) => {
-    const r = gate({ FAKE_PYTEST: JSON.stringify({ golden: lines, goldenBase: lines }) });
+    const r = run(lines);
     assert.equal(r.status, 1, r.out + r.err);
-    assert.match(r.err, /a golden test must not skip/);
+    assert.match(r.err, /a golden test must not skip, xfail, xpass or error/);
     assert.ok(r.runs.at(-1).at(-1) === 'golden', 'the other tests ran after the failed golden run');
   };
   fails(['golden 4 passed', 'golden 1 skipped']);
   fails(['golden 5 skipped']);
   fails(['FAILED tests/test_g.py::test_a - FileNotFoundError']);
   fails([]);
+  // A golden file that is not in the folder errors at setup, in the base too.
+  fails(['ERROR tests/test_g.py::test_b - FileNotFoundError', 'golden 2 passed']);
+  fails(['ERROR tests/test_g.py - ImportError', 'golden 2 passed']);
+  fails(['golden 2 passed', 'golden 1 xfailed']);
+  fails(['golden 2 passed', 'golden 1 xpassed']);
+  const inherited = run(['FAILED tests/test_g.py::test_a - AssertionError', 'golden 2 passed']);
+  assert.equal(inherited.status, 0, inherited.out + inherited.err);
 });
 
 test('a new golden failure fails the gate, and its message is not printed', (t) => {
