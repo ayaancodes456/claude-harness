@@ -319,6 +319,14 @@ describe('owner files', () => {
     assert.equal(stateWith('new-env', { '.env.local': 'KEY=1' }).state, 'work');
   });
 
+  test('a .git folder or file below the root is the owner\'s: git status never shows one', () => {
+    for (const [name, file] of [['nested-dir', 'build/.git/notes.md'], ['nested-file', 'build/.git'], ['nested-new', 'new/.git/notes.md']]) {
+      const w = stateWith(name, { [file]: 'only copy' });
+      assert.equal(w.state, 'work', name);
+      assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.split('/')[0]}/\\.git\\)`), name);
+    }
+  });
+
   test('a file that a build writes again is not the owner\'s', () => {
     assert.equal(stateWith('built', { 'tsconfig.tsbuildinfo': '{}', 'frontend/next-env.d.ts': '/// x', 'frontend/tsconfig.app.tsbuildinfo': '{}', 'tools/cache.pyc': 'x' }).state, 'stale');
   });

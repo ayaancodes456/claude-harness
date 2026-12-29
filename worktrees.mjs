@@ -79,8 +79,10 @@ function changes(cwd) {
   const entries = r.out.split('\0').filter(Boolean);
   let dirty = 0;
   const ignored = [];
+  const listed = new Set();
   for (let i = 0; i < entries.length; i++) {
     const [xy, path] = [entries[i].slice(0, 2), entries[i].slice(3)];
+    listed.add(path);
     if (xy === '!!') {
       if (!spare(cwd, path)) ignored.push(path);
     } else {
@@ -88,7 +90,28 @@ function changes(cwd) {
       if (/[RC]/.test(xy)) i++; // the next entry is the old name
     }
   }
-  return { dirty, ignored };
+  return { dirty, ignored, nested: nestedGit(cwd, listed) };
+}
+
+/**
+ * The entries named .git below the root, in the folders that git status does not list: git status never shows them,
+ * and `git worktree remove` deletes them. Null when a folder could not be read.
+ */
+function nestedGit(cwd, listed) {
+  const found = [];
+  const walk = (rel) => {
+    for (const d of readdirSync(join(cwd, rel), { withFileTypes: true })) {
+      if (d.name === '.git') {
+        if (rel) found.push(`${rel}.git`);
+      } else if (d.isDirectory() && !listed.has(`${rel}${d.name}/`)) walk(`${rel}${d.name}/`);
+    }
+  };
+  try {
+    walk('');
+    return found;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -110,15 +133,15 @@ function hiddenChanges(cwd) {
 }
 
 /**
- * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null}}
+ * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
- * `hidden` the changed files that git status hides.
+ * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root.
  */
 export function inspectWorktree(wt, baseRef, { now = Date.now() } = {}) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [] };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [] };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
@@ -126,9 +149,10 @@ export function inspectWorktree(wt, baseRef, { now = Date.now() } = {}) {
 }
 
 const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
-const ownerFiles = ({ ignored, hidden }) => [
+const ownerFiles = ({ ignored, hidden, nested }) => [
   !ignored ? 'git could not list its ignored files' : ignored.length > 0 && `${ignored.length} ignored files git would delete (${named(ignored)})`,
   !hidden ? 'git could not compare its skip-worktree files' : hidden.length > 0 && `${hidden.length} changed files that git status hides (${named(hidden)})`,
+  !nested ? 'its folders could not be read' : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
 ];
 
 /**
