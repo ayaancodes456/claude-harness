@@ -2168,7 +2168,7 @@ function assignsNameOf(word, command) {
  */
 export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {}) {
   // The wall reads three levels of eval, sh -c and wrappers. A deeper text that may call gh, git or vercel is refused.
-  if (depth > 3) return /\b(gh|git|vercel|vc)\b/.test(command) ? 'this command nests eval, sh -c or wrappers more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
+  if (depth > 3) return /\b(gh|git|vercel|vc)\b/i.test(command) ? 'this command nests eval, sh -c or wrappers more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;

@@ -2376,6 +2376,11 @@ describe('steward limits', () => {
       assert.equal(why(cmd, '/tool'), null, cmd);
   });
 
+  test('the depth rule reads gh, git and vercel in any case', () => {
+    for (const cmd of ['eval eval eval eval GH pr merge 7 -R org/app --squash', 'eval eval eval eval Git push -f origin task', 'eval eval eval eval VERCEL deploy --prod'])
+      assert.match(why(cmd, '/tool') ?? 'allowed', /more than three levels deep/, cmd);
+  });
+
   test('a push of a branch the wall cannot read is refused with that reason, not as a force push', () => {
     for (const cmd of ['git push origin "$(git branch --show-current)"', 'git push -u origin "$(git rev-parse --abbrev-ref HEAD)"'])
       assert.match(why(cmd) ?? 'allowed', /`git push of a remote or branch that the wall cannot read` is not allowed in Aker/, cmd);
