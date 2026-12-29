@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -27,6 +27,7 @@ for a in "$@"; do
   echo "FAILED $a::test_it - AssertionError"
   status=1
 done
+[ -z "$FAKE_SUMMARY" ] || { echo "a value from a data file"; echo "$FAKE_SUMMARY"; }
 exit $status
 `;
 
@@ -46,7 +47,7 @@ test('reads failed tests, setup errors and collection errors', () => {
     'ERROR tests/test_c.py::test_three\r',
     "ERROR tests/test_d.py - ImportError: cannot import name 'x'",
   );
-  assert.deepEqual([...failedIds(log)], [
+  assert.deepEqual([...failedIds(log).keys()], [
     'tests/test_a.py::test_one',
     'tests/test_a.py::TestB::test_two[a - b]]',
     'tests/test_c.py::test_three',
@@ -61,12 +62,20 @@ test('a time or a random id in a parameter does not make an id new', () => {
   assert.deepEqual(newIds(base, head), []);
 });
 
+test('a second failing case of a test that differs only in a date is new', () => {
+  const ids = (...days) => failedIds(summary(...days.map((d) => `FAILED tests/test_t.py::test_month_end[${d}] - AssertionError`)));
+  const [base, head] = [ids('2023-12-31'), ids('2023-12-31', '2024-02-29')];
+  assert.deepEqual(newIds(base, head), ['tests/test_t.py::test_month_end[<time>]']);
+  assert.equal(report(base, head, newIds(base, head)), 'FAILED tests/test_t.py::test_month_end[<time>] (2 cases here, 1 in the base)\nFailures: base 1, head 2, new 1, fixed 0.');
+  assert.deepEqual(newIds(head, ids('2024-01-31', '2024-03-31')), []);
+});
+
 test('an inherited failure is not new, and a different one is', () => {
   const base = failedIds(summary('FAILED tests/test_a.py::test_old - x', 'FAILED tests/test_a.py::test_gone - x'));
   const head = failedIds(summary('FAILED tests/test_a.py::test_old - y', 'FAILED tests/test_a.py::test_broke - z'));
   const added = newIds(base, head);
   assert.deepEqual(added, ['tests/test_a.py::test_broke']);
-  assert.equal(report(base, head, added), 'FAILED tests/test_a.py::test_broke\nFailing test ids: base 2, head 2, new 1, fixed 1.');
+  assert.equal(report(base, head, added), 'FAILED tests/test_a.py::test_broke\nFailures: base 2, head 2, new 1, fixed 1.');
 });
 
 test('a rerun of a shard runs its files in the same order, and logs of two files with one name stay apart', (t) => {
@@ -77,6 +86,7 @@ test('a rerun of a shard runs its files in the same order, and logs of two files
     mkdirSync(join(tmp, 'repo', 'backend', f, '..'), { recursive: true });
     writeFileSync(join(tmp, 'repo', 'backend', f), '');
   }
+  writeFileSync(join(tmp, 'repo', 'backend', 'tests', 'test_gold.py'), 'GOLDEN = os.environ.get("NOI_GOLDEN_DIR")\n');
   mkdirSync(join(tmp, 'bin'));
   mkdirSync(join(tmp, 'state'));
   writeFileSync(join(tmp, 'bin', 'python'), FAKE_PYTHON, { mode: 0o755 });
@@ -91,10 +101,11 @@ test('a rerun of a shard runs its files in the same order, and logs of two files
   };
   const first = run('first');
   const head = failedIds(first.out);
-  assert.deepEqual([...head].sort(), ['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it', 'tests/test_03.py::test_it', 'tests/test_07.py::test_it']);
+  assert.deepEqual([...head.keys()].sort(), ['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it', 'tests/test_03.py::test_it', 'tests/test_07.py::test_it']);
   const shards = shardsOf(first.out);
   assert.equal(shards.size, files.length);
-  const added = newIds(new Set(['tests/a/test_same.py::test_it', 'tests/b/test_same.py::test_it']), head);
+  const base = new Map([['tests/a/test_same.py::test_it', 1], ['tests/b/test_same.py::test_it', 1]]);
+  const added = newIds(base, head);
   const again = rerunShards(added, shards);
   assert.equal(again.length, 2);
   const second = run('second', ...again);
@@ -104,19 +115,24 @@ test('a rerun of a shard runs its files in the same order, and logs of two files
     assert.deepEqual(order(second.ran, n), order(first.ran, n));
   }
   assert.equal(second.ran.length, again.flatMap((n) => order(first.ran, n)).length);
-  assert.deepEqual(splitFlaky(added, shards, failedIds(second.out)), { added: ['tests/test_03.py::test_it'], flaky: ['tests/test_07.py::test_it'] });
+  assert.deepEqual(splitFlaky(added, base, shards, failedIds(second.out)), { added: ['tests/test_03.py::test_it'], flaky: ['tests/test_07.py::test_it'] });
+  assert.ok(!first.ran.includes('tests/test_gold.py'), 'a shard ran a golden file');
+  Object.assign(env, { FAKE_FAIL: 'tests/test_gold.py', FAKE_SUMMARY: '1 failed, 4 passed, 2 skipped in 0.1s' });
+  const gold = run('gold', 'golden');
+  assert.deepEqual(gold.ran, ['tests/test_gold.py']);
+  assert.equal(gold.out, 'FAILED tests/test_gold.py::test_it - AssertionError\ngolden 4 passed\ngolden 2 skipped\n');
 });
 
 test('a new failure in a file of no known shard stays new', () => {
   const shards = new Map([['tests/test_a.py', 3]]);
   const added = ['tests/test_a.py::test_x', 'tests/test_b.py::test_y'];
   assert.deepEqual(rerunShards(added, shards), [3]);
-  assert.deepEqual(splitFlaky(added, shards, new Set()), { added: ['tests/test_b.py::test_y'], flaky: ['tests/test_a.py::test_x'] });
+  assert.deepEqual(splitFlaky(added, new Map(), shards, new Map()), { added: ['tests/test_b.py::test_y'], flaky: ['tests/test_a.py::test_x'] });
 });
 
 test('a flake prints its id and does not count as new', () => {
-  const lines = report(new Set(), new Set(['tests/a.py::t']), [], ['tests/a.py::t']).split('\n');
-  assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failing test ids: base 0, head 1, new 0, fixed 0.']);
+  const lines = report(new Map(), new Map([['tests/a.py::t', 1]]), [], ['tests/a.py::t']).split('\n');
+  assert.deepEqual(lines, ['Flaky, passed on the rerun: tests/a.py::t', 'Failures: base 0, head 1, new 0, fixed 0.']);
 });
 
 // An Aker repo whose base is its own HEAD, and a docker that builds nothing. Each `docker run` logs its arguments and
@@ -135,47 +151,91 @@ function akerRepo(t, prefix) {
   git('commit', '-qm', 'base');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   const runs = join(tmp, 'runs.jsonl');
+  const golden = join(tmp, 'golden');
+  mkdirSync(golden);
+  writeFileSync(join(golden, 'book.xlsx'), 'fake');
   mkdirSync(join(tmp, 'bin'));
   writeFileSync(join(tmp, 'bin', 'docker'), `#!/usr/bin/env node
 const args = process.argv.slice(2);
 if (args[0] === 'run') {
   require('node:fs').appendFileSync(${JSON.stringify(runs)}, JSON.stringify(args) + '\\n');
   const fake = JSON.parse(process.env.FAKE_PYTEST || '{}');
-  const lines = args.some((a) => a.includes('aker-base-')) ? fake.base : args.indexOf('pytest') < args.length - 1 ? fake.rerun : fake.head;
+  const base = args.some((a) => a.includes('aker-base-'));
+  const lines = args.at(-1) === 'golden' ? (base ? fake.goldenBase : fake.golden) || ['golden 3 passed']
+    : base ? fake.base : args.indexOf('pytest') < args.length - 1 ? fake.rerun : fake.head;
   console.log((lines || []).join('\\n'));
 } else console.log('sha256:image');
 `, { mode: 0o755 });
   const gate = (env = {}) => {
     rmSync(runs, { force: true });
-    const r = spawnSync(process.execPath, [GATE, 'pytest'], { cwd: repo, env: { ...withoutPath(), PATH: `${join(tmp, 'bin')}${delimiter}${process.env.PATH}`, HARNESS_GATE_CACHE: join(tmp, 'cache'), ...env }, encoding: 'utf8' });
-    return { status: r.status, out: r.stdout, err: r.stderr, runs: readFileSync(runs, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+    const r = spawnSync(process.execPath, [GATE, 'pytest'], { cwd: repo, env: { ...withoutPath(), PATH: `${join(tmp, 'bin')}${delimiter}${process.env.PATH}`, HARNESS_GATE_CACHE: join(tmp, 'cache'), NOI_GOLDEN_DIR: golden, ...env }, encoding: 'utf8' });
+    return { status: r.status, out: r.stdout, err: r.stderr, runs: existsSync(runs) ? readFileSync(runs, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [] };
   };
-  return { tmp, gate };
+  return { tmp, golden, gate };
 }
 // The shard numbers after the container script's "pytest" argument: none for a run of every shard.
 const shardArgs = (args) => args.slice(args.indexOf('pytest') + 1);
 
-test('golden tests get the NOI_GOLDEN_DIR folder read-only, or the gate says why they skip', (t) => {
-  const { tmp, gate: run } = akerRepo(t, 'aker-golden-');
-  const gate = (golden) => {
-    const r = run(golden ? { NOI_GOLDEN_DIR: golden } : {});
-    assert.equal(r.status, 0, r.out + r.err);
-    return r;
-  };
-  const golden = join(tmp, 'golden');
-  mkdirSync(golden);
-  const on = gate(golden);
-  assert.doesNotMatch(on.out, /Golden tests skip/);
-  assert.equal(on.runs.length, 2);
-  for (const args of on.runs) {
-    assert.ok(args.includes(`type=bind,source=${golden},target=/golden,readonly`), args.join(' '));
-    assert.ok(args.includes('NOI_GOLDEN_DIR=/golden'));
+const isGolden = (args) => args.at(-1) === 'golden';
+const mountsGolden = (args) => args.some((a) => a.includes('target=/golden') || a.startsWith('NOI_GOLDEN_DIR='));
+
+test('only the golden run gets the NOI_GOLDEN_DIR folder, read-only and with no network', (t) => {
+  const { golden, gate } = akerRepo(t, 'aker-golden-');
+  const r = gate();
+  assert.equal(r.status, 0, r.out + r.err);
+  assert.match(r.out, /^Golden tests: 3 passed, 0 skipped, 0 failing ids\.$/m);
+  assert.deepEqual(r.runs.map(isGolden), [true, false, true, false], 'the base and the head, each golden first');
+  for (const args of r.runs) {
+    assert.equal(mountsGolden(args), isGolden(args), args.join(' '));
+    assert.equal(args[args.indexOf('--network') + 1], 'none');
+    if (isGolden(args)) assert.ok(args.includes(`type=bind,source=${golden},target=/golden,readonly`), args.join(' '));
   }
-  const off = gate();
-  assert.match(off.out, /^Golden tests skip: NOI_GOLDEN_DIR is not set\.$/m);
-  assert.equal(off.runs.length, 2, 'the base result with golden tests is not the one without');
-  for (const args of off.runs) assert.ok(!args.some((a) => a.includes('target=/golden') || a.startsWith('NOI_GOLDEN_DIR=')), args.join(' '));
-  assert.match(gate(join(tmp, 'missing')).out, /^Golden tests skip: NOI_GOLDEN_DIR \(.+missing\) is not a folder\.$/m);
+});
+
+test('the gate fails when NOI_GOLDEN_DIR is not set, not a folder, or holds no file', (t) => {
+  const { tmp, gate } = akerRepo(t, 'aker-nogold-');
+  mkdirSync(join(tmp, 'empty', 'inner'), { recursive: true });
+  writeFileSync(join(tmp, 'file'), '');
+  // A `reg` with no value, so the value of this machine is not read.
+  writeFileSync(join(tmp, 'bin', 'reg'), '#!/usr/bin/env node\nprocess.exit(1);\n', { mode: 0o755 });
+  const cases = [['', 'is not set'], [join(tmp, 'missing'), 'is not a folder'], [join(tmp, 'file'), 'is not a folder'], [join(tmp, 'empty'), 'is a folder with no files']];
+  for (const [dir, problem] of cases) {
+    const r = gate({ NOI_GOLDEN_DIR: dir });
+    assert.equal(r.status, 1, r.out + r.err);
+    assert.match(r.err, new RegExp(`NOI_GOLDEN_DIR .*${problem}\\. Run: setx NOI_GOLDEN_DIR "%USERPROFILE%`));
+    assert.deepEqual(r.runs, []);
+  }
+});
+
+test('the gate reads NOI_GOLDEN_DIR from the Windows user variables when the process lacks it', { skip: process.platform !== 'win32' }, (t) => {
+  const { tmp, golden, gate } = akerRepo(t, 'aker-reg-');
+  const reply = '\r\nHKEY_CURRENT_USER\\Environment\r\n    NOI_GOLDEN_DIR    REG_EXPAND_SZ    %AKER_TEST_ROOT%\\golden\r\n\r\n';
+  writeFileSync(join(tmp, 'bin', 'reg'), `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(reply)});\n`);
+  const r = gate({ NOI_GOLDEN_DIR: '', AKER_TEST_ROOT: tmp });
+  assert.equal(r.status, 0, r.out + r.err);
+  assert.ok(r.runs[0].includes(`type=bind,source=${golden},target=/golden,readonly`), r.runs[0].join(' '));
+});
+
+test('a golden test that skips fails the gate, and so does a golden run that passes none', (t) => {
+  const { gate } = akerRepo(t, 'aker-goldskip-');
+  const fails = (lines) => {
+    const r = gate({ FAKE_PYTEST: JSON.stringify({ golden: lines, goldenBase: lines }) });
+    assert.equal(r.status, 1, r.out + r.err);
+    assert.match(r.err, /a golden test must not skip/);
+    assert.ok(r.runs.at(-1).at(-1) === 'golden', 'the other tests ran after the failed golden run');
+  };
+  fails(['golden 4 passed', 'golden 1 skipped']);
+  fails(['golden 5 skipped']);
+  fails(['FAILED tests/test_g.py::test_a - FileNotFoundError']);
+  fails([]);
+});
+
+test('a new golden failure fails the gate, and its message is not printed', (t) => {
+  const { gate } = akerRepo(t, 'aker-goldnew-');
+  const r = gate({ FAKE_PYTEST: JSON.stringify({ golden: ['FAILED tests/test_g.py::test_a - AssertionError: 1234.56', 'golden 2 passed'] }) });
+  assert.equal(r.status, 1, r.out + r.err);
+  assert.match(r.out, /^FAILED tests\/test_g\.py::test_a\nFailures: base 0, head 1, new 1, fixed 0\.$/m);
+  assert.doesNotMatch(r.out + r.err, /1234\.56/);
 });
 
 test('pytest runs again only the shards of new failures: one that comes back fails the gate, one that passes is a flake', (t) => {
@@ -184,19 +244,19 @@ test('pytest runs again only the shards of new failures: one that comes back fai
   const fake = (rerun) => ({ FAKE_PYTEST: JSON.stringify({ base: ['FAILED tests/test_c.py::test_old - x'], head, rerun }) });
   const broke = gate(fake(['FAILED tests/test_b.py::test_broke - x']));
   assert.equal(broke.status, 1, broke.out + broke.err);
-  assert.deepEqual(broke.runs.map(shardArgs), [[], [], ['1', '2']], 'the base, the head, then shards 1 and 2 again');
-  assert.match(broke.out, /^FAILED tests\/test_b\.py::test_broke\nFlaky, passed on the rerun: tests\/test_a\.py::test_flaky\nFailing test ids: base 1, head 3, new 1, fixed 0\.$/m);
+  assert.deepEqual(broke.runs.filter((a) => !isGolden(a)).map(shardArgs), [[], [], ['1', '2']], 'the base, the head, then shards 1 and 2 again');
+  assert.match(broke.out, /^FAILED tests\/test_b\.py::test_broke\nFlaky, passed on the rerun: tests\/test_a\.py::test_flaky\nFailures: base 1, head 3, new 1, fixed 0\.$/m);
   const flaky = gate(fake([]));
   assert.equal(flaky.status, 0, flaky.out + flaky.err);
-  assert.match(flaky.out, /Failing test ids: base 1, head 3, new 0, fixed 0\./);
+  assert.match(flaky.out, /Failures: base 1, head 3, new 0, fixed 0\./);
 });
 
 test('pytest runs nothing again when no new failure has a shard, and the failure counts', (t) => {
   const { gate } = akerRepo(t, 'aker-noshard-');
   const r = gate({ FAKE_PYTEST: JSON.stringify({ head: ['shard 1 tests/test_a.py', 'ERROR tests/test_c.py - collection failed'] }) });
   assert.equal(r.status, 1, r.out + r.err);
-  assert.equal(r.runs.length, 2, 'the base and the head, and no rerun of every shard');
-  assert.match(r.out, /^FAILED tests\/test_c\.py\nFailing test ids: base 0, head 1, new 1, fixed 0\.$/m);
+  assert.equal(r.runs.filter((a) => !isGolden(a)).length, 2, 'the base and the head, and no rerun of every shard');
+  assert.match(r.out, /^FAILED tests\/test_c\.py\nFailures: base 0, head 1, new 1, fixed 0\.$/m);
 });
 
 test('the leak scan step scans the shipped frontend build, and the security audit runs last', (t) => {
@@ -239,7 +299,7 @@ test('the last step of the gate the loop loads runs the harness security audit',
 
 test('the report shows at most 30 new ids, and the counts last', () => {
   const added = Array.from({ length: 34 }, (_, i) => `tests/test_a.py::test_${i}`);
-  const lines = report(new Set(), new Set(added), added).split('\n');
+  const lines = report(new Map(), new Map(added.map((id) => [id, 1])), added).split('\n');
   assert.equal(lines.filter((l) => l.startsWith('FAILED ')).length, 30);
-  assert.deepEqual(lines.slice(-2), ['... and 4 more', 'Failing test ids: base 0, head 34, new 34, fixed 0.']);
+  assert.deepEqual(lines.slice(-2), ['... and 4 more', 'Failures: base 0, head 34, new 34, fixed 0.']);
 });

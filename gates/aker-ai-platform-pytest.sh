@@ -1,19 +1,36 @@
 # The backend tests, in the container that aker-ai-platform.mjs starts.
 #   sh aker-ai-platform-pytest.sh          every shard
+#   sh aker-ai-platform-pytest.sh golden   the golden tests only: the files that read NOI_GOLDEN_DIR
 #   sh aker-ai-platform-pytest.sh 2 5      shards 2 and 5 again: the same files in the same order
 # The suite takes longer than the Stop hook allows as one process. Each shard is a plain
 # pytest over its own test files. (pytest-xdist cannot run this suite: some test ids hold a
 # timestamp.) The script works on a copy of the tree. It prints the shard of each test file,
-# then the FAILED and ERROR lines. REPO, WORK and LOGS move its folders for a test on the host.
+# then the FAILED and ERROR lines. No shard holds a golden file. The golden run prints no log
+# text: the golden files hold real accounting data. REPO, WORK and LOGS move its folders for a
+# test on the host.
 SHARDS=8
 PYTEST="python -m pytest -q -rfEs -p no:warnings -p no:cacheprovider --continue-on-collection-errors"
 repo=${REPO:-/repo}
 work=${WORK:-/w}
 logs=${LOGS:-/tmp/logs}
 mkdir -p "$work" "$logs" || exit 2
-tar -C "$repo" --exclude=node_modules --exclude='.next*' --exclude=./.git --exclude=./.env -cf - . | tar -C "$work" -xf - || exit 2
+part=.
+[ "$1" = golden ] && part=./backend
+tar -C "$repo" --exclude=node_modules --exclude='.next*' --exclude=./.git --exclude=./.env -cf - "$part" | tar -C "$work" -xf - || exit 2
 cd "$work/backend" || exit 2
-find tests -name 'test_*.py' | LC_ALL=C sort > "$logs/files"
+find tests -name 'test_*.py' | LC_ALL=C sort > "$logs/all"
+grep -l NOI_GOLDEN_DIR /dev/null $(cat "$logs/all") > "$logs/golden"
+grep -vxF -f "$logs/golden" "$logs/all" > "$logs/files"
+if [ "$1" = golden ]; then
+  [ -s "$logs/golden" ] || exit 0
+  $PYTEST $(cat "$logs/golden") > "$logs/golden.log" 2>&1
+  code=$?
+  grep -E '^(FAILED|ERROR) tests/' "$logs/golden.log"
+  tail -n 1 "$logs/golden.log" | grep -oE '[0-9]+ (passed|skipped)' | sed 's/^/golden /'
+  [ $code -gt 1 ] && exit 2
+  [ $code -eq 1 ] && ! grep -qE '^(FAILED|ERROR) tests/' "$logs/golden.log" && exit 2
+  exit 0
+fi
 awk -v n=$SHARDS '{ print "shard " NR % n " " $0 }' "$logs/files"
 shards="$*"
 [ -n "$shards" ] || shards=$(seq 0 $((SHARDS - 1)))
