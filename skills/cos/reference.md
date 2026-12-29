@@ -181,23 +181,28 @@ shape and commit, not who wrote it. Auto-merge still needs the signed marker
 ## PR steward
 
 Owner's words: "build it, keep asking me for merges unless they're private."
-`scheduled/pr-steward.md` is the prompt of the scheduled task `pr-steward` (every 2 hours, weekdays, as the owner chose).
+`scheduled/pr-steward.md` is the prompt of the scheduled task `pr-steward` (09:00 and 15:00 on weekdays, cron `0 9,15 * * 1-5`: at most twice a day, as the owner asked).
 Each run: `cos.mjs pr-sweep` plans every open PR of every project; the task
 reviews each new commit once (Sonnet for small safe diffs, Opus otherwise,
 plus the scope review), fixes failing checks, merge conflicts and review
-findings on the PR's own branch (3 tries, then `flag`, which it messages to the hub chat at once), and merges only an
-eligible PR. Review and try markers are the first line of PR comments by the
+findings on the PR's own branch (3 tries, then `flag`, which it messages to the hub chat at once). It handles draft
+PRs too. It never merges: for a PR that `pr-check` passes, it sends the hub one line, "ready to merge: <link>, <why>". Review and try markers are the first line of PR comments by the
 repo owner's login (`cos.mjs pr-marker review --record <file>` for a review, `pr-marker steward --commit <sha> --try <n>` for a try; review markers signed with a per-install
 key in `~/.claude/harness-steward.key`, which walls.mjs keeps casual commands away from; any session on this Mac can still run pr-marker); a
 review counts for its own commit, and with no key nothing auto-merges.
 `"steward": false` on a project turns the steward off. `pr-sweep` does not
-read its repos, and `pr-automerge` merges nothing there.
+read its repos.
 
 `"steward": { "authors": [...], "post": false }` turns the steward on with limits.
-`pr-sweep` plans only the listed authors' PRs, and `pr-automerge` merges nothing.
+`pr-sweep` plans only the listed authors' PRs.
 `walls.mjs` refuses merge, mark ready, a new reviewer, a force push, a branch delete,
 a PR close, a workflow or run change and a GitHub post in that project, for every session. `"post": true` lets comments and reviews through.
 The override is `HARNESS_OWNER_PR=1` inline on one command, after the owner says yes in that session.
+One post needs no override, by the owner's standing approval: a one-line reply on a review thread.
+Walls allow it for every session, when all of these hold:
+- the command is `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body='Reviewed by Ayaan: ...'`, alone on its line;
+- the repo is in the project's `repos`, and a login in its `steward.authors` opened the PR;
+- the body is one line of plain ASCII, at most 280 characters, with no quote or backslash.
 The steward writes draft replies and green or stuck notes to `<home>/steward-notes.md`,
 then sends the hub one message. The file stays if the hub is closed or the send fails.
 `pr-marker review --record` takes the commit, base, verdict, scope and reviewer
@@ -212,12 +217,10 @@ does not waive it.
 
 `pr-check` prints `tier` and `auto-merge`. A project may tighten auto-merge
 with `approval` in `projects.json` (`resolveApproval` in `H/pr-policy.mjs`
-reads it). The steward merges only through
-`cos.mjs pr-automerge <owner/repo#N>`, which re-checks and pins the merge to
-the reviewed head. A plain `gh pr merge` (the hub's, after the owner's yes)
-is stopped by walls only until pr-check passes, so the steward prompt
-forbids it.
-Every other merge is the hub's, after the owner's yes.
+reads it). The `auto-merge` line matters only to `cos.mjs pr-automerge
+<owner/repo#N>`, which the owner can run in their own terminal. Walls refuse it,
+and `HARNESS_AUTOMERGE=1 gh pr merge`, for every session. Every merge in a
+session is the hub's, after the owner's yes.
 
 ## PR body and pr-check
 

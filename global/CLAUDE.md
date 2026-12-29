@@ -97,8 +97,8 @@
   preview link and stop there. Workers never create Vercel projects;
   previews go only to the owner's, protected.
 - **Merges.** Owner: "build it, keep asking me for merges unless they're
-  private." A merge needs the owner's yes, except the PR steward's
-  auto-merge (cos skill, Merges).
+  private." A merge needs the owner's yes. The PR steward never merges
+  (cos skill, Merges).
 - **No reviewer without a yes.** No session adds Moe, or anyone, as a PR
   reviewer until the owner says yes in that session.
 - **GitHub: your own repo only.** `walls.mjs` allows pushes only to `origin`
