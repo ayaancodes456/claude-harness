@@ -275,7 +275,7 @@ function names(text, path) {
 // A Windows path with an 8.3 short name in it, as C:\Users\AYAAN~1\x.
 const SHORT_PATH = /[A-Za-z]:[\\/][^\s"']*~\d[^\s"']*/g;
 /** `text` with the long form of each 8.3 short path in it that exists. */
-const longNames = (text) => text?.replace(SHORT_PATH, (p) => { try { return realpathSync.native(p); } catch { return p; } });
+const longNames = (text) => text.replace(SHORT_PATH, (p) => { try { return realpathSync.native(p); } catch { return p; } });
 
 /**
  * The processes that work in the folder `path`, run a program from it, or name it on their command line, also by a path
