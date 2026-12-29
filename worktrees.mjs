@@ -1,6 +1,6 @@
 // Worktree state for `cos status`, `cos cleanup` and `cos worktrees`. Git reads only, except `removeWorktree`.
 import { existsSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { spawnSync } from './run.mjs';
 
 const DAY_MS = 86_400_000;
@@ -269,8 +269,9 @@ function names(text, path) {
 }
 
 /**
- * The processes that work in the folder `path`, run a program from it, or name it on their command line. This process
- * and the shells that started it name the paths it was given: on their command lines only a path below the folder counts.
+ * The processes that work in the folder `path`, run a program from it, or name it on their command line, also by a path
+ * relative to their working folder. This process and the shells that started it name the paths it was given: on their
+ * command lines only a path below the folder counts.
  */
 function usersOf(processes, path) {
   const byPid = new Map(processes.map((p) => [p.pid, p]));
@@ -280,7 +281,7 @@ function usersOf(processes, path) {
     own.add(p.pid);
     if (Date.parse(byPid.get(p.ppid)?.started) > Date.parse(p.started)) break;
   }
-  const named = (p) => (own.has(p.pid) ? plain(p.command ?? '').includes(`${plain(path)}/`) : names(p.command ?? '', path));
+  const named = (p) => (own.has(p.pid) ? plain(p.command ?? '').includes(`${plain(path)}/`) : names(p.command ?? '', path) || (p.cwd && names(p.command ?? '', relative(p.cwd, path))));
   return processes.filter((p) => [p.cwd, p.exe].some((f) => f && inside(f.replace(/[\\/]$/, ''), path)) || named(p));
 }
 

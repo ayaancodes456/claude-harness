@@ -87,6 +87,11 @@ describe('processes that use a worktree', () => {
     }
   });
 
+  test('a process that names the worktree by a path relative to its working folder holds it', () => {
+    assert.equal(stateWith(proc(31, { name: 'node.exe', command: 'node -e "setInterval(() => {})" merged-clean', cwd: `${tmp}${sep}` })).why, 'in use by node.exe pid 31');
+    assert.equal(stateWith(proc(32, { command: 'node x.mjs merged-clean', cwd: repo })).state, 'stale');
+  });
+
   test('a process that names another folder with the same start does not hold it', () => {
     const wt = join(tmp, 'merged-clean');
     assert.equal(stateWith(proc(25, { command: `code ${wt}-copy ${wt}.bak`, cwd: tmp })).state, 'stale');
