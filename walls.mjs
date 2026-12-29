@@ -4,7 +4,8 @@
 // are read like `sh -c`. On Windows a command name is read without case or a .exe ending (commandName).
 //   1. `git push` goes only to `origin` (a named remote, a URL, or the branch's default push remote).
 //   2. `gh pr ...` and `gh repo ...` name the repo (-R/--repo) and it is the owner/repo of the folder's origin.
-//   3. `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for large or risky
+//   3. `cos.mjs pr-automerge` and `HARNESS_AUTOMERGE=1 gh pr merge` are refused: the PR steward never merges.
+//      `gh pr merge` runs only when `cos.mjs pr-check` passes: checks green, a named reviewer (Opus for large or risky
 //      diffs), two Opus senior review records for a risky diff, Asked vs delivered with a scope pass, a Security audit
 //      line, and no open owner questions on a public base.
 //   4. `vercel` never creates a project (the owner does) and never goes to production without the owner's go-ahead
@@ -1036,6 +1037,36 @@ function checkPublicPush(args, env, cwd, deps, heads) {
   return null;
 }
 
+// ---- pr-automerge ----
+
+// `cos.mjs pr-automerge` merges with no yes from the owner, so no session runs it. The owner runs it in their own terminal.
+const AUTOMERGE_RULE = 'No session runs `cos.mjs pr-automerge`: the PR steward never merges. Tell the hub that the PR is ready. The owner can run it in their own terminal.';
+const AUTOMERGE_UNREAD = `The wall cannot tell which cos.mjs command this runs, so it may be pr-automerge. Write the command out. ${AUTOMERGE_RULE}`;
+const COS_SCRIPT = /cos\.mjs$/i;
+const NODE_BIN = /^(node|nodejs|bun|deno)$/i;
+// Commands that only name the file or the word.
+const NAMES_ONLY = new Set(['git', 'gh', 'echo', 'printf']);
+const unreadArg = (w) => UNREAD.test(w) || /%\w+%|!\w+!|^@/.test(w);
+
+/** @returns {string | null} why this command may run pr-automerge, or null. `texts` is what the command reads on stdin. */
+function checkPrAutomerge(words, xargs, line, texts) {
+  const [first, ...rest] = words.map(unescaped);
+  const name = commandName(first);
+  if (/^(start-process|saps|start|iex|invoke-expression)$/i.test(name) && /pr-automerge/.test(line)) return AUTOMERGE_UNREAD;
+  if (UNREAD.test(first) && /pr-automerge/.test(line)) return AUTOMERGE_UNREAD;
+  if (FILE_READERS.has(name) || NAMES_ONLY.has(name)) return null;
+  const all = [first, ...rest];
+  const at = all.findIndex((w) => COS_SCRIPT.test(w));
+  const sub = at < 0 ? undefined : all[at + 1];
+  if (sub === 'pr-automerge') return AUTOMERGE_RULE;
+  if (at >= 0 && (sub === undefined ? xargs : unreadArg(sub))) return AUTOMERGE_UNREAD;
+  if (!NODE_BIN.test(name)) return null;
+  const code = [...rest.filter((_, j) => /^(-e|-p|-pe|--eval|--print)$/.test(rest[j - 1] ?? '')), ...rest.filter((a) => /^--(eval|print)=/.test(a)), ...texts];
+  if (rest.includes('pr-automerge') || code.some((t) => /pr-automerge|runAutoMerge/.test(t))) return AUTOMERGE_RULE;
+  const script = rest.find((a) => !a.startsWith('-'));
+  return at < 0 && script !== undefined && unreadArg(script) && /cos\.mjs|pr-automerge/.test(line) ? AUTOMERGE_UNREAD : null;
+}
+
 // ---- steward limits ----
 
 const LIMIT_RULE = "Only the owner's yes in this session allows it: ask the owner in chat. The hub then runs it with HARNESS_OWNER_PR=1 on that one command.";
@@ -1400,40 +1431,15 @@ function checkMerge(rest, origin, url, deps, env = {}) {
   }
   if (!number) return '`gh pr merge` with no PR number: name the PR by number so its checks can be read first.';
   const ref = `${origin}#${number}`;
+  if (env.HARNESS_AUTOMERGE === '1') return `auto-merge of ${ref} blocked: the PR steward never merges. It tells the hub that the PR is ready, and the owner decides.`;
   const r = deps.prCheck(ref);
   const out = (r.out ?? '').split('\n');
-  if (env.HARNESS_AUTOMERGE === '1') return checkAutoMerge(rest, ref, r, out);
   if (r.code === 0 && /^pr-check \S+: PASS\b/.test(out[0] ?? '')) return null;
   // Only lines before the fenced PR text are check output; the PR body itself is untrusted.
   const fence = out.findIndex((l) => l.startsWith('--- BEGIN'));
   const failing = out.slice(1, fence < 0 ? undefined : fence).filter((l) => /^[\w-]+: FAIL\b/.test(l));
   const why = failing.length ? failing.join('; ') : r.error ? `pr-check did not finish (${r.error})` : out.join(' ').trim().slice(0, 300) || `pr-check exited ${r.code}`;
   return `\`gh pr merge\` blocked: ${ref} is not ready. pr-check says ${why}. Fix each FAIL line as it says, then run \`node ${join(HARNESS, 'cos.mjs')} pr-check ${ref}\` and merge once it shows PASS.`;
-}
-
-/**
- * The PR steward's own merge (`HARNESS_AUTOMERGE=1 gh pr merge N -R repo --squash --delete-branch --match-head-commit <sha>`).
- * Allowed only when pr-check says "auto-merge: pass - ELIGIBLE head=<sha>" (routine tier, private base, clean review of that
- * commit, every step passing) and the command is exactly that shape with the same sha. Anything else is denied.
- * A merge without HARNESS_AUTOMERGE is the hub's, after the owner's yes, and is checked as before.
- */
-function checkAutoMerge(rest, ref, r, out) {
-  const deny = (why) => `auto-merge of ${ref} blocked: ${why}. Only a routine PR into a private branch with a clean review of its latest commit may merge without the owner's yes; list this one for the owner instead.`;
-  const flags = [];
-  let match = null;
-  for (let j = 0; j < rest.length; j++) {
-    const a = rest[j];
-    if (/^#?\d+$/.test(a)) continue;
-    if (a === '--match-head-commit') match = rest[++j] ?? '';
-    else if (a.startsWith('--match-head-commit=')) match = a.slice(20);
-    else flags.push(a);
-  }
-  if (flags.length !== 2 || !flags.includes('--squash') || !flags.includes('--delete-branch')) return deny('the flags must be exactly --squash --delete-branch --match-head-commit <sha>');
-  const fence = out.findIndex((l) => l.startsWith('--- BEGIN'));
-  const head = out.slice(1, fence < 0 ? undefined : fence).map((l) => l.match(/^auto-merge: pass - ELIGIBLE head=([0-9a-f]{40})\b/)).find(Boolean);
-  if (r.code !== 0 || !head) return deny(r.error ? `pr-check did not finish (${r.error})` : 'pr-check does not show "auto-merge: pass - ELIGIBLE"');
-  if (match?.toLowerCase() !== head[1]) return deny('--match-head-commit must be the exact commit pr-check reviewed');
-  return null;
 }
 
 // ---- vercel ----
@@ -2191,7 +2197,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
   // The wall reads three levels of eval, sh -c, wrappers, scripts and git aliases. A deeper text is refused when it may
   // call gh, git or vercel: it names one in any case, also with quotes and backslashes dropped, or it builds a word from
   // a variable or a command.
-  if (depth > 3) return /\b(gh|git|vercel|vc)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
+  if (depth > 3) return /\b(gh|git|vercel|vc|pr-automerge)\b/i.test(command.replace(/['"\\]/g, '')) || /[$`]|%\w+%/.test(command) ? 'this command nests eval, sh -c, wrappers, scripts or git aliases more than three levels deep, so the wall cannot read it. Run the inner command directly.' : null;
   if (depth === 0) {
     scriptBudget = 60;
     vercelDeadline = Date.now() + 30_000;
@@ -2270,6 +2276,8 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     // Vercel lookups keep their own 30 s budget (vercelDeadline).
     if (/^(git|gh|vercel|vc)$/i.test(name) && (++lineToolCommands > MAX_TOOL_COMMANDS || (/^(git|gh)$/i.test(name) && Date.now() > lineDeadline))) return TOO_SLOW;
     const args = words.slice(1);
+    const automerge = checkPrAutomerge(words, unwrapped.xargs, lineText, stdin.map(stdinText).filter((t) => t !== undefined));
+    if (automerge) return automerge;
     if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
     if (!HARMLESS_BEFORE.has(name)) lineSawOther = true;

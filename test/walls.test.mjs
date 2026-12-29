@@ -2459,3 +2459,57 @@ describe('steward limits', () => {
     assert.match(decide(fromPowerShell('gh pr ready 7 -R org/app; git push --force origin task'), '/aker', deps()), LIMIT);
   });
 });
+
+describe('pr-automerge', () => {
+  const deps = { originUrl: () => 'https://github.com/acme/tool.git', mainCheckout: () => null, defaultBranch: () => 'main', branch: () => 'task', branchExists: () => false, config: () => null, configAll: () => [], registry: () => [], prCheck: () => ({ code: 0, out: '' }) };
+  const run = (cmd, shell) => decideRaw(shell === 'ps' ? fromPowerShell(cmd) : cmd, '/tool', deps);
+
+  test('every way to run it is refused', () => {
+    for (const [cmd, shell] of [
+      ['node cos.mjs pr-automerge acme/app#7'],
+      ['node cos.mjs pr-automerge acme/app#7 --dry-run'],
+      ['node ~/Projects/claude-harness/cos.mjs pr-automerge acme/app#7'],
+      ['node "C:/Users/a b/claude-harness/cos.mjs" pr-automerge acme/app#7'],
+      ['node --no-warnings cos.mjs pr-automerge acme/app#7'],
+      ['cd /h && node cos.mjs "pr-auto"merge acme/app#7'],
+      ["node cos.mjs $'pr-\\x61utomerge' acme/app#7"],
+      ['./cos.mjs pr-automerge acme/app#7'],
+      ['timeout 60 node cos.mjs pr-automerge acme/app#7'],
+      ['npx cos.mjs pr-automerge acme/app#7'],
+      ['node queue.mjs run node cos.mjs pr-automerge acme/app#7'],
+      ['sh -c "node cos.mjs pr-automerge acme/app#7"'],
+      ["echo 'node cos.mjs pr-automerge acme/app#7' | bash"],
+      ['node $SCRIPT pr-automerge acme/app#7'],
+      ['node c?s.mjs pr-automerge acme/app#7'],
+      ["node -e \"import('./pr-sweep.mjs').then((m) => m.runAutoMerge(['acme/app#7']))\""],
+      ["node <<'EOF'\nimport('./pr-sweep.mjs').then((m) => m.runAutoMerge(['acme/app#7']));\nEOF"],
+      ['& node C:\\h\\cos.mjs pr-automerge acme/app#7', 'ps'],
+      ["Start-Process node -ArgumentList 'cos.mjs','pr-automerge','acme/app#7'", 'ps'],
+      ['cmd //c "node cos.mjs pr-automerge acme/app#7"'],
+    ]) assert.match(run(cmd, shell) ?? `allowed: ${cmd}`, /pr-automerge/, cmd);
+  });
+
+  test('a cos.mjs command the wall cannot read is refused as "cannot tell"', () => {
+    for (const [cmd, shell] of [
+      ['node cos.mjs $CMD acme/app#7'],
+      ['node cos.mjs "$(cat cmd.txt)" acme/app#7'],
+      ['node cos.mjs pr-{automerge,sweep} acme/app#7'],
+      ['echo acme/app#7 | xargs node cos.mjs'],
+      ['node cos.mjs %CMD% acme/app#7'],
+      ['node cos.mjs @args', 'ps'],
+      ['s=cos.mjs; node $s $c'],
+      ['c="node cos.mjs pr-automerge"; $c acme/app#7'],
+    ]) assert.match(run(cmd, shell) ?? `allowed: ${cmd}`, /cannot tell/, cmd);
+  });
+
+  test('other cos.mjs commands and reading the code stay allowed', () => {
+    for (const cmd of [
+      'node cos.mjs pr-sweep --json',
+      'node cos.mjs pr-check acme/app#7',
+      'node cos.mjs status "$ARGS"',
+      'grep -n pr-automerge cos.mjs',
+      'git log -S pr-automerge -- cos.mjs',
+      'echo "cos.mjs pr-automerge is for the owner"',
+    ]) assert.equal(run(cmd), null, cmd);
+  });
+});
