@@ -1288,6 +1288,21 @@ describe('git push to a public branch', () => {
     sh(bare, 'remote', 'add', 'origin', 'git' + '@github.com:acme/live.git');
   });
 
+  test('a line of more than 20 git, gh or vercel commands is too long to check, nested texts and scripts included', () => {
+    const many = (n, c = 'git status') => Array(n).fill(c).join('; ');
+    writeFileSync(join(tmp, 'many.sh'), many(11));
+    assert.equal(run(`${many(18)}; echo x; ls; gh --version; vercel --version`), null);
+    for (const cmd of [many(21), many(21, 'GH --version'), `${many(20)}; gh pr ready 2 -R acme/live`, `bash -c "${many(11)}"; ${many(10)}`, `bash ${join(tmp, 'many.sh')}; ${many(10)}`])
+      assert.match(run(cmd) ?? 'allowed', /too long to check/, cmd.slice(-60));
+  });
+
+  test('a line at the command cap is checked before the 45 s hook timeout', () => {
+    checkout('feature');
+    const start = Date.now();
+    assert.equal(run(Array(20).fill('git push -n').join('; ')), null);
+    assert.ok(Date.now() - start < 45_000, `${Date.now() - start} ms`);
+  });
+
   test('naming the public branch is refused', () => {
     checkout('feature');
     for (const cmd of [

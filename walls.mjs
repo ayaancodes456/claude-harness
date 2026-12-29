@@ -2160,6 +2160,11 @@ function assignsNameOf(word, command) {
   return options.some((o) => isVercelBin(o) || isGitBin(o));
 }
 
+// The most git, gh and vercel commands the wall reads for one line, scripts and nested texts included. A git push check
+// costs about five git calls (350 ms on Windows), and a hook killed at its 45 s timeout lets the line run.
+const MAX_TOOL_COMMANDS = 20;
+let lineToolCommands = 0;
+
 /**
  * @param {string} command the Bash command
  * @param {string} cwd the folder it runs in
@@ -2185,6 +2190,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
     lineBlind = null;
     lineConfig = null;
     lineGit = new Map();
+    lineToolCommands = 0;
   }
   lineTexts.push(command);
   // `export VERCEL_PROJECT_ID=...` earlier in the line (or in a script) points the CLI at another project. Quotes and
@@ -2240,6 +2246,7 @@ export function decide(command, cwd, deps = realDeps, depth = 0, inherited = {})
       if (/\s/.test(commandName(words[0]))) continue;
     }
     const name = commandName(words[0]);
+    if (/^(git|gh|vercel|vc)$/i.test(name) && ++lineToolCommands > MAX_TOOL_COMMANDS) return `this line is too long to check: it runs more than ${MAX_TOOL_COMMANDS} git, gh or vercel commands, scripts included, and a hook that runs out of time lets the line run. Split it into shorter lines.`;
     const args = words.slice(1);
     if (!scriptLevel) lineLate ??= checkSecretRead(name, words[0], args);
     deployPrior = lineSawOther;
