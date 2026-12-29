@@ -87,6 +87,11 @@ describe('processes that use a worktree', () => {
     }
   });
 
+  test('a process that names the worktree by a path relative to its working folder holds it', () => {
+    assert.equal(stateWith(proc(31, { name: 'node.exe', command: 'node -e "setInterval(() => {})" merged-clean', cwd: `${tmp}${sep}` })).why, 'in use by node.exe pid 31');
+    assert.equal(stateWith(proc(32, { command: 'node x.mjs merged-clean', cwd: repo })).state, 'stale');
+  });
+
   test('a process that names another folder with the same start does not hold it', () => {
     const wt = join(tmp, 'merged-clean');
     assert.equal(stateWith(proc(25, { command: `code ${wt}-copy ${wt}.bak`, cwd: tmp })).state, 'stale');
@@ -209,6 +214,24 @@ describe('removeWorktree', () => {
     assert.ok(existsSync(join(late, '.env.local')));
   });
 
+  test('a detached HEAD is stale only when a remote-tracking branch holds its commit', () => {
+    const path = join(tmp, 'detached');
+    git(repo, 'worktree', 'add', '--detach', path);
+    writeFileSync(join(path, 'work.md'), 'unpushed');
+    git(path, 'add', 'work.md');
+    git(path, 'commit', '-m', 'work on a detached HEAD');
+    // The commit is now only in this worktree's HEAD reflog.
+    git(path, 'checkout', '--detach', 'main');
+    const state = () => worktreeStates([{ id: 'p', checkouts: [repo] }], { now: Date.parse(LATER), processes: [] }).find((w) => w.path.endsWith(`${sep}detached`));
+    assert.deepEqual(state(), { ...state(), state: 'keep', why: 'detached HEAD on no remote-tracking branch' });
+    git(repo, 'update-ref', 'refs/remotes/origin/main', 'main');
+    try {
+      assert.deepEqual(state(), { ...state(), state: 'stale', why: 'detached HEAD is merged' });
+    } finally {
+      git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+    }
+  });
+
   test('names a worktree that git leaves on disk with no error as half removed', { skip: process.platform !== 'win32' && 'git for Windows only' }, () => {
     const left = join(tmp, 'left');
     git(repo, 'worktree', 'add', '-b', 'left', left);
@@ -264,13 +287,13 @@ describe('owner files', () => {
     own = join(tmp, 'own');
     git(tmp, 'init', '-b', 'main', own);
     mkdirSync(join(own, 'build'));
-    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
+    writeFileSync(join(own, '.gitignore'), 'build/\nnode_modules/\ndist/\n__pycache__/\n*.pyc\n.env*\nreports/\ndata/\n*.tsbuildinfo\nnext-env.d.ts\n');
     writeFileSync(join(own, 'build', 'keep.txt'), 'k');
     writeFileSync(join(own, 'a.txt'), 'a');
     writeFileSync(join(own, 'b.txt'), 'b');
     git(own, 'add', '-f', '.gitignore', 'build/keep.txt', 'a.txt', 'b.txt');
     git(own, 'commit', '-m', 'init');
-    // Ignored files of the main checkout. A worktree that holds the same bytes at the same path loses nothing.
+    // Ignored files of the main checkout. The same bytes in a worktree are still the owner's: the two paths may name one file.
     writeFileSync(join(own, '.env'), 'KEY=1');
     mkdirSync(join(own, 'reports', 'old'), { recursive: true });
     writeFileSync(join(own, 'reports', 'r.md'), 'r');
@@ -308,26 +331,47 @@ describe('owner files', () => {
   });
 
   test('a folder that git ignores as a whole and an install makes again is not', () => {
-    assert.equal(stateWith('modules', { 'node_modules/x/index.js': 'x' }).state, 'stale');
+    assert.equal(stateWith('modules', { 'node_modules/x/index.js': 'x', 'dist/app.js': 'x', 'tools/__pycache__/t.pyc': 'x' }).state, 'stale');
   });
 
-  test('an ignored file that the main checkout holds byte for byte is not the owner\'s', () => {
-    assert.equal(stateWith('same-env', { '.env': 'KEY=1' }).state, 'stale');
-    assert.equal(stateWith('same-reports', { 'reports/r.md': 'r', 'reports/old/o.md': 'o' }).state, 'stale');
-  });
-
-  test('an ignored file that differs from the main checkout, or that it lacks, is the owner\'s', () => {
-    const other = stateWith('other-env', { '.env': 'KEY=2' });
-    assert.equal(other.state, 'work');
-    assert.match(other.why, /1 ignored files git would delete \(\.env\)/);
+  test('an ignored file is the owner\'s, also when the main checkout holds the same bytes', () => {
+    const same = stateWith('same-env', { '.env': 'KEY=1' });
+    assert.equal(same.state, 'work');
+    assert.match(same.why, /1 ignored files git would delete \(\.env\)/);
+    assert.equal(stateWith('same-reports', { 'reports/r.md': 'r', 'reports/old/o.md': 'o' }).state, 'work');
     assert.equal(stateWith('new-env', { '.env.local': 'KEY=1' }).state, 'work');
-    const report = stateWith('new-report', { 'reports/r.md': 'r', 'reports/old/new.md': 'n' });
-    assert.equal(report.state, 'work');
-    assert.match(report.why, /reports\//);
+  });
+
+  test('a .git folder or file below the root is the owner\'s: git status never shows one', () => {
+    for (const [name, file] of [['nested-dir', 'build/.git/notes.md'], ['nested-file', 'build/.git'], ['nested-new', 'new/.git/notes.md']]) {
+      const w = stateWith(name, { [file]: 'only copy' });
+      assert.equal(w.state, 'work', name);
+      assert.match(w.why, new RegExp(`1 nested \\.git entries git would delete \\(${file.split('/')[0]}/\\.git\\)`), name);
+    }
+    // A clone in a rebuilt folder, as for a gh-pages deploy: git lists the folder whole.
+    const w = stateWith('nested-dist', { 'dist/index.html': 'built', 'dist/.git/notes.md': 'only copy' });
+    assert.equal(w.state, 'work');
+    assert.match(w.why, /1 ignored files git would delete \(dist\/\)/);
   });
 
   test('a file that a build writes again is not the owner\'s', () => {
-    assert.equal(stateWith('built', { 'tsconfig.tsbuildinfo': '{}', 'frontend/next-env.d.ts': '/// x', 'frontend/tsconfig.app.tsbuildinfo': '{}' }).state, 'stale');
+    assert.equal(stateWith('built', { 'tsconfig.tsbuildinfo': '{}', 'frontend/next-env.d.ts': '/// x', 'frontend/tsconfig.app.tsbuildinfo': '{}', 'tools/cache.pyc': 'x' }).state, 'stale');
+  });
+
+  test('a project checkout named by its 8.3 short path is held, and --remove keeps its ignored files', { skip: process.platform !== 'win32' && '8.3 short names are a Windows thing' }, (t) => {
+    const path = join(tmp, 'second-checkout');
+    git(own, 'worktree', 'add', '-b', 'second', path);
+    const short = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${path}').ShortPath`], { encoding: 'utf8' }).stdout.trim();
+    if (!short || short.toLowerCase() === path.toLowerCase()) return t.skip('this volume makes no 8.3 short names');
+    const shortRegistry = join(tmp, 'short.json');
+    writeFileSync(shortRegistry, JSON.stringify({ projects: [{ id: 's', name: 'S', what: 'x', checkouts: [short] }] }));
+    writeFileSync(join(path, '.env'), 'API_KEY=only-copy');
+    const r = cos(['worktrees', '--remove', path, '--now', LATER, '--processes', noProcesses], shortRegistry);
+    assert.match(r.stdout, /not removed: .*second-checkout \(1 ignored files git would delete \(\.env\)\)/);
+    assert.ok(existsSync(join(path, '.env')));
+    rmSync(join(path, '.env'));
+    const [w] = worktreeStates([{ id: 's', checkouts: [short] }], { now: Date.parse(LATER), processes: [] }).filter((x) => x.branch === 'second');
+    assert.equal(w.why, 'a project checkout');
   });
 
   test('a link or junction is the owner\'s, even where a copy or a rebuilt folder would not be', () => {

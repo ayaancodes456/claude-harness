@@ -260,6 +260,6 @@ describe('the remove command', () => {
     assert.equal(removeCommand, null);
     assert.deepEqual(noCommand.map((x) => x.path).sort(), [...folders].sort());
     assert.doesNotMatch(text, /--remove/);
-    assert.match(text, /plain: no command, the registry path holds a quote or a control character/);
+    assert.match(text, /plain: no command, the registry path or the path of cos\.mjs holds a quote or a control character/);
   });
 });

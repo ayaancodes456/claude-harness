@@ -179,7 +179,7 @@ function removeCommand(checkouts, registryFile) {
   const cos = quoted(join(SELF, 'cos.mjs'));
   const named = cos && registry !== null ? stale.filter(quoted) : [];
   const command = named.length ? `node ${cos} worktrees${registry ? ` --registry ${registry}` : ''} --remove ${named.map(quoted).join(' ')}` : null;
-  const why = (p) => `${quoted(p) === null ? 'the path' : cos === null ? 'the path of cos.mjs' : 'the registry path'} holds a quote or a control character`;
+  const why = (p) => `${quoted(p) === null ? 'the path' : 'the registry path or the path of cos.mjs'} holds a quote or a control character`;
   return { command, left: stale.filter((p) => !named.includes(p)).map((path) => ({ path, why: why(path) })) };
 }
 
