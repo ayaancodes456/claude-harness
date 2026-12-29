@@ -133,28 +133,32 @@ function hiddenChanges(cwd) {
 }
 
 /**
- * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null}}
+ * @returns {{path, branch, dirty: number, ahead: number|null, merged: boolean, ageDays: number, locked: boolean, missing: boolean, ignored: string[]|null, hidden: string[]|null, nested: string[]|null, refs: string[]|null}}
  * `ahead` counts commits the worktree's HEAD has that the base ref lacks. `ignored` lists the ignored files of the owner's,
- * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root. `unpushedHead` is
+ * `hidden` the changed files that git status hides, `nested` the .git folders and files below the root, `refs` the refs of
+ * this worktree only (refs/worktree, refs/bisect, refs/rewritten), which its removal deletes. `unpushedHead` is
  * true for a detached HEAD that no remote-tracking branch holds: it may be the only way back to commits made on it.
  */
 export function inspectWorktree(wt, baseRef, { now = Date.now() } = {}) {
   let ageDays = Infinity;
   let missing = false;
   try { ageDays = (now - statSync(wt.path).birthtimeMs) / DAY_MS; } catch { missing = true; }
-  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], unpushedHead: false };
+  const base = { path: wt.path, branch: wt.branch, locked: wt.locked, missing, ageDays, dirty: 0, ahead: null, merged: false, ignored: [], hidden: [], nested: [], refs: [], unpushedHead: false };
   if (missing) return base;
   const ahead = baseRef ? git(wt.path, 'rev-list', '--count', `${baseRef}..HEAD`) : { ok: false };
   const aheadN = ahead.ok ? Number(ahead.out) : null;
   const unpushedHead = !wt.branch && !git(wt.path, 'for-each-ref', '--count=1', '--contains', 'HEAD', '--format=x', 'refs/remotes/').out;
-  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
+  const ownRefs = git(wt.path, 'for-each-ref', '--format=%(refname)', 'refs/worktree/', 'refs/bisect/', 'refs/rewritten/');
+  const refs = ownRefs.ok ? ownRefs.out.split('\n').filter(Boolean) : null;
+  return { ...base, ...changes(wt.path), hidden: hiddenChanges(wt.path), refs, ahead: aheadN, merged: aheadN === 0 || (aheadN > 0 && addsNothing(wt.path, baseRef)), unpushedHead };
 }
 
 const named = (files) => files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '');
-const ownerFiles = ({ ignored, hidden, nested }) => [
+const ownerFiles = ({ ignored, hidden, nested, refs }) => [
   !ignored ? 'git could not list its ignored files' : ignored.length > 0 && `${ignored.length} ignored files git would delete (${named(ignored)})`,
   !hidden ? 'git could not compare its skip-worktree files' : hidden.length > 0 && `${hidden.length} changed files that git status hides (${named(hidden)})`,
   !nested ? `its folders could not all be searched for .git entries in ${WALK_MS / 1000} s` : nested.length > 0 && `${nested.length} nested .git entries git would delete (${named(nested)})`,
+  !refs ? 'git could not list its per-worktree refs' : refs.length > 0 && `${refs.length} per-worktree refs git would delete (${named(refs)})`,
 ];
 
 /**

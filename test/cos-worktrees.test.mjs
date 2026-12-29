@@ -232,6 +232,18 @@ describe('removeWorktree', () => {
     }
   });
 
+  test('a per-worktree ref is the owner\'s: it may hold the only way back to a commit', () => {
+    const path = join(tmp, 'own-ref');
+    git(repo, 'worktree', 'add', '-b', 'own-ref', path);
+    const state = () => worktreeStates([{ id: 'p', checkouts: [repo] }], { now: Date.parse(LATER), processes: [] }).find((w) => w.branch === 'own-ref');
+    assert.equal(state().state, 'stale');
+    for (const ref of ['refs/worktree/keep', 'refs/bisect/bad']) {
+      git(path, 'update-ref', ref, git(path, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'only here'));
+      assert.deepEqual(state(), { ...state(), state: 'work', why: `1 per-worktree refs git would delete (${ref})` });
+      git(path, 'update-ref', '-d', ref);
+    }
+  });
+
   test('names a worktree that git leaves on disk with no error as half removed', { skip: process.platform !== 'win32' && 'git for Windows only' }, () => {
     const left = join(tmp, 'left');
     git(repo, 'worktree', 'add', '-b', 'left', left);
