@@ -1,6 +1,5 @@
 // The steps of aker-ai-platform.json. They check the worktree they run in.
 //   node aker-ai-platform.mjs <pytest|lint|build>
-//   node aker-ai-platform.mjs baseline    only compute the base result (the gate "prepare")
 //
 // Aker main has failing tests. So pytest passes when no test id fails more often
 // in the worktree than in its base commit (merge-base of HEAD and origin/main).
@@ -97,7 +96,7 @@ function shardRun(tree, image, shards = []) {
   return { failed: failedIds(r.stdout), shards: shardsOf(r.stdout) };
 }
 
-function baseFailures(golden = goldenFolder()) {
+function baseFailures(golden) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const sha = git("merge-base", "HEAD", "origin/main");
   const dir = process.env.HARNESS_GATE_CACHE || join(homedir(), ".claude", "harness-gate", "aker-ai-platform");
@@ -164,10 +163,10 @@ function pnpm(script) {
   run("corepack", ["pnpm", script], { cwd, env });
 }
 
-const steps = { pytest, baseline: baseFailures, lint: () => pnpm("lint"), build: () => pnpm("build") };
+const steps = { pytest, lint: () => pnpm("lint"), build: () => pnpm("build") };
 const step = steps[process.argv[2]];
 if (!step) {
-  console.error("usage: aker-ai-platform.mjs <pytest|lint|build|baseline>");
+  console.error("usage: aker-ai-platform.mjs <pytest|lint|build>");
   process.exit(2);
 }
 step();

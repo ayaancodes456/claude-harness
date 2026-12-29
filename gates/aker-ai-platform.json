@@ -1,9 +1,9 @@
 {
-  "prepare": "node \"{harness}/gates/aker-ai-platform.mjs\" baseline",
   "steps": [
     {
       "name": "backend tests",
-      "run": "node \"{harness}/gates/aker-ai-platform.mjs\" pytest"
+      "run": "node \"{harness}/gates/aker-ai-platform.mjs\" pytest",
+      "full": true
     },
     {
       "name": "frontend lint",
@@ -19,7 +19,8 @@
     },
     {
       "name": "security audit",
-      "run": "node \"{harness}/gate/security-audit.mjs\""
+      "run": "node \"{harness}/gate/security-audit.mjs\"",
+      "full": true
     }
   ],
   "rules": [
