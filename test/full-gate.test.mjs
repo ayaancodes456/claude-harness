@@ -1,7 +1,7 @@
 // A gate step with "full": true runs only in `qa-gate.mjs full`, and a PR goes ready only after a full pass on its head.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -122,7 +122,7 @@ test('a dirty tree or a failing step records no pass, and a failed rerun removes
   writeFileSync(join(repo, 'new.txt'), 'not committed\n');
   const dirty = full();
   assert.equal(dirty.status, 1, dirty.stdout);
-  assert.match(dirty.stderr, /commit first[\s\S]*new\.txt/);
+  assert.match(dirty.stderr, /commit or move these files first[\s\S]*new\.txt/);
   assert.ok(!passed() && !existsSync(join(marks, 'fast')), 'nothing ran and nothing was recorded');
 
   git('add', '.');
@@ -143,7 +143,7 @@ test('a dirty tree or a failing step records no pass, and a failed rerun removes
 
 test('a PR opens as a draft', (t) => {
   const { repo, why } = project(t);
-  for (const flags of ['--title t --body x', '--fill', '-Bdev --fill', '--draft=false', '--title -d', '--body --draft', '--web'])
+  for (const flags of ['--title t --body x', '--fill', '-Bdev --fill', '--draft=false', '-d -d=false', '--draft -d=false', '--fill --help --help=false', '--title -d', '--body --draft', '--web'])
     assert.match(why(`gh pr create -R org/app ${flags}`) ?? 'allowed', /Add --draft/, flags);
   assert.match(why('gh pr new -R org/app --fill'), /Add --draft/);
   assert.match(why('gh pr create -R org/app --fill', {}, join(repo, 'sub')), /Add --draft/, 'from a folder inside the checkout');
@@ -164,6 +164,7 @@ test('gh pr ready is typed alone on its line, so no push can move the head after
     'gh pr ready 7 -R org/app "$(git push origin task)"',
     'sh -c "git push origin task; gh pr ready 7 -R org/app"',
   ]) assert.match(why(command) ?? 'allowed', /must be alone on its line/, command);
+  assert.match(why('gh pr ready 7 -R org/app --undo --undo=false', { hasFullPass: () => false }), /no full gate pass/);
   assert.match(why('gh pr ready -R org/app'), /name the PR by number/);
   assert.match(why('gh pr ready my-branch -R org/app'), /name the PR by number/);
   assert.match(why('cd "$X" && gh pr ready 7'), /cannot tell the folder or the repo/);
@@ -196,11 +197,46 @@ test('gh api graphql cannot mark a PR ready', (t) => {
   assert.equal(why("gh api graphql -f query='{ viewer { login } }'"), null);
 });
 
+test('one full gate in the registry refuses the ready mutation from every folder', (t) => {
+  const { tmp, why } = project(t);
+  const ready = "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }'";
+  const other = { registry: () => [{ id: 'aker-ai-platform', repos: ['org/held'], checkouts: [] }], originUrl: () => 'https://github.com/org/plain.git' };
+  assert.match(why(ready, other, tmp) ?? 'allowed', /use gh pr ready/);
+  assert.match(why(`a=mark; gh api graphql -f query="mutation { \${a}PullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }"`, other, tmp) ?? 'allowed', /use gh pr ready/);
+  assert.equal(why(ready, { ...other, registry: () => [{ id: 'no-gate', repos: ['org/plain'], checkouts: [] }] }, tmp), null);
+});
+
+test('the full run records no pass for a gate with no full step, or one that replaces the harness gate', (t) => {
+  const { tmp, repo, git, head, full } = project(t);
+  const commit = (gate) => {
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify(gate));
+    git('commit', '-qam', 'gate');
+  };
+  commit({ steps: [{ name: 'fast', run: 'true' }] });
+  const none = full();
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /no step with "full": true/);
+
+  // A copy of the harness whose registry holds a full gate for this checkout.
+  const harness = join(tmp, 'harness');
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  cpSync(join(root, 'gate'), join(harness, 'gate'), { recursive: true });
+  for (const file of ['run.mjs', 'ready.mjs']) copyFileSync(join(root, file), join(harness, file));
+  mkdirSync(join(harness, 'gates'));
+  writeFileSync(join(harness, 'projects.json'), JSON.stringify({ projects: [{ id: 'app', checkouts: [repo] }] }));
+  writeFileSync(join(harness, 'gates', 'app.json'), JSON.stringify({ steps: [{ name: 'held', run: 'true', full: true }] }));
+  commit({ steps: [{ name: 'weak', run: 'true', full: true }] });
+  const weak = spawnSync(process.execPath, [join(harness, 'gate', 'qa-gate.mjs'), 'full'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(weak.status, 1);
+  assert.match(weak.stderr, /replaces the harness gate/);
+  assert.ok(!existsSync(join(records, head())));
+});
+
 test('pr-check fails a gated PR until the full run passes on its head', (t) => {
   const { tmp, head, full } = project(t);
   const registry = join(tmp, 'projects.json');
-  const check = (id) => {
-    writeFileSync(registry, JSON.stringify({ projects: [{ id, name: 'App', checkouts: [], repos: ['org/app'] }] }));
+  const check = (id, checkouts = []) => {
+    writeFileSync(registry, JSON.stringify({ projects: [{ id, name: 'App', checkouts, repos: ['org/app'] }] }));
     let text = '';
     runPrCheck(['org/app#7', '--registry', registry], { fetchPr: () => ({ headRefOid: head(), body: '', files: [] }), out: (s) => { text += s; }, err: (s) => { text += s; } });
     return text;
@@ -210,4 +246,8 @@ test('pr-check fails a gated PR until the full run passes on its head', (t) => {
   assert.equal(JSON.parse(readFileSync(join(records, head()), 'utf8')).steps.join(), 'fast,slow');
   assert.match(check('aker-ai-platform'), /^full-gate: pass - /m);
   assert.doesNotMatch(check('no-gate'), /full-gate/);
+
+  // The project keeps its gate in its own checkout.
+  rmSync(join(records, head()));
+  assert.match(check('no-gate', [join(tmp, 'repo')]), /^full-gate: FAIL - /m);
 });
