@@ -350,7 +350,7 @@ if (!failed) {
   rmSync(markerFile, { force: true });
   const later = (config.steps || []).filter((s) => s.full).map((s) => s.name);
   const laterNote = later.length ? `\nNot run in this early try: ${later.join(", ")}. Open the PR as a DRAFT (gh pr create --draft). Before the PR goes ready, commit, then run \`${FULL_RUN}\` in the background in ${dir}.` : "";
-  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}${laterNote}\nFinish as the until-ready skill says (on a task branch: commit, push the branch, open a PR), then write the report with these QA lines. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
+  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}${laterNote}\nFinish as the until-ready skill says (on a task branch: commit, push the branch, open ${later.length ? "a draft PR" : "a PR"}), then write the report with these QA lines. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
 }
 const sig = signature(failed.name, failed.out);
 const repeated = state.lastSignature === sig;

@@ -37,8 +37,8 @@
 //      in chat. `"post": true` there lets comments and reviews through. One post needs no flag: a one-line
 //      "Reviewed by Ayaan:" reply on a review thread of a PR that a listed author opened, typed alone on its line.
 //   11. In a project whose gate has a step with "full": true, `gh pr create` needs --draft, and `gh pr ready` needs a
-//      full gate pass (`gate/qa-gate.mjs full`) of the PR's head commit, typed alone on its line. No override. In every
-//      project, `gh api graphql` with markPullRequestReadyForReview is refused.
+//      full gate pass (`gate/qa-gate.mjs full`) of the PR's head commit, typed alone on its line. No override. There,
+//      `gh api graphql` with markPullRequestReadyForReview is refused too.
 // Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
 // (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
@@ -1396,7 +1396,7 @@ function checkGh(all, env, cwd, deps, command) {
   const at = rest.indexOf('api');
   const apiArgs = at > 0 && ghReadings(rest).some((r) => r[0] === 'api') ? ['api', ...rest.slice(0, at), ...rest.slice(at + 1)] : rest;
   const api = parseGhApi(apiArgs);
-  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, flagged, env, cwd, deps, command) ?? ghApiLimited(api, flagged, env, cwd, deps, command) ?? ghApiReady(api, cwd, command));
+  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, flagged, env, cwd, deps, command) ?? ghApiLimited(api, flagged, env, cwd, deps, command) ?? ghApiReady(api, cwd, command, deps));
   if (refused) return refused;
   for (const args of ghReadings(rest)) {
     const reason = checkGhCommand(args, flagged, env, cwd, deps);
@@ -1791,10 +1791,15 @@ function ghApiMerge(api, cwd, command) {
 }
 
 /** @returns {string | null} a reason to block this `gh api` call as a mark-ready that skips the full gate */
-function ghApiReady(api, cwd, command) {
+function ghApiReady(api, cwd, command, deps) {
   if (!api.endpoint || !isGraphql(api.endpoint)) return null;
   const texts = graphqlTexts(api, cwd, command);
-  return typeof texts !== 'string' && texts.some((t) => GRAPHQL_READY.test(t)) ? '`gh api graphql` with markPullRequestReadyForReview skips the full gate check: use gh pr ready.' : null;
+  if (typeof texts === 'string' || !texts.some((t) => GRAPHQL_READY.test(t))) return null;
+  // An unknown folder or an unreadable gate refuses: the mutation names a node id, not a repo.
+  try {
+    if (cwd !== null && !needsFullPass(deps.registry(), repoOf(deps.originUrl(cwd)), cwd)) return null;
+  } catch {}
+  return '`gh api graphql` with markPullRequestReadyForReview skips the full gate check: use gh pr ready.';
 }
 
 // REST endpoints that write a branch: a merge into `base`, a ref create/move/delete, a file commit to `branch`.
