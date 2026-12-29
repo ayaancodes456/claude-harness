@@ -246,6 +246,8 @@ async function fullRun() {
   let failed = null;
   // No queue timeout: this runs in the background, so it waits for its slot.
   await withSlot(async () => {
+    // The wait can be long. Run nothing on a head or a tree that changed meanwhile.
+    if (uncommitted() || git(dir, "rev-parse", "HEAD") !== head) return;
     for (const [name, run] of steps) {
       const r = await run();
       if (!r.ok) { failed = { name, out: r.out }; break; }

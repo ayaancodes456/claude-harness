@@ -143,11 +143,11 @@ test('a dirty tree or a failing step records no pass, and a failed rerun removes
 
 test('a PR opens as a draft', (t) => {
   const { repo, why } = project(t);
-  for (const flags of ['--title t --body x', '--fill', '-Bdev --fill', '--draft=false', '-d -d=false', '--draft -d=false', '--fill --help --help=false', '--title -d', '--body --draft', '--web'])
-    assert.match(why(`gh pr create -R org/app ${flags}`) ?? 'allowed', /Add --draft/, flags);
-  assert.match(why('gh pr new -R org/app --fill'), /Add --draft/);
-  assert.match(why('gh pr create -R org/app --fill', {}, join(repo, 'sub')), /Add --draft/, 'from a folder inside the checkout');
-  for (const flags of ['--draft --fill', '--draft=true --fill', '-d --fill', '-fd', '--help'])
+  for (const flags of ['--title t --body x', '--fill', '-Bdev --fill', '--draft=false', '-d -d=false', '--draft -d=false', '--help --help=false --fill', '--draft --fill $X', '--draft --fill --draft{=false,}', '--title -d', '--body --draft', '--web'])
+    assert.match(why(`gh pr create -R org/app ${flags}`) ?? 'allowed', /needs --draft/, flags);
+  assert.match(why('gh pr new -R org/app --fill'), /needs --draft/);
+  assert.match(why('gh pr create -R org/app --fill', {}, join(repo, 'sub')), /needs --draft/, 'from a folder inside the checkout');
+  for (const flags of ['--draft --fill', '--draft=true --fill', '-d --fill', '-fd', '--help', '--draft -B "$BASE" --head="$HEAD"'])
     assert.equal(why(`gh pr create -R org/app ${flags}`), null, flags);
 });
 
@@ -165,6 +165,8 @@ test('gh pr ready is typed alone on its line, so no push can move the head after
     'sh -c "git push origin task; gh pr ready 7 -R org/app"',
   ]) assert.match(why(command) ?? 'allowed', /must be alone on its line/, command);
   assert.match(why('gh pr ready 7 -R org/app --undo --undo=false', { hasFullPass: () => false }), /no full gate pass/);
+  assert.match(why('gh pr ready 7 -R org/app --undo $X', { hasFullPass: () => false }) ?? 'allowed', /must be alone on its line/);
+  assert.match(why('gh pr ready --help --help=false 7 -R org/app', { hasFullPass: () => false }) ?? 'allowed', /no full gate pass/);
   assert.match(why('gh pr ready -R org/app'), /name the PR by number/);
   assert.match(why('gh pr ready my-branch -R org/app'), /name the PR by number/);
   assert.match(why('cd "$X" && gh pr ready 7'), /cannot tell the folder or the repo/);
@@ -182,7 +184,7 @@ test('the registry gates a listed repo by its harness gate, and a file the wall 
   const { repo, why } = project(t);
   rmSync(join(repo, '.claude', 'gate.json'));
   const listed = (repos) => ({ registry: () => [{ id: 'aker-ai-platform', repos, checkouts: [] }] });
-  assert.match(why('gh pr create -R org/app --fill', listed(['Org/App'])), /Add --draft/);
+  assert.match(why('gh pr create -R org/app --fill', listed(['Org/App'])), /needs --draft/);
   assert.equal(why('gh pr create -R org/app --fill', listed(['org/other'])), null);
   assert.equal(why('gh pr ready 7 -R org/app', listed(['org/other'])), null);
   const broken = { registry: () => { throw new Error('projects.json: bad JSON'); } };

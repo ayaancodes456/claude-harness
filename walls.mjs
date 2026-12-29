@@ -1471,11 +1471,16 @@ const DRAFT_OFF = /^(--draft|-[defw]*d)=(?!true$)/;
 // `gh pr ready` alone on its line: a `git push` before it on the same line would move the head after the wall read it.
 const READY_LINE = /^(cd[ \t]+("[^"$`]*"|'[^']*'|[^\s;&|<>$`"'()]+)[ \t]*(&&|;)[ \t]*)?(HARNESS_OWNER_PR=1[ \t]+)?gh[ \t]+pr[ \t]+ready([ \t]+("[^"$`\\]*"|'[^']*'|[^\s;&|<>$`"'()]+))*([ \t]+2>&1)?$/;
 
+// The `gh pr create` and `gh pr ready` options whose value a variable may fill.
+const PR_VALUE = new Set(['-R', '--repo', '-B', '--base', '-H', '--head', '-a', '--assignee', '-l', '--label', '-r', '--reviewer', '-m', '--milestone', '-p', '--project', '-T', '--template']);
+// Elsewhere, a variable or a brace can stand for `--draft=false` or `--undo=false`.
+const hidesFlag = (picks) => picks.some((a, j) => UNREAD.test(a) && !PR_VALUE.has(a.split('=')[0]) && !PR_VALUE.has(picks[j - 1]));
+
 /** True when this reading of a gh command puts a PR up for review: `pr ready`, or `pr create` with no draft flag. */
 function goesToReview(group, sub, picks) {
   if (group !== 'pr') return false;
-  if (sub === 'ready') return !picks.includes('--undo') || picks.some((a) => a.startsWith('--undo='));
-  return (sub === 'create' || sub === 'new') && (!picks.some((a) => DRAFT_FLAG.test(a)) || picks.some((a) => DRAFT_OFF.test(a)));
+  if (sub === 'ready') return !picks.includes('--undo') || picks.some((a) => a.startsWith('--undo=')) || hidesFlag(picks);
+  return (sub === 'create' || sub === 'new') && (!picks.some((a) => DRAFT_FLAG.test(a)) || picks.some((a) => DRAFT_OFF.test(a)) || hidesFlag(picks));
 }
 
 /** @returns {string | null} why a project with full gate steps may not put this PR up for review */
@@ -1486,7 +1491,7 @@ function checkFullGate(sub, rest, origin, url, cwd, deps) {
     return `\`gh pr ${sub}\`: the wall cannot tell whether this project needs a full gate pass, because projects.json or a gate file cannot be read (${String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 200)}). Fix that file.`;
   }
   const run = `commit, then run \`${FULL_RUN}\` in the PR's checkout`;
-  if (sub !== 'ready') return `\`gh pr ${sub}\` without --draft is refused: this project's gate has full steps. Add --draft. Before the PR goes ready, ${run}.`;
+  if (sub !== 'ready') return `\`gh pr ${sub}\` is refused: this project's gate has full steps, so it needs --draft, with no variable that could turn it off. Before the PR goes ready, ${run}.`;
   if (!READY_LINE.test(lineTyped.trim())) return `\`gh pr ready\` must be alone on its line, so no push can move the head first. Run only \`gh pr ready <number> -R ${origin}\` (in Bash, \`cd <folder> &&\` may come first).`;
   const ref = rest.find((a) => !a.startsWith('-'));
   const number = ref?.match(/^#?(\d+)$/)?.[1] ?? url?.[2];
