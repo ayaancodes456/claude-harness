@@ -89,7 +89,7 @@ test('until-ready lists the fast checks, and an early stop runs them, skips the 
   const stop = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ session_id: 'early', cwd: repo, transcript_path: transcript }), encoding: 'utf8' });
   const { reason } = JSON.parse(stop.stdout);
   assert.match(reason, /^Gate passed \(fast, pstack evidence\)/);
-  assert.match(reason, /Not run in this early try: slow\. Open the PR as a DRAFT/);
+  assert.match(reason, /Not run in this early try: slow\.[\s\S]*ask the owner before any draft PR/);
   assert.match(reason, FULL_COMMAND);
   assert.ok(existsSync(join(marks, 'fast')), 'the fast step ran');
   assert.ok(!existsSync(join(marks, 'slow')), 'the full step did not run');

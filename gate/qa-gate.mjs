@@ -228,6 +228,11 @@ async function qa() {
   }
 }
 
+// The security audit fails only at its fail level. A confirmed medium passes, so the gate's messages name each one.
+const mediums = new Set();
+const noteMediums = (out) => { for (const [, finding] of out.matchAll(/^medium confirmed ([^\r\n]+)/gm)) mediums.add(finding); };
+const mediumNote = () => (mediums.size ? `\nMedium security findings (they do not fail the gate). List each one under "## Medium security findings" in the PR body:\n${[...mediums].map((m) => `- ${m}`).join("\n")}` : "");
+
 const steps = (config.steps || []).filter((s) => FULL || !s.full).map((s) => [s.name, () => sh(s.run)]);
 if (config.qa) steps.push([`QA (${config.qa})`, qa]);
 if (FULL) await fullRun();
@@ -252,17 +257,18 @@ async function fullRun() {
     if (uncommitted() || git(dir, "rev-parse", "HEAD") !== head) { moved = true; return; }
     for (const [name, run] of steps) {
       const r = await run();
+      noteMediums(r.out);
       if (!r.ok) { failed = { name, out: r.out }; break; }
     }
   }, { name: `gate full ${dir}`, dir });
   if (moved) refuse("HEAD or the tree changed during the queue wait, so nothing was run. Run it again.");
-  if (failed) refuse(`"${failed.name}" failed in ${dir}. Fix it, commit, review the new commit, then run this again.\n\n${tail(failed.out)}`);
+  if (failed) refuse(`"${failed.name}" failed in ${dir}. Fix it, commit, review the new commit, then run this again.\n\n${tail(failed.out)}${mediumNote()}`);
   const after = uncommitted();
   if (after || git(dir, "rev-parse", "HEAD") !== head) refuse(`HEAD or the tree changed during the run.\n${after}`);
   const names = steps.map(([n]) => n);
   mkdirSync(dirname(fullPassFile(head)), { recursive: true });
   writeFileSync(fullPassFile(head), JSON.stringify({ dir, at: new Date().toISOString(), steps: names }, null, 2));
-  console.log(`Gate, full run passed on commit ${head}\n${names.map((n) => `pass: ${n}`).join("\n")}`);
+  console.log(`Gate, full run passed on commit ${head}\n${names.map((n) => `pass: ${n}`).join("\n")}${mediumNote()}`);
   process.exit(0);
 }
 
@@ -334,6 +340,7 @@ try {
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
     for (const [name, run] of steps) {
       const r = await run();
+      noteMediums(r.out);
       if (!r.ok) { failed = { name, out: r.out }; break; }
       summary = tail(r.out, 8);
     }
@@ -354,8 +361,8 @@ if (!failed) {
   rmSync(deadFile, { force: true });
   rmSync(markerFile, { force: true });
   const later = (config.steps || []).filter((s) => s.full).map((s) => s.name);
-  const laterNote = later.length ? `\nNot run in this early try: ${later.join(", ")}. Open the PR as a DRAFT (gh pr create --draft). Before the PR goes ready, commit, then run \`${FULL_RUN}\` in the background in ${dir}.` : "";
-  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}${laterNote}\nFinish as the until-ready skill says (on a task branch: commit, push the branch, open ${later.length ? "a draft PR" : "a PR"}), then write the report with these QA lines. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
+  const laterNote = later.length ? `\nNot run in this early try: ${later.join(", ")}. Before the PR goes ready, commit, then run \`${FULL_RUN}\` in the background in ${dir}.` : "";
+  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}${laterNote}${mediumNote()}\nFinish as the until-ready skill says (on a task branch: commit, push the branch). Do not open a PR yet: report to the hub (with no hub, to the owner) with these QA lines, and ask the owner before any draft PR. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
 }
 const sig = signature(failed.name, failed.out);
 const repeated = state.lastSignature === sig;
@@ -368,8 +375,8 @@ const giveUp = (why) => {
   state.done = true;
   rmSync(deadFile, { force: true });
   rmSync(markerFile, { force: true });
-  block(`Gate: "${failed.name}" ${why} Stop and report to the owner: the goal, what is blocking you, what you tried, and this output. Push the branch and open a draft PR (--draft) so the work isn't lost.${deadBlock}\n\n${tail(failed.out)}`);
+  block(`Gate: "${failed.name}" ${why} Stop and report to the hub (with no hub, to the owner): the goal, what is blocking you, what you tried, and this output. Commit and push the branch so the work isn't lost. Ask the owner before any draft PR.${deadBlock}\n\n${tail(failed.out)}${mediumNote()}`);
 };
 if (state.attempts >= max) giveUp(`still fails after ${max} tries.`);
 if (repeated) giveUp(`failed the same way twice in a row (${sig}), so more tries won't help.`);
-block(`Gate, try ${state.attempts} of ${max}: "${failed.name}" failed in ${dir}. ${clock}Stops at ${max} tries or the same failure twice. ${goal}\nFix the cause, never the check, then end your turn again and the gate reruns.\nBefore you end your turn, append one line to ${deadFile} saying what you tried and what came of it, so later tries don't repeat it.${deadBlock}\n\n${tail(failed.out)}`);
+block(`Gate, try ${state.attempts} of ${max}: "${failed.name}" failed in ${dir}. ${clock}Stops at ${max} tries or the same failure twice. ${goal}\nFix the cause, never the check, then end your turn again and the gate reruns.\nBefore you end your turn, append one line to ${deadFile} saying what you tried and what came of it, so later tries don't repeat it.${deadBlock}\n\n${tail(failed.out)}${mediumNote()}`);
