@@ -1,6 +1,6 @@
 ---
 name: until-ready
-description: Work on a change without stopping until it passes the project's checks (its .claude/gate.json), in its own worktree, ending in a PR. Turns on a Stop hook that sends Claude back to work on every failure, up to 5 tries. Use for /until-ready, "keep going until it works", "loop till it's ready", "don't stop until QA passes". In a project with no gate yet, it drafts one first.
+description: Work on a change without stopping until it passes the project's checks (its .claude/gate.json), in its own worktree, ending in a branch that is ready for a draft PR. Turns on a Stop hook that sends Claude back to work on every failure, up to 5 tries. Use for /until-ready, "keep going until it works", "loop till it's ready", "don't stop until QA passes". In a project with no gate yet, it drafts one first.
 ---
 
 # Keep going until it's ready
@@ -41,6 +41,8 @@ It prints the checks you must pass and the project's rules. Follow those
 rules for the whole task. If it says the project has no gate, do "No gate
 yet" first.
 If the gate has a `prepare` command, `on` starts it in the background.
+A step with `"full": true` is slow. The early tries run the fast checks only,
+and `on` names the steps they skip. See "Full steps" below.
 
 ## 3. Work
 
@@ -107,8 +109,20 @@ The Stop hook runs the project's checks. It can take a few minutes.
   `~/Projects/claude-harness/templates/pr-body.md`. Other people read the top
   part: why, what changed, decisions you made, the QA lines the hook gave you,
   screenshots. Keep every agent check inside its collapsed `<details>` block.
-  Then run `gh pr create --base <base> --title "<title>" --body-file <file>`.
-- **Before you report**, run `node ~/Projects/claude-harness/cos.mjs pr-check
+- **Ask before the PR:** do not open it yet. Report the branch, the QA lines
+  and the body file to the hub (with no hub, to the owner). Ask the owner
+  before any draft PR. On the owner's yes, run
+  `gh pr create --draft --base <base> --title "<title>" --body-file <file>`.
+- **Medium security findings:** they do not fail the gate, and its message
+  names each one. List every one under "## Medium security findings" in the PR
+  body.
+- **Full steps:** in a project with full steps, run them before the PR goes ready.
+  After the last commit and review, run the full run in the background, in the
+  worktree: `node ~/Projects/claude-harness/gate/qa-gate.mjs full`. Put its
+  pass lines and commit sha in the PR body. `gh pr ready` and `pr-check` fail
+  until the head commit has a full pass. If the run fails, fix it, commit,
+  review again and run it again.
+- **After the PR is open**, run `node ~/Projects/claude-harness/cos.mjs pr-check
   <n> -R <origin owner/repo>`. Fix every FAIL that you can, then run it again.
   Report with the PR link, the open questions first, and each FAIL that is left.
 
@@ -135,7 +149,8 @@ project, so the owner approves it once:
 1. Read `package.json` scripts, CLAUDE.md and any test or QA scripts.
 2. Draft the file:
    - `steps`: the project's own checks in order, cheapest first (tests,
-     lint, typecheck, build). Use only commands that exist.
+     lint, typecheck, build). Use only commands that exist. Add `"full": true`
+     to a step that is too slow for every stop.
    - `serve` and `qa` (optional): for a web app with a page-check script,
      a command that serves the build on `{port}` and one that checks `{url}`.
    - `local`: untracked files a worktree needs (`.env.local`, data folders).

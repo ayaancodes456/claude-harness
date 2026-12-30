@@ -67,7 +67,15 @@ describe('gate loop convergence', () => {
     const second = stop(sid);
     assert.match(second, GIVE_UP);
     assert.match(second, /same way twice/);
-    assert.match(second, /draft PR/);
+    assert.match(second, /Ask the owner before any draft PR/);
+  });
+
+  test('a confirmed medium finding is named in the message of a failed stop', () => {
+    const sid = session();
+    output('medium confirmed api/keys.js:7 Route returns emails\n  fix: x\nlow confirmed a.js:1 Small\nnot ok 1 - login works\n');
+    const reason = stop(sid);
+    assert.match(reason, /## Medium security findings" in the PR body:\n- api\/keys\.js:7 Route returns emails(\n|$)/);
+    assert.doesNotMatch(reason.split('## Medium security findings')[1], /Small/);
   });
 
   test('a retry shows the clock and the stop rule', () => {

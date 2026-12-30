@@ -1189,7 +1189,7 @@ describe('gh api writes to a public branch', () => {
   let live;
   const projects = [{ id: 'live', name: 'Live', checkouts: [], repos: ['acme/live'], public: { branches: ['main'] } }];
   const run = (cmd, cwd = live) => decide(cmd, cwd, { ...realDeps, registry: () => projects });
-  const refused = (cmd) => assert.match(run(cmd) ?? '', /open a PR.*HARNESS_OWNER_PUSH=1/, `expected "${cmd}" to be blocked`);
+  const refused = (cmd) => assert.match(run(cmd) ?? '', /ask the owner before any draft PR.*HARNESS_OWNER_PUSH=1/, `expected "${cmd}" to be blocked`);
   const runs = (cmd) => assert.equal(run(cmd), null, `expected "${cmd}" to run`);
   const commit = (repo, branch) => `-f query='mutation { createCommitOnBranch(input: {branch: {repositoryNameWithOwner: "${repo}", branchName: ${branch}}, message: {headline: "x"}, expectedHeadOid: "abc"}) { commit { oid } } }'`;
   before(() => {
@@ -1274,7 +1274,7 @@ describe('git push to a public branch', () => {
   let bare;
   const project = (extra) => ({ id: 'live', name: 'Live', checkouts: [live], repos: [], public: { branches: ['main'] }, ...extra });
   const run = (cmd, { cwd = live, projects = [project()] } = {}) => decide(cmd, cwd, { ...realDeps, registry: () => projects });
-  const refused = (cmd, opts) => assert.match(run(cmd, opts) ?? '', /open a PR.*HARNESS_OWNER_PUSH=1/, `expected "${cmd}" to be blocked`);
+  const refused = (cmd, opts) => assert.match(run(cmd, opts) ?? '', /ask the owner before any draft PR.*HARNESS_OWNER_PUSH=1/, `expected "${cmd}" to be blocked`);
   const runs = (cmd, opts) => assert.equal(run(cmd, opts), null, `expected "${cmd}" to run`);
   const checkout = (b) => sh(live, 'symbolic-ref', 'HEAD', `refs/heads/${b}`);
   before(() => {

@@ -12,6 +12,9 @@
 // A step can be the security audit: { "name": "security audit", "run": "node
 // ~/Projects/claude-harness/gate/security-audit.mjs" } (see security-audit.mjs).
 // Put it last: it can take 10 minutes of the hook's 30.
+// A step with "full": true is too slow for every stop. The Stop hook skips it. `node qa-gate.mjs full`, run in the
+// folder with the work committed, runs every step and QA, and records the head commit (full-pass.mjs). It reads no
+// stdin and no session state, and counts no tries. walls.mjs and pr-check read the record before a PR goes ready.
 // "serve" and "qa" are optional: QA runs against the served local build.
 // "prepare" is optional: a command that "until-ready.mjs on" starts in the background.
 // The run waits in a machine-wide queue (queue.mjs); steps see HARNESS_QUEUE_HELD=1.
@@ -35,24 +38,29 @@
 // stop.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { treeFingerprint } from "./fingerprint.mjs";
+import { FULL_RUN, fullPassFile } from "./full-pass.mjs";
 import { HARNESS, loadGate } from "./gate-config.mjs";
 import { QueueTimeout, heldEnv, withSlot } from "./queue.mjs";
 import { posixShell } from "../run.mjs";
 
+const FULL = process.argv[2] === "full";
+const AGAIN = FULL ? "Run the command again." : "End your turn again and the gate reruns.";
+
 process.on("uncaughtException", (e) => {
-  writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause, then end your turn again.\n${e?.stack || e}\n`);
+  writeSync(2, `Gate: the hook crashed before a verdict. The gate has not passed. Fix the cause. ${AGAIN}\n${e?.stack || e}\n`);
   process.exit(2);
 });
 
-const input = JSON.parse(readFileSync(0, "utf8") || "{}");
-const here = input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const input = FULL ? {} : JSON.parse(readFileSync(0, "utf8") || "{}");
+const here = FULL ? process.cwd() : input.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
 
 function mainCheckout(dir) {
   try {
@@ -64,7 +72,7 @@ function mainCheckout(dir) {
 }
 
 const stateFile = join(mainCheckout(here), ".claude", "loop", `${input.session_id}.json`);
-if (!input.session_id || !existsSync(stateFile)) process.exit(0);
+if (!FULL && (!input.session_id || !existsSync(stateFile))) process.exit(0);
 
 const deadFile = `${stateFile.replace(/\.json$/, "")}.deadends.md`;
 const markerFile = `${stateFile.replace(/\.json$/, "")}.pstack.json`;
@@ -82,7 +90,7 @@ process.on("exit", () => {
 });
 // Exit 1 would let the stop pass; exit 2 blocks it.
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => {
-  writeSync(2, `Gate: stopped by ${sig} before a verdict. The gate has not passed and no try was used. End your turn again and the gate reruns.\n`);
+  writeSync(2, `Gate: stopped by ${sig} before a verdict. The gate has not passed and no try was used. ${AGAIN}\n`);
   process.exit(2);
 });
 
@@ -97,7 +105,7 @@ const takeLock = () => {
 };
 const waitEnds = Date.now() + LOCK_WAIT_MS;
 let heldSince = 0;
-while (!takeLock()) {
+while (!FULL && !takeLock()) {
   let pid, takenAt;
   try { pid = Number(readFileSync(lock, "utf8")); takenAt = statSync(lock).mtimeMs; } catch (e) { if (e.code === "ENOENT") continue; throw e; }
   const outlivedTheHook = Date.now() - takenAt > LOCK_STALE_MS;
@@ -108,8 +116,8 @@ while (!takeLock()) {
   await sleep(250);
 }
 
-if (!existsSync(stateFile)) process.exit(0);
-const state = JSON.parse(readFileSync(stateFile, "utf8"));
+if (!FULL && !existsSync(stateFile)) process.exit(0);
+const state = FULL ? { dir: git(here, "rev-parse", "--show-toplevel") } : JSON.parse(readFileSync(stateFile, "utf8"));
 const holderGaveVerdict = heldSince && Date.parse(state.verdict?.at) >= Math.floor(heldSince);
 if (holderGaveVerdict) say(state.verdict.reason);
 const block = (reason) => {
@@ -129,6 +137,10 @@ if (state.done) {
 const dir = state.dir;
 const gate = loadGate(dir);
 if (!gate) {
+  if (FULL) {
+    writeSync(2, `Gate, full run: ${dir} has no gate, so nothing was run.\n`);
+    process.exit(2);
+  }
   rmSync(stateFile, { force: true });
   process.exit(0);
 }
@@ -216,8 +228,49 @@ async function qa() {
   }
 }
 
-const steps = (config.steps || []).map((s) => [s.name, () => sh(s.run)]);
+// The security audit fails only at its fail level. A confirmed medium passes, so the gate's messages name each one.
+const mediums = new Set();
+const noteMediums = (out) => { for (const [, finding] of out.matchAll(/^medium confirmed ([^\r\n]+)/gm)) mediums.add(finding); };
+const mediumNote = () => (mediums.size ? `\nMedium security findings (they do not fail the gate). List each one under "## Medium security findings" in the PR body:\n${[...mediums].map((m) => `- ${m}`).join("\n")}` : "");
+
+const steps = (config.steps || []).filter((s) => FULL || !s.full).map((s) => [s.name, () => sh(s.run)]);
 if (config.qa) steps.push([`QA (${config.qa})`, qa]);
+if (FULL) await fullRun();
+
+async function fullRun() {
+  const refuse = (why) => {
+    writeSync(2, `Gate, full run: ${why}\nNo pass was recorded.\n`);
+    process.exit(1);
+  };
+  if (!config.steps?.some((s) => s.full)) refuse(`${gate.file} has no step with "full": true, so there is no full pass to record.`);
+  if (!gate.held && loadGate(dir, { skipOwn: true })?.config.steps?.some((s) => s.full)) refuse(`${gate.file} replaces the held gate, which has full steps. Remove it from this checkout.`);
+  const uncommitted = () => git(dir, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).claude/loop", ":(exclude).claude/security-audit");
+  const before = uncommitted();
+  if (before) refuse(`commit or move these files first:\n${before}`);
+  const head = git(dir, "rev-parse", "HEAD");
+  rmSync(fullPassFile(head), { force: true });
+  let failed = null;
+  let moved = false;
+  // No queue timeout: this runs in the background, so it waits for its slot.
+  await withSlot(async () => {
+    // The wait can be long. Run nothing on a head or a tree that changed meanwhile.
+    if (uncommitted() || git(dir, "rev-parse", "HEAD") !== head) { moved = true; return; }
+    for (const [name, run] of steps) {
+      const r = await run();
+      noteMediums(r.out);
+      if (!r.ok) { failed = { name, out: r.out }; break; }
+    }
+  }, { name: `gate full ${dir}`, dir });
+  if (moved) refuse("HEAD or the tree changed during the queue wait, so nothing was run. Run it again.");
+  if (failed) refuse(`"${failed.name}" failed in ${dir}. Fix it, commit, review the new commit, then run this again.\n\n${tail(failed.out)}${mediumNote()}`);
+  const after = uncommitted();
+  if (after || git(dir, "rev-parse", "HEAD") !== head) refuse(`HEAD or the tree changed during the run.\n${after}`);
+  const names = steps.map(([n]) => n);
+  mkdirSync(dirname(fullPassFile(head)), { recursive: true });
+  writeFileSync(fullPassFile(head), JSON.stringify({ dir, at: new Date().toISOString(), steps: names }, null, 2));
+  console.log(`Gate, full run passed on commit ${head}\n${names.map((n) => `pass: ${n}`).join("\n")}${mediumNote()}`);
+  process.exit(0);
+}
 
 const PSTACK_SKILLS = ["deslop", "no-comments"];
 
@@ -287,6 +340,7 @@ try {
     writeFileSync(stateFile, JSON.stringify(state, null, 2));
     for (const [name, run] of steps) {
       const r = await run();
+      noteMediums(r.out);
       if (!r.ok) { failed = { name, out: r.out }; break; }
       summary = tail(r.out, 8);
     }
@@ -306,7 +360,9 @@ if (!failed) {
   state.done = true;
   rmSync(deadFile, { force: true });
   rmSync(markerFile, { force: true });
-  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}\nFinish as the until-ready skill says (on a task branch: commit, push the branch, open a PR), then write the report with these QA lines. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
+  const later = (config.steps || []).filter((s) => s.full).map((s) => s.name);
+  const laterNote = later.length ? `\nNot run in this early try: ${later.join(", ")}. Before the PR goes ready, commit, then run \`${FULL_RUN}\` in the background in ${dir}.` : "";
+  block(`Gate passed (${names}) in ${dir}.\n${summary}\n\n${goal}${laterNote}${mediumNote()}\nFinish as the until-ready skill says (on a task branch: commit, push the branch). Do not open a PR yet: report to the hub (with no hub, to the owner) with these QA lines, and ask the owner before any draft PR. The PR body needs the "## pstack checklist" section (pr-check fails without it). Don't change more code.`);
 }
 const sig = signature(failed.name, failed.out);
 const repeated = state.lastSignature === sig;
@@ -319,8 +375,8 @@ const giveUp = (why) => {
   state.done = true;
   rmSync(deadFile, { force: true });
   rmSync(markerFile, { force: true });
-  block(`Gate: "${failed.name}" ${why} Stop and report to the owner: the goal, what is blocking you, what you tried, and this output. Push the branch and open a draft PR (--draft) so the work isn't lost.${deadBlock}\n\n${tail(failed.out)}`);
+  block(`Gate: "${failed.name}" ${why} Stop and report to the hub (with no hub, to the owner): the goal, what is blocking you, what you tried, and this output. Commit and push the branch so the work isn't lost. Ask the owner before any draft PR.${deadBlock}\n\n${tail(failed.out)}${mediumNote()}`);
 };
 if (state.attempts >= max) giveUp(`still fails after ${max} tries.`);
 if (repeated) giveUp(`failed the same way twice in a row (${sig}), so more tries won't help.`);
-block(`Gate, try ${state.attempts} of ${max}: "${failed.name}" failed in ${dir}. ${clock}Stops at ${max} tries or the same failure twice. ${goal}\nFix the cause, never the check, then end your turn again and the gate reruns.\nBefore you end your turn, append one line to ${deadFile} saying what you tried and what came of it, so later tries don't repeat it.${deadBlock}\n\n${tail(failed.out)}`);
+block(`Gate, try ${state.attempts} of ${max}: "${failed.name}" failed in ${dir}. ${clock}Stops at ${max} tries or the same failure twice. ${goal}\nFix the cause, never the check, then end your turn again and the gate reruns.\nBefore you end your turn, append one line to ${deadFile} saying what you tried and what came of it, so later tries don't repeat it.${deadBlock}\n\n${tail(failed.out)}${mediumNote()}`);

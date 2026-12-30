@@ -16,6 +16,7 @@ import { checkLedger, section, unfenced } from './scope-check.mjs';
 import { requiredCheckStates, resolveRequiredChecks } from './required-checks.mjs';
 import { DEFAULT_APPROVAL, RISK_ROW_NAMES, RISKY_LINES, RISKY_PATH, redteamPaths, resolveApproval, resolveProjectPr, reviewClean, reviewOfHead, riskMark, riskOf, isStrongReview, strongReviewWhy, tierOf } from './pr-policy.mjs';
 import { MODEL_NAMES, reviewRecordLine, seniorReviewLine } from './review-record.mjs';
+import { FULL_RUN, hasFullPass, needsFullPass } from './gate/full-pass.mjs';
 
 export { RISKY_LINES, riskOf, strongReviewWhy };
 
@@ -167,10 +168,10 @@ const succeeded = (c) => String(c?.conclusion ?? c?.state ?? '').toUpperCase() =
 
 /**
  * @param {{body?: string, files?: ({path?: string} | string)[], statusCheckRollup?: object[]}} pr as `gh pr view --json body,files,statusCheckRollup` returns it
- * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, steward?: boolean, limits?: {authors: string[], post: boolean} | null, requiredChecks?: {name: string, waived: string | null}[]}} [opts] requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose reviews count; steward: false when the project switched the PR steward off; limits: set when the steward runs with limits, so it never merges; harnessRepo: the PR is in the harness's own repo
+ * @param {{allowNoChecks?: boolean, publicBase?: boolean | null, approval?: object, trusted?: string[], harnessRepo?: boolean, steward?: boolean, limits?: {authors: string[], post: boolean} | null, requiredChecks?: {name: string, waived: string | null}[], fullGate?: boolean}} [opts] fullGate: the project's gate has full steps; requiredChecks: the project's named CI jobs (resolveRequiredChecks); publicBase: false only when projects.json says the base branch is not public; approval: the project's policy; trusted: logins whose reviews count; steward: false when the project switched the PR steward off; limits: set when the steward runs with limits, so it never merges; harnessRepo: the PR is in the harness's own repo
  * @returns {{ok: boolean, lines: {name: string, status: 'pass' | 'FAIL' | 'FLAG' | 'n/a', note: string}[]}}
  */
-export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, steward = true, limits = null, requiredChecks = [] } = {}) {
+export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, approval = DEFAULT_APPROVAL, trusted = [], harnessRepo = false, steward = true, limits = null, requiredChecks = [], fullGate = false } = {}) {
   const body = typeof pr?.body === 'string' ? pr.body : '';
   const lines = [];
   const add = (name, status, note) => lines.push({ name, status, note });
@@ -268,6 +269,10 @@ export function evaluatePr(pr, { allowNoChecks = false, publicBase = null, appro
   add('tier', 'n/a', `${tier.tier} (${tier.why})`);
   add('review-of-latest', clean ? 'pass' : review ? 'FAIL' : 'FLAG', clean ? `commit ${head.slice(0, 7)} reviewed clean (code + scope) by ${review.reviewer}` : review ? `commit ${head.slice(0, 7)} reviewed with findings or a scope failure` : head ? `no harness review of commit ${head.slice(0, 7)} yet` : 'head commit unknown');
   add('review-record', typed.status, typed.note);
+  if (fullGate) {
+    const passed = hasFullPass(head);
+    add('full-gate', passed ? 'pass' : 'FAIL', passed ? `full gate passed on commit ${head.slice(0, 7)}` : `no full gate pass for the head commit: check it out, commit nothing more, then run ${FULL_RUN}`);
+  }
   const ok = lines.every((l) => l.status !== 'FAIL');
   const no = [];
   if (!ok) no.push('a pr-check step fails');
@@ -364,7 +369,7 @@ export function publicBaseOf(repo, base, registryFile = join(SELF_DIR, 'projects
   return p.public.branches.includes(base);
 }
 
-/** The approval policy, trusted logins, steward switch and limits, and harness-repo flag for `repo`. A malformed policy throws, so pr-check fails closed. */
+/** The approval policy, trusted logins, steward switch and limits, full-gate and harness-repo flags for `repo`. A malformed policy or gate throws, so pr-check fails closed. */
 export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), harnessOrigin = harnessRepo()) {
   const want = String(repo ?? '').toLowerCase();
   let projects = [];
@@ -380,6 +385,7 @@ export function policyFor(repo, registryFile = join(SELF_DIR, 'projects.json'), 
     limits: owners.map((x) => resolveProjectPr(x).limits).find(Boolean) ?? null,
     approval: resolveApproval(p?.approval),
     requiredChecks: resolveRequiredChecks(p?.requiredChecks),
+    fullGate: needsFullPass(projects, repo),
     trusted: [...(want.includes('/') ? [want.split('/')[0]] : []), ...resolveProjectPr(p).trusted],
     harnessRepo: !!harnessOrigin && harnessOrigin.toLowerCase() === want,
   };

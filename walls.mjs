@@ -36,6 +36,9 @@
 //      `gh api` writes to its repo) need HARNESS_OWNER_PR=1 on that one command, set by the hub after the owner says yes
 //      in chat. `"post": true` there lets comments and reviews through. One post needs no flag: a one-line
 //      "Reviewed by Ayaan:" reply on a review thread of a PR that a listed author opened, typed alone on its line.
+//   11. In a project whose gate has a step with "full": true, `gh pr create` needs --draft, and `gh pr ready` needs a
+//      full gate pass (`gate/qa-gate.mjs full`) of the PR's head commit, typed alone on its line. No override. There,
+//      `gh api graphql` with markPullRequestReadyForReview is refused too.
 // Every rule also reads the commands a shell with no -c gets on stdin from a heredoc (`bash <<EOF`) or from echo
 // (`echo '...' | bash`).
 // Any error of its own lets the command through (exit 0, no output), so a bug here never blocks a shell command.
@@ -45,6 +48,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { goLiveBlockMessage, goLiveVerdict, projectForFolder } from './ready.mjs';
+import { FULL_RUN, hasFullPass, anyFullGate, needsFullPass } from './gate/full-pass.mjs';
 
 const HARNESS = dirname(fileURLToPath(import.meta.url));
 const WIN = process.platform === 'win32';
@@ -498,6 +502,11 @@ export const realDeps = {
     const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '.user.login'], { encoding: 'utf8', timeout });
     return r.status === 0 ? r.stdout.trim() : null;
   },
+  prHead: (repo, number, timeout) => {
+    const r = spawnSync(process.env.GH_BIN || 'gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', '.head.sha'], { encoding: 'utf8', timeout });
+    return r.status === 0 ? r.stdout.trim() : null;
+  },
+  hasFullPass,
   prCheck: (ref) => {
     const r = spawnSync(process.execPath, [join(HARNESS, 'cos.mjs'), 'pr-check', ref], { encoding: 'utf8', timeout: 60_000 });
     return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, error: r.error?.message };
@@ -965,7 +974,7 @@ function publicBranchesFor(dir, deps, repo) {
   return { branches: [...new Set(branches)], name: repo === null ? 'a repo named by a variable' : dir === null ? 'a folder named by a variable' : matches.map((p) => p.name).join(', ') };
 }
 
-const PUSH_RULE = 'Push your own branch and open a PR instead: `git push origin HEAD:<your-branch>`, then `gh pr create`. Only the owner can approve a direct push: ask the owner in chat. The hub runs it after their go-ahead, with HARNESS_OWNER_PUSH=1 on that one command.';
+const PUSH_RULE = 'Push your own branch instead: `git push origin HEAD:<your-branch>`, then ask the owner before any draft PR. Only the owner can approve a direct push: ask the owner in chat. The hub runs it after their go-ahead, with HARNESS_OWNER_PUSH=1 on that one command.';
 
 const CURRENT_BRANCH_SUB = /^(\$\(|`)\s*git\s+(branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD|symbolic-ref\s+--short\s+HEAD)\s*(\)|`)$/;
 
@@ -1387,7 +1396,7 @@ function checkGh(all, env, cwd, deps, command) {
   const at = rest.indexOf('api');
   const apiArgs = at > 0 && ghReadings(rest).some((r) => r[0] === 'api') ? ['api', ...rest.slice(0, at), ...rest.slice(at + 1)] : rest;
   const api = parseGhApi(apiArgs);
-  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, flagged, env, cwd, deps, command) ?? ghApiLimited(api, flagged, env, cwd, deps, command));
+  const refused = api && (ghSpend(api, env) ?? ghApiMerge(api, cwd, command) ?? ghApiBranchWrite(api, flagged, env, cwd, deps, command) ?? ghApiLimited(api, flagged, env, cwd, deps, command) ?? ghApiReady(api, cwd, command, deps));
   if (refused) return refused;
   for (const args of ghReadings(rest)) {
     const reason = checkGhCommand(args, flagged, env, cwd, deps);
@@ -1418,7 +1427,7 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   const [group, sub] = args;
   // `gh repo edit -h` and `gh repo create -h` set the homepage.
   const help = (a) => a === '--help' || (a === '-h' && group !== 'repo');
-  if (GH_COMMANDS.has(group) && (sub === undefined || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-')))) return null;
+  if (GH_COMMANDS.has(group) && (sub === undefined || sub === 'help' || help(args[2] ?? '') || (help(args.at(-1)) && !args.at(-2).startsWith('-'))) && !args.some((a) => /^(-h|--help)=/.test(a))) return null;
   const rest = args.slice(2);
   // Most `gh repo` subcommands take the repo as an argument instead of -R. Every repo-shaped argument
   // must be the origin, since an option value (`--source x/y`) can name a repo too.
@@ -1435,12 +1444,13 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   if (group !== 'pr' && group !== 'repo') return null;
   if (group === 'repo' && REPO_FREE.has(sub)) return null;
 
+  const cmd = `gh ${group} ${sub}`;
+  const review = goesToReview(group, sub, picks);
   const url = picks.map((a) => a.match(PR_URL)).find(Boolean);
   const named = flagged ?? env.GH_REPO ?? url?.[1] ?? repoArgs[0] ?? null;
   // After `cd $X` the folder is unknown: trust the named repo, but a merge still goes through pr-check.
   const origin = cwd === null ? repoOf(named) : repoOf(deps.originUrl(cwd));
-  if (cwd === null && !origin) return null;
-  const cmd = `gh ${group} ${sub}`;
+  if (cwd === null && !origin) return review ? `\`${cmd}\`: the wall cannot tell the folder or the repo, so it cannot check the full gate. Write out the folder and -R <owner/repo>.` : null;
   if (!origin) return `\`${cmd}\` runs in ${cwd}, which has no GitHub origin remote, so its repo can't be checked. cd into the project's folder first and pass -R <owner/repo of its origin>.`;
   if (named === null) return `\`${cmd}\` names no repo. Pass ${group === 'repo' ? 'as its argument the repo' : '-R'} ${origin}, the owner/repo of this folder's origin; without it gh may pick another remote such as upstream.`;
   const other = [named, ...repoArgs].find((r) => repoOf(r) !== origin);
@@ -1450,7 +1460,47 @@ function checkGhCommand(args, flagged, env, cwd, deps) {
   if (foreign) return `\`${cmd}\` names a PR in ${foreign[1]}, but this folder's origin is ${origin}.`;
 
   if (group === 'pr' && sub === 'merge') return checkMerge(rest, origin, url, deps, env);
-  return null;
+  return review ? checkFullGate(sub, rest, origin, url, cwd, deps) : null;
+}
+
+// ---- full gate ----
+
+// Only gh pr create's boolean short flags may group with -d: `-Bdev` names a base branch.
+const DRAFT_FLAG = /^(--draft(=true)?|-[defw]*d[defw]*)$/;
+const DRAFT_OFF = /^(--draft|-[defw]*d)=(?!true$)/;
+// `gh pr ready` alone on its line: a `git push` before it on the same line would move the head after the wall read it.
+const READY_LINE = /^(cd[ \t]+("[^"$`]*"|'[^']*'|[^\s;&|<>$`"'()]+)[ \t]*(&&|;)[ \t]*)?(HARNESS_OWNER_PR=1[ \t]+)?gh[ \t]+pr[ \t]+ready([ \t]+("[^"$`\\]*"|'[^']*'|[^\s;&|<>$`"'()]+))*([ \t]+2>&1)?$/;
+
+// The `gh pr create` and `gh pr ready` options whose value a variable may fill.
+const PR_VALUE = new Set(['-R', '--repo', '-B', '--base', '-H', '--head', '-a', '--assignee', '-l', '--label', '-r', '--reviewer', '-m', '--milestone', '-p', '--project', '-T', '--template']);
+// Elsewhere, a variable or a brace can stand for `--draft=false` or `--undo=false`.
+const hidesFlag = (picks) => picks.some((a, j) => UNREAD.test(a) && !PR_VALUE.has(a.split('=')[0]) && !PR_VALUE.has(picks[j - 1]));
+
+/** True when this reading of a gh command puts a PR up for review: `pr ready`, or `pr create` with no draft flag. */
+function goesToReview(group, sub, picks) {
+  if (group !== 'pr') return false;
+  if (sub === 'ready') return !picks.includes('--undo') || picks.some((a) => a.startsWith('--undo=')) || hidesFlag(picks);
+  return (sub === 'create' || sub === 'new') && (!picks.some((a) => DRAFT_FLAG.test(a)) || picks.some((a) => DRAFT_OFF.test(a)) || hidesFlag(picks));
+}
+
+/** @returns {string | null} why a project with full gate steps may not put this PR up for review */
+function checkFullGate(sub, rest, origin, url, cwd, deps) {
+  try {
+    if (!needsFullPass(deps.registry(), origin, cwd)) return null;
+  } catch (e) {
+    return `\`gh pr ${sub}\`: the wall cannot tell whether this project needs a full gate pass, because projects.json or a gate file cannot be read (${String(e?.message ?? e).replace(/\s+/g, ' ').slice(0, 200)}). Fix that file.`;
+  }
+  const run = `commit, then run \`${FULL_RUN}\` in the PR's checkout`;
+  if (sub !== 'ready') return `\`gh pr ${sub}\` is refused: this project's gate has full steps, so it needs --draft, with no variable that could turn it off. Before the PR goes ready, ${run}.`;
+  if (!READY_LINE.test(lineTyped.trim())) return `\`gh pr ready\` must be alone on its line, so no push can move the head first. Run only \`gh pr ready <number> -R ${origin}\` (in Bash, \`cd <folder> &&\` may come first).`;
+  const ref = rest.find((a) => !a.startsWith('-'));
+  const number = ref?.match(/^#?(\d+)$/)?.[1] ?? url?.[2];
+  if (!number) return `\`gh pr ready\`: name the PR by number or URL, so its head commit can be read: \`gh pr ready <number> -R ${origin}\`.`;
+  const timeout = Math.min(10_000, lineDeadline - Date.now());
+  const head = timeout > 0 ? deps.prHead(origin, number, timeout) : null;
+  if (deps.hasFullPass(head)) return null;
+  const why = head ? `has no full gate pass for its head commit ${head.slice(0, 7)}` : 'has a head commit that the wall could not read';
+  return `\`gh pr ready\` blocked: ${origin}#${number} ${why}. Check out that commit with no uncommitted files, run \`${FULL_RUN}\` there, then run \`gh pr ready ${number} -R ${origin}\`.`;
 }
 
 function checkMerge(rest, origin, url, deps, env = {}) {
@@ -1700,6 +1750,8 @@ function ghSpend({ endpoint, verb }, env) {
 
 const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\b/;
 const USE_PR_MERGE = 'merges without the pr-check requirement. Use `gh pr merge <number> -R <owner/repo>` instead.';
+// No `mark` prefix: a shell variable can supply it.
+const GRAPHQL_READY = /PullRequestReadyForReview\b/;
 const isGraphql = (endpoint) => /(^|\/)graphql\/?$/i.test(endpoint.split(/[?#]/)[0]);
 
 // Shell (`$'\x6d'`, `$'\155'`) and JSON (`\u006d`) escapes: a word written with them is the word gh sends.
@@ -1742,6 +1794,20 @@ function ghApiMerge(api, cwd, command) {
   if (typeof texts === 'string') return `\`gh api graphql\` reads its query from ${texts}, which the wall can't read, so it may be a merge or a push. Pass the query inline with -f query=..., and merge only with \`gh pr merge\`.`;
   const hit = texts.map((t) => t.match(GRAPHQL_MERGE)?.[1]).find(Boolean);
   return hit ? `\`gh api graphql\` with ${hit} ${USE_PR_MERGE}` : null;
+}
+
+/** @returns {string | null} a reason to block this `gh api` call as a mark-ready that skips the full gate */
+function ghApiReady(api, cwd, command, deps) {
+  if (!api.endpoint || !isGraphql(api.endpoint)) return null;
+  const texts = graphqlTexts(api, cwd, command);
+  if (typeof texts === 'string' || !texts.some((t) => GRAPHQL_READY.test(t))) return null;
+  // The mutation names a node id, so the folder does not name the repo: one full gate anywhere refuses it,
+  // and so does an unknown folder or an unreadable gate.
+  try {
+    const projects = deps.registry();
+    if (cwd !== null && !anyFullGate(projects) && !needsFullPass(projects, repoOf(deps.originUrl(cwd)), cwd)) return null;
+  } catch {}
+  return '`gh api graphql` with markPullRequestReadyForReview skips the full gate check: use gh pr ready.';
 }
 
 // REST endpoints that write a branch: a merge into `base`, a ref create/move/delete, a file commit to `branch`.
