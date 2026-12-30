@@ -28,9 +28,9 @@ function projectId(dir, registry) {
 }
 
 /** @returns {{file: string, held: boolean} | null} */
-export function findGate(dir, { harness = HARNESS, registry = join(harness, "projects.json"), id } = {}) {
+export function findGate(dir, { harness = HARNESS, registry = join(harness, "projects.json"), id, skipOwn = false } = {}) {
   const own = join(dir, ".claude", "gate.json");
-  if (existsSync(own)) return { file: own, held: false };
+  if (!skipOwn && existsSync(own)) return { file: own, held: false };
   id ??= projectId(dir, registry);
   if (!id) return null;
   const held = [harness, ...extraFolders(registry)].map((root) => join(root, "gates", `${id}.json`)).find((f) => existsSync(f));
