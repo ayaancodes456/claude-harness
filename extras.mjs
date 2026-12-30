@@ -7,13 +7,11 @@
 //   node extras.mjs [projects.json]   print each extras folder that exists, one per line (install.sh, cos)
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canon, expandHome } from "./ready.mjs";
 
-/** The extras folders of a registry that exist, as absolute paths. A relative path is relative to the registry's folder. */
-/** Every folder projects.json lists in "extras", absolute, whether or not it exists. */
+/** Every folder projects.json lists in "extras", absolute (a relative one is from the registry's folder), whether or not it exists. */
 export function listedExtras(registry) {
   if (!existsSync(registry)) return [];
   const { extras = [] } = JSON.parse(readFileSync(registry, "utf8"));
