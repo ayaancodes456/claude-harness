@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img">
+<title>claude-harness: one chat runs all your projects</title>
+<rect x="0" y="0" width="720" height="300" rx="18" fill="#f4f9ff"/>
+<rect x="1" y="1" width="718" height="298" rx="17" fill="none" stroke="#a3c6e6" stroke-width="1.5"/>
+<circle cx="650" cy="40" r="130" fill="#eaf4ff"/>
+<circle cx="650" cy="40" r="78" fill="#dcecfb"/>
+<text x="36" y="56" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#0a639e" text-anchor="start" letter-spacing="2">CLAUDE CODE HARNESS</text>
+<text x="34" y="130" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="62" font-weight="300" fill="#0a2540" text-anchor="start">claude-harness</text>
+<rect x="36" y="150" width="120" height="5" rx="2" fill="#c11f57"/>
+<text x="36" y="192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="28" font-weight="400" fill="#35557a" text-anchor="start">One chat runs all your projects.</text>
+<rect x="36" y="224" width="150" height="46" rx="23" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
+<text x="111" y="255" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#0a2540" text-anchor="middle">Workers</text>
+<rect x="202" y="224" width="150" height="46" rx="23" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
+<text x="277" y="255" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#0a2540" text-anchor="middle">Gate</text>
+<rect x="368" y="224" width="150" height="46" rx="23" fill="#ffffff" stroke="#c11f57" stroke-width="1.5"/>
+<text x="443" y="255" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#0a2540" text-anchor="middle">Walls</text>
+<rect x="534" y="224" width="150" height="46" rx="23" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
+<text x="609" y="255" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="600" fill="#0a2540" text-anchor="middle">Wiki</text>
+</svg>

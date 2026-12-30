@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 640" width="340" height="640" role="img">
+<title>Flow: you, hub chat, worker sessions, gate, pull request, merge wall, merge after your yes. walls.mjs reads every shell command. Beside the flow: wiki, test queue, scheduled jobs and the PR steward.</title>
+<rect x="0" y="0" width="340" height="640" rx="14" fill="#f4f9ff"/>
+<rect x="1" y="1" width="338" height="638" rx="13" fill="none" stroke="#a3c6e6" stroke-width="1.5"/>
+<rect x="46" y="18" width="274" height="52" rx="10" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
+<text x="183" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">You</text>
+<text x="183" y="59" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">phone or desktop</text>
+<path d="M183 70V86M178 81L183 87L188 81" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="46" y="88" width="274" height="52" rx="10" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
+<text x="183" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Hub chat</text>
+<text x="183" y="129" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">/cos reads projects.json</text>
+<path d="M183 140V156M178 151L183 157L188 151" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="46" y="158" width="274" height="52" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="183" y="180" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Worker sessions</text>
+<text x="183" y="199" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">one task, one worktree</text>
+<path d="M183 210V226M178 221L183 227L188 221" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="46" y="228" width="274" height="52" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="183" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Gate</text>
+<text x="183" y="269" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">/until-ready runs the checks</text>
+<path d="M183 280V296M178 291L183 297L188 291" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="46" y="298" width="274" height="52" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="183" y="320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Pull request</text>
+<text x="183" y="339" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">pr-check grades it</text>
+<path d="M183 350V366M178 361L183 367L188 361" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="46" y="368" width="274" height="52" rx="10" fill="#ffffff" stroke="#c11f57" stroke-width="1.5"/>
+<text x="183" y="390" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Merge wall</text>
+<text x="183" y="409" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">walls.mjs runs pr-check</text>
+<path d="M183 420V436M178 431L183 437L188 431" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="46" y="438" width="274" height="52" rx="10" fill="#ffffff" stroke="#c11f57" stroke-width="1.5"/>
+<text x="183" y="460" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Merge</text>
+<text x="183" y="479" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">only after your yes</text>
+<rect x="10" y="88" width="26" height="402" rx="8" fill="#dcecfb" stroke="#c11f57" stroke-width="1.5"/>
+<g transform="translate(27.5 289) rotate(-90)"><text x="0" y="0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#0a2540" text-anchor="middle">walls.mjs reads every shell command</text></g>
+<text x="170" y="530" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">Beside the flow</text>
+<rect x="14" y="542" width="152" height="40" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="90" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Wiki</text>
+<rect x="174" y="542" width="152" height="40" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="250" y="567" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Test queue</text>
+<rect x="14" y="586" width="152" height="40" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="90" y="611" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">Scheduled jobs</text>
+<rect x="174" y="586" width="152" height="40" rx="10" fill="#ffffff" stroke="#a3c6e6" stroke-width="1.5"/>
+<text x="250" y="611" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">PR steward</text>
+</svg>
