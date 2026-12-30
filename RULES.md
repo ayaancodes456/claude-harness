@@ -19,7 +19,7 @@ Enforcer kinds: **hook** (Claude Code runs it; a block stops the tool call),
 | New sites and apps get a real folder | nothing | nothing |
 | Done for UI or wording changes: unslop and a pstack review | `cos.mjs pr-check` `reviewer` line needs a named review; nothing checks that unslop ran | check (review only) |
 | Every feature works fully on a phone (375 and 390, screenshots in the PR) | `pr-check` `phone-shots` line, FLAG only: it never blocks | check, warn only |
-| Loop until ready | `gate/qa-gate.mjs` Stop hook, once `/until-ready` is on; nothing turns it on. | hook, opt-in |
+| Loop until ready | `gate/qa-gate.mjs` Stop hook, once `/until-ready` is on; nothing turns it on. A step with `"full": true` runs only in `gate/qa-gate.mjs full`. In a project with such a step, `walls.mjs` refuses `gh pr create` without `--draft` and `gh pr ready` without a full pass of the head commit, and `pr-check` `full-gate` FAILs. Limits: the pass record is an unsigned local file that a session could write by hand; the GitHub web page, `curl` and `gh api` calls other than the `markPullRequestReadyForReview` mutation are not walled | hook, opt-in |
 | Build with pstack | the pstack SessionStart hook injects the mandate; nothing checks it was followed | hook, warn only |
 | Advisor checks: Sonnet/Haiku workers ask an Opus subagent after the same error twice and before done. Not `claude --advisor`: it turns off on 2027-01-05 (code.claude.com/docs/en/advisor) | nothing | nothing |
 | Models: Sonnet for routine is a default only; nothing blocks Opus | `settings.json` `model` and `pstack-models.md` set defaults; no check refuses Opus | nothing |
