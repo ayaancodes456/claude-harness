@@ -974,7 +974,7 @@ function publicBranchesFor(dir, deps, repo) {
   return { branches: [...new Set(branches)], name: repo === null ? 'a repo named by a variable' : dir === null ? 'a folder named by a variable' : matches.map((p) => p.name).join(', ') };
 }
 
-const PUSH_RULE = 'Push your own branch and open a PR instead: `git push origin HEAD:<your-branch>`, then `gh pr create`. Only the owner can approve a direct push: ask the owner in chat. The hub runs it after their go-ahead, with HARNESS_OWNER_PUSH=1 on that one command.';
+const PUSH_RULE = 'Push your own branch instead: `git push origin HEAD:<your-branch>`, then ask the owner before any draft PR. Only the owner can approve a direct push: ask the owner in chat. The hub runs it after their go-ahead, with HARNESS_OWNER_PUSH=1 on that one command.';
 
 const CURRENT_BRANCH_SUB = /^(\$\(|`)\s*git\s+(branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD|symbolic-ref\s+--short\s+HEAD)\s*(\)|`)$/;
 
