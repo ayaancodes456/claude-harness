@@ -96,7 +96,7 @@ footer{background:var(--deep);border-top:1px solid var(--line)}
 <div class="dia">
 <svg viewBox="0 0 340 556" role="img" aria-labelledby="dgT dgD" font-family="Hanken Grotesk, system-ui, sans-serif">
 <title id="dgT">How the harness parts connect</title>
-<desc id="dgD">You talk to the hub chat. The hub starts worker sessions. Each worker runs the gate, opens a pull request, and the merge wall runs pr-check before a merge, which needs your yes. walls.mjs reads every shell command. The wiki, upkeep jobs, test queue and PR steward sit beside the flow.</desc>
+<desc id="dgD">You talk to the hub chat. The hub starts worker sessions. Each worker runs the gate and asks before it opens a pull request. Then the merge wall runs pr-check before a merge, which needs your yes. walls.mjs reads every shell command. The wiki, upkeep jobs, test queue and PR steward sit beside the flow.</desc>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8fd3ff"/></marker></defs>
 <rect x="4" y="168" width="24" height="384" rx="5" fill="#123a62" stroke="#8fd3ff"/>
 <text transform="translate(21 360) rotate(-90)" text-anchor="middle" font-size="13" fill="#fff">walls.mjs reads every shell command · live</text>
@@ -152,7 +152,7 @@ footer{background:var(--deep);border-top:1px solid var(--line)}
 <h3>In plain words</h3>
 <ul>
 <li>You talk to one hub chat. It starts a worker session for each task. Each worker gets its own git worktree.</li>
-<li>A worker types <code>/until-ready</code>. Then a Stop hook sends it back to work until the project's checks pass. Then it opens a PR.</li>
+<li>A worker types <code>/until-ready</code>. Then a Stop hook sends it back to work until the project's checks pass. Then it asks before it opens a PR.</li>
 <li>A PreToolUse hook, <code>walls.mjs</code>, reads every Bash and PowerShell command. It blocks pushes to other remotes, <code>gh</code> calls on other repos, and merges that fail <code>pr-check</code>.</li>
 <li>A wiki keeps facts between chats. Job prompts can resume paused chats, review the day, review and fix PRs, and clean up. You have installed none of them yet.</li>
 <li>pstack is the working style that workers follow. The gate checks two of its skills ran.</li>

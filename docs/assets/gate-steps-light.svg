@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 650" width="340" height="650" role="img">
-<title>Gate steps: Claude tries to stop, the run waits for a test slot, then backend tests, frontend lint, frontend build, frontend leak scan, security audit and pstack evidence run in order. All pass: commit, push and open the pull request. The first failing step sends Claude back with the output.</title>
+<title>Gate steps: Claude tries to stop, the run waits for a test slot, then backend tests, frontend lint, frontend build, frontend leak scan, security audit and pstack evidence run in order. All pass: commit, push and ask for the pull request. The first failing step sends Claude back with the output.</title>
 <rect x="0" y="0" width="340" height="650" rx="14" fill="#f4f9ff"/>
 <rect x="1" y="1" width="338" height="648" rx="13" fill="none" stroke="#a3c6e6" stroke-width="1.5"/>
 <rect x="20" y="16" width="300" height="50" rx="10" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
@@ -32,7 +32,7 @@
 <path d="M170 504V522M165 517L170 523L175 517" fill="none" stroke="#0a639e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="20" y="524" width="300" height="50" rx="10" fill="#ffffff" stroke="#0a639e" stroke-width="1.5"/>
 <text x="170" y="545" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#0a2540" text-anchor="middle">All pass</text>
-<text x="170" y="564" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">commit, push, open the PR</text>
+<text x="170" y="564" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#35557a" text-anchor="middle">commit, push, ask for the PR</text>
 <rect x="20" y="588" width="300" height="48" rx="10" fill="#ffffff" stroke="#c11f57" stroke-width="1.5"/>
 <text x="170" y="608" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#0a2540" text-anchor="middle">A step fails: the rest do not run.</text>
 <text x="170" y="627" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#0a2540" text-anchor="middle">Claude gets the output and fixes it.</text>
