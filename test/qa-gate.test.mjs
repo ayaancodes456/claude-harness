@@ -70,7 +70,7 @@ describe('gate loop convergence', () => {
     assert.match(second, /Ask the owner before any draft PR/);
   });
 
-  test('a confirmed medium finding is named in the message of every stop', () => {
+  test('a confirmed medium finding is named in the message of a failed stop', () => {
     const sid = session();
     output('medium confirmed api/keys.js:7 Route returns emails\n  fix: x\nlow confirmed a.js:1 Small\nnot ok 1 - login works\n');
     const reason = stop(sid);

@@ -25,6 +25,9 @@ const { runPrCheck } = await import('../cos-tools.mjs');
 const slashed = (p) => p.replaceAll('\\', '/');
 const FULL_COMMAND = /node "[^"]*\/gate\/qa-gate\.mjs" full/;
 
+const MEDIUM = 'echo "medium confirmed api/keys.js:7 Route returns emails"';
+const NAMED = /## Medium security findings" in the PR body:\n- api\/keys\.js:7 Route returns emails/;
+
 /** A registry project whose own checkout, outside the one under test, keeps a gate with a full step. */
 function gated(tmp, repos) {
   const checkout = join(tmp, 'gated');
@@ -65,11 +68,15 @@ function project(t) {
     registry: () => [], prHead: () => head(), hasFullPass: realDeps.hasFullPass,
   };
   const why = (command, over = {}, cwd = repo) => decide(command, cwd, { ...deps, ...over });
-  return { tmp, repo, marks, git, head, full, passed, why };
+  const setSteps = (next) => {
+    writeFileSync(join(repo, '.claude', 'gate.json'), JSON.stringify({ steps: next }));
+    git('commit', '-qam', 'steps');
+  };
+  return { tmp, repo, marks, git, head, full, passed, why, setSteps };
 }
 
 test('until-ready lists the fast checks, and an early stop runs them, skips the full step and asks for a draft', (t) => {
-  const { tmp, repo, marks } = project(t);
+  const { tmp, repo, marks, setSteps } = project(t);
   const env = { ...process.env, CLAUDE_CODE_SESSION_ID: 'early' };
   const ready = (...args) => {
     const r = spawnSync(process.execPath, [UNTIL, ...args], { cwd: repo, env, encoding: 'utf8' });
@@ -81,6 +88,7 @@ test('until-ready lists the fast checks, and an early stop runs them, skips the 
   assert.doesNotMatch(on, /^ {2}.*\/slow/m);
   assert.match(on, /^Not run at each stop: slow\./m);
   assert.match(on, FULL_COMMAND);
+  setSteps([{ name: 'fast', run: `echo ran > "${slashed(marks)}/fast"; ${MEDIUM}` }, { name: 'slow', run: `echo ran > "${slashed(marks)}/slow"`, full: true }]);
   const call = (skill) => JSON.stringify({ timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_use', id: skill, name: 'Skill', input: { skill: `pstack:${skill}` } }] } });
   const transcript = join(tmp, 'early.jsonl');
   writeFileSync(transcript, `${call('deslop')}\n${call('no-comments')}\n`);
@@ -89,6 +97,7 @@ test('until-ready lists the fast checks, and an early stop runs them, skips the 
   const stop = spawnSync(process.execPath, [GATE], { input: JSON.stringify({ session_id: 'early', cwd: repo, transcript_path: transcript }), encoding: 'utf8' });
   const { reason } = JSON.parse(stop.stdout);
   assert.match(reason, /^Gate passed \(fast, pstack evidence\)/);
+  assert.match(reason, NAMED);
   assert.match(reason, /Not run in this early try: slow\.[\s\S]*ask the owner before any draft PR/);
   assert.match(reason, FULL_COMMAND);
   assert.ok(existsSync(join(marks, 'fast')), 'the fast step ran');
@@ -149,6 +158,31 @@ test('a dirty tree or a failing step records no pass, and a failed rerun removes
   writeFileSync(join(marks, 'fail'), '');
   assert.equal(full().status, 1);
   assert.ok(!passed(), 'the failed rerun removed the pass');
+});
+
+test('a confirmed medium finding is named when the full run passes', (t) => {
+  const { full, passed, setSteps } = project(t);
+  setSteps([{ name: 'slow', run: MEDIUM, full: true }]);
+  const run = full();
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, NAMED);
+  assert.ok(passed());
+});
+
+test('a step that writes a file or commits during the full run records no pass', (t) => {
+  const { git, full, passed, setSteps } = project(t);
+  const refused = () => {
+    const r = full();
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /changed during the run/);
+    assert.ok(!passed());
+  };
+  setSteps([{ name: 'writes', run: 'echo x > made.txt', full: true }]);
+  refused();
+  git('add', '.');
+  git('commit', '-qm', 'made');
+  setSteps([{ name: 'commits', run: 'git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m moved', full: true }]);
+  refused();
 });
 
 test('a tree that changes during the queue wait runs nothing and records no pass', async (t) => {
