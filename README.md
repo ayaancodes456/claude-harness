@@ -8,7 +8,7 @@
 One chat runs all your projects. You tell it what you want ("add a dark mode
 to the recipe app"), and it starts a worker session in that project. The
 worker keeps going until the project's own checks pass (tests, build, lint),
-then opens a pull request. Nothing public happens without you. Anything that
+then asks you before it opens a pull request. Nothing public happens without you. Anything that
 puts work in front of other people (a production deploy, merging into the
 live branch, sending email) waits for your go-ahead in the chat.
 
@@ -278,7 +278,7 @@ goes.
 - You talk to one hub chat. It starts a worker session for each task.
 - Each worker gets its own git worktree.
 - A worker types `/until-ready`. A Stop hook then sends it back to work until the checks pass.
-- The worker opens a pull request. `pr-check` grades it.
+- The worker asks you, then opens a pull request. `pr-check` grades it.
 - A wall hook reads every shell command. It blocks a merge that `pr-check` does not pass.
 - A wiki keeps facts between chats.
 
@@ -535,9 +535,9 @@ pstack evidence missing:
 **Try limits.** The same failure twice, or a fifth failed try.
 
 ```text
-Gate: "backend tests" failed the same way twice in a row (<signature>), so more tries won't help. Stop and report to the owner: the goal, what is blocking you, what you tried, and this output. Push the branch and open a draft PR (--draft) so the work isn't lost.
+Gate: "backend tests" failed the same way twice in a row (<signature>), so more tries won't help. Stop and report to the hub (with no hub, to the owner): the goal, what is blocking you, what you tried, and this output. Commit and push the branch so the work isn't lost. Ask the owner before any draft PR.
 
-Gate: "backend tests" still fails after 5 tries. Stop and report to the owner: ...
+Gate: "backend tests" still fails after 5 tries. Stop and report to the hub (with no hub, to the owner): ...
 ```
 
 Turn the gate on, record a skill, or turn it off with
@@ -1012,7 +1012,7 @@ does.
 
 ## What is left
 
-1. **Cheaper gate tries.** Run lint, build and the leak scan on early tries. Run the backend tests and the security audit once, when the PR is ready. This is in a draft pull request and not in `main`. Today each try runs the steps in order.
+1. **Cheaper gate tries.** The gate can now keep slow steps for one full run before a PR goes ready. Mark each slow step `"full": true` in the project's gate file. No gate in this repo does that yet.
 2. **Telegram on Windows.** Replace the file mode check with one that works there.
 3. **Prove auto-resume.** Test a real wake, and a wake after an app restart.
 4. **New work at reset.** Add a queue of tasks that you approved, and a job that starts the next one.

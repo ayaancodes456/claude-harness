@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Your harness, end to end</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--bg:#0a2540;--bg2:#0c2b4a;--deep:#071a2e;--ink:#fff;--mut:#c4d8ea;--sky:#8fd3ff;--pink:#ff5c8a;--line:#22507c}
 *{box-sizing:border-box;min-width:0}
@@ -285,9 +282,9 @@ FAIL: 1 confirmed high+ finding</code></pre>
 - pstack:deslop was never run in this session. Run the pstack:deslop skill on the diff, fix what it finds, then record it: node ~/Projects/claude-harness/gate/until-ready.mjs ran deslop "&lt;what it found or changed&gt;"
 - pstack:no-comments was never run in this session. ...</code></pre>
 <p><strong>Try limits.</strong> The same failure twice, or a fifth failed try.</p>
-<pre><code>Gate: "backend tests" failed the same way twice in a row (&lt;signature&gt;), so more tries won't help. Stop and report to the owner: the goal, what is blocking you, what you tried, and this output. Push the branch and open a draft PR (--draft) so the work isn't lost.
+<pre><code>Gate: "backend tests" failed the same way twice in a row (&lt;signature&gt;), so more tries won't help. Stop and report to the hub (with no hub, to the owner): the goal, what is blocking you, what you tried, and this output. Commit and push the branch so the work isn't lost. Ask the owner before any draft PR.
 
-Gate: "backend tests" still fails after 5 tries. Stop and report to the owner: ...</code></pre>
+Gate: "backend tests" still fails after 5 tries. Stop and report to the hub (with no hub, to the owner): ...</code></pre>
 <p>After 5 failed tries the gate stops sending Claude back.</p>
 <h4>How to make the list better</h4>
 <ol><li>Later, consider a fail on medium security findings in risky paths.</li></ol>
@@ -397,7 +394,7 @@ export const RESUME_TASK_MARKER = 'This is the resume-paused-sessions task.';</c
 
 <div class="row" id="p-queue">
 <h3>Test queue <span class="st live">live</span></h3>
-<p><code>gate/queue.mjs</code> is one queue for the whole machine. Many sessions then do not run heavy tests at once. The default is 1 slot. The queue ignores a slot that a run holds too long, so one hung run cannot block every gate.</p>
+<p><code>gate/queue.mjs</code> is one queue for the whole machine. Many sessions then do not run heavy tests at once. The default is 1 slot. A live run keeps its slot, however long it takes.</p>
 <pre><code>// Machine-wide queue for heavy runs (tests, gates), so many sessions don't all
 // run them at once. A slot is a file in &lt;stateDir&gt;/slots; waiters are ticket
 // files in &lt;stateDir&gt;/wait, served oldest first.</code></pre>

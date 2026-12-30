@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 520" width="340" height="520" role="img">
-<title>Try limits: a failed gate run uses one try. If the same failure happens twice in a row, or 5 tries are used, Claude stops, reports and opens a draft pull request. Otherwise Claude fixes the cause and the gate runs again. A busy queue, a run already going, or a stopped hook uses no try.</title>
+<title>Try limits: a failed gate run uses one try. If the same failure happens twice in a row, or 5 tries are used, Claude stops, reports and asks before any draft pull request. Otherwise Claude fixes the cause and the gate runs again. A busy queue, a run already going, or a stopped hook uses no try.</title>
 <rect x="0" y="0" width="340" height="520" rx="14" fill="#0a2540"/>
 <rect x="1" y="1" width="338" height="518" rx="13" fill="none" stroke="#22507c" stroke-width="1.5"/>
 <rect x="20" y="16" width="300" height="50" rx="10" fill="#0f3157" stroke="#ff5c8a" stroke-width="1.5"/>
@@ -22,7 +22,7 @@
 <rect x="20" y="356" width="300" height="76" rx="10" fill="#071a2e" stroke="#ff5c8a" stroke-width="1.5"/>
 <text x="170" y="379" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#ff5c8a" text-anchor="middle">Yes to either question</text>
 <text x="170" y="400" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" text-anchor="middle">Claude stops and reports.</text>
-<text x="170" y="419" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" text-anchor="middle">It opens a draft PR.</text>
+<text x="170" y="419" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" text-anchor="middle">It asks for a draft PR.</text>
 <rect x="20" y="446" width="300" height="58" rx="10" fill="none" stroke="#22507c" stroke-width="1.5" stroke-dasharray="6 4"/>
 <text x="170" y="470" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c4d8ea" text-anchor="middle">No try used: queue busy,</text>
 <text x="170" y="489" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#c4d8ea" text-anchor="middle">run already going, or hook stopped.</text>
