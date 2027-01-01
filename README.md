@@ -16,7 +16,7 @@ This harness runs on Claude Code only. Its base is the public
 [RishabhSFI/claude-harness-starter](https://github.com/RishabhSFI/claude-harness-starter).
 
 [docs/guide.html](docs/guide.html) is the guide as one web page.
-It shows the state on 2026-12-28. Download the file and open it in a browser.
+Download the file and open it in a browser.
 
 ## Contents
 
