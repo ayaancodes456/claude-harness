@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 650" width="340" height="650" role="img">
+<title>Gate steps: Claude tries to stop, the run waits for a test slot, then backend tests, frontend lint, frontend build, frontend leak scan, security audit and pstack evidence run in order. All pass: commit, push and ask for the pull request. The first failing step sends Claude back with the output.</title>
+<rect x="0" y="0" width="340" height="650" rx="14" fill="#0a2540"/>
+<rect x="1" y="1" width="338" height="648" rx="13" fill="none" stroke="#22507c" stroke-width="1.5"/>
+<rect x="20" y="16" width="300" height="50" rx="10" fill="#0f3157" stroke="#8fd3ff" stroke-width="1.5"/>
+<text x="170" y="37" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Claude tries to stop</text>
+<text x="170" y="56" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c4d8ea" text-anchor="middle">the gate is on for this session</text>
+<path d="M170 66V82M165 77L170 83L175 77" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="84" width="300" height="50" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="170" y="105" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">Wait for a test slot</text>
+<text x="170" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c4d8ea" text-anchor="middle">one machine-wide queue</text>
+<path d="M170 134V150M165 145L170 151L175 145" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="12" y="152" width="316" height="352" rx="12" fill="#071a2e" stroke="#22507c" stroke-width="1.5"/>
+<text x="170" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#8fd3ff" text-anchor="middle">Steps of an example gate</text>
+<rect x="28" y="186" width="284" height="40" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="44" y="211" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#ffffff" text-anchor="start">1  backend tests</text>
+<path d="M170 226V236M165 231L170 237L175 231" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="238" width="284" height="40" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="44" y="263" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#ffffff" text-anchor="start">2  frontend lint</text>
+<path d="M170 278V288M165 283L170 289L175 283" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="290" width="284" height="40" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="44" y="315" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#ffffff" text-anchor="start">3  frontend build</text>
+<path d="M170 330V340M165 335L170 341L175 335" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="342" width="284" height="40" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="44" y="367" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#ffffff" text-anchor="start">4  frontend leak scan</text>
+<path d="M170 382V392M165 387L170 393L175 387" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="394" width="284" height="40" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="44" y="419" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#ffffff" text-anchor="start">5  security audit</text>
+<path d="M170 434V444M165 439L170 445L175 439" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="28" y="446" width="284" height="40" rx="10" fill="#0f3157" stroke="#22507c" stroke-width="1.5"/>
+<text x="44" y="471" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#ffffff" text-anchor="start">6  pstack evidence</text>
+<path d="M170 504V522M165 517L170 523L175 517" fill="none" stroke="#8fd3ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20" y="524" width="300" height="50" rx="10" fill="#0f3157" stroke="#8fd3ff" stroke-width="1.5"/>
+<text x="170" y="545" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#ffffff" text-anchor="middle">All pass</text>
+<text x="170" y="564" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#c4d8ea" text-anchor="middle">commit, push, ask for the PR</text>
+<rect x="20" y="588" width="300" height="48" rx="10" fill="#0f3157" stroke="#ff5c8a" stroke-width="1.5"/>
+<text x="170" y="608" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" text-anchor="middle">A step fails: the rest do not run.</text>
+<text x="170" y="627" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#ffffff" text-anchor="middle">Claude gets the output and fixes it.</text>
+</svg>

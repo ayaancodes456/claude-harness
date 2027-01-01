@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The harness, end to end</title>
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--bg2:#0c2b4a;--deep:#071a2e;--ink:#fff;--mut:#c4d8ea;--sky:#8fd3ff;--pink:#ff5c8a;--line:#22507c}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+section.band:nth-of-type(even){background:var(--bg2)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:300;font-size:clamp(40px,6vw,52px);line-height:1.05;margin:0 0 18px}
+h2{font-weight:300;font-size:clamp(32px,4.4vw,46px);line-height:1.05;margin:0 0 14px}
+h3{font-weight:600;font-size:19px;line-height:1.3;margin:0 0 8px}
+h4{font-weight:600;font-size:17px;margin:18px 0 4px}
+p,li{max-width:70ch}
+p{margin:0 0 12px}
+ul,ol{padding-left:1.2em;margin:0 0 12px}
+li{margin:0 0 6px}
+a{color:var(--sky);text-underline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.mut{color:var(--mut)}
+.small{font-size:15px}
+code{font:.86em/1.4 ui-monospace,Consolas,"Cascadia Mono",monospace;color:#e6f5ff;overflow-wrap:anywhere}
+pre{background:var(--deep);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font:14px/1.5 ui-monospace,Consolas,"Cascadia Mono",monospace;margin:8px 0 12px;color:#e6f5ff}
+pre code{overflow-wrap:normal;white-space:pre;font-size:inherit}
+.src{font-size:14px;color:var(--mut);margin:-4px 0 12px}
+.live{color:var(--sky);border-color:var(--sky)}
+.pr{color:var(--pink);border-color:var(--pink)}
+.off{color:#fff;border:1px dashed #fff}
+.hero{padding-top:clamp(28px,5vw,72px)}
+.lede{font-size:clamp(18px,2vw,21px);color:var(--mut);max-width:40ch}
+.dia svg{width:100%;max-width:470px;height:auto;display:block;margin:24px auto 0}
+@media(min-width:900px){.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:56px;align-items:center}.dia svg{margin-top:0}}
+nav.toc{background:var(--deep);border-block:1px solid var(--line)}
+@media(min-width:900px){nav.toc{position:sticky;top:0;z-index:5}}
+.scroll{display:flex;gap:4px;overflow-x:auto;padding:6px max(5vw,16px);max-width:1340px;margin:0 auto}
+.scroll a{flex:none;display:flex;align-items:center;min-height:44px;padding:0 14px;color:var(--ink);text-decoration:none;border-radius:99px;font-size:16px}
+.scroll a:hover{background:#123a62}
+.sec{display:grid;gap:8px 56px}
+@media(min-width:900px){.sec{grid-template-columns:minmax(0,1fr) minmax(0,2.4fr)}.sec>.lead{position:sticky;top:84px;align-self:start}}
+.lead p{color:var(--mut)}
+.row{border-top:1px solid var(--line);padding:20px 0}
+.row:first-child{border-top:0;padding-top:4px}
+.row h3 .st{margin-left:8px}
+.kv{display:grid;gap:2px 18px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:640px){.kv{grid-template-columns:minmax(0,9em) minmax(0,1fr)}}
+.kv dt{font-weight:600;color:var(--mut);font-size:15px;padding-top:2px}
+.kv dd{margin:0 0 8px}
+table{border-collapse:collapse;width:100%;margin:8px 0 16px}
+th,td{text-align:left;vertical-align:top;padding:10px 10px 10px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--mut);font-size:15px}
+.box{border:1px solid var(--pink);border-radius:8px;padding:16px 18px;margin:12px 0 20px;background:rgba(255,92,138,.07)}
+.box.sky{border-color:var(--sky);background:rgba(143,211,255,.06)}
+.box h3{margin-bottom:6px}
+#dV{font-weight:600;margin:6px 0 0}
+#dV.bad{color:var(--pink)}
+button.copy{min-height:44px;padding:0 18px;font:inherit;font-size:15px;background:transparent;color:var(--sky);border:1px solid var(--sky);border-radius:99px;cursor:pointer;margin-top:6px}
+.next{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.next a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:99px;text-decoration:none;color:var(--ink)}
+footer{background:var(--deep);border-top:1px solid var(--line)}
+@media(max-width:600px){pre,pre code{white-space:pre-wrap;overflow-wrap:anywhere}table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-size:13px;padding-top:2px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band hero">
+<div class="wrap">
+<div>
+<h1>The harness, end to end</h1>
+<p class="lede">One chat starts the work. Four hooks hold the line.</p>
+<p>A hub chat starts one worker session per task. A gate keeps each worker going until the project's checks pass. A wall hook reads every shell command and blocks the unsafe ones, merges included. A wiki carries facts between chats.</p>
+</div>
+<div class="dia">
+<svg viewBox="0 0 340 556" role="img" aria-labelledby="dgT dgD" font-family="Hanken Grotesk, system-ui, sans-serif">
+<title id="dgT">How the harness parts connect</title>
+<desc id="dgD">You talk to the hub chat. The hub starts worker sessions. Each worker runs the gate and asks before it opens a pull request. Then the merge wall runs pr-check before a merge, which needs your yes. walls.mjs reads every shell command. The wiki, upkeep jobs, test queue and PR steward sit beside the flow.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8fd3ff"/></marker></defs>
+<rect x="4" y="168" width="24" height="384" rx="5" fill="#123a62" stroke="#8fd3ff"/>
+<text transform="translate(21 360) rotate(-90)" text-anchor="middle" font-size="13" fill="#fff">walls.mjs reads every shell command</text>
+<g font-size="13" fill="#fff">
+<rect x="36" y="8" width="180" height="64" rx="6" fill="#0f3157" stroke="#ffffff"/>
+<text x="48" y="30" font-size="15" font-weight="600">You</text><text x="48" y="48" fill="#c4d8ea">phone or laptop</text><text x="48" y="64" fill="#ffffff">every public step</text>
+<rect x="36" y="88" width="180" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="48" y="110" font-size="15" font-weight="600">Hub chat</text><text x="48" y="128" fill="#c4d8ea">cos.mjs · /cos</text>
+<rect x="36" y="168" width="180" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="48" y="190" font-size="15" font-weight="600">Worker sessions</text><text x="48" y="208" fill="#c4d8ea">one task, one worktree</text>
+<rect x="36" y="248" width="180" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="48" y="270" font-size="15" font-weight="600">Gate · /until-ready</text><text x="48" y="288" fill="#c4d8ea">qa-gate.mjs Stop hook</text>
+<rect x="36" y="328" width="180" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="48" y="350" font-size="15" font-weight="600">Pull request</text><text x="48" y="368" fill="#c4d8ea">pr-check grades it</text>
+<rect x="36" y="408" width="180" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="48" y="430" font-size="15" font-weight="600">Merge wall</text><text x="48" y="448" fill="#c4d8ea">walls runs pr-check</text>
+<rect x="36" y="488" width="180" height="64" rx="6" fill="#0f3157" stroke="#ffffff"/>
+<text x="48" y="510" font-size="15" font-weight="600">Merge</text><text x="48" y="528" fill="#c4d8ea">only after your yes</text><text x="48" y="544" fill="#ffffff">your call</text>
+<rect x="226" y="88" width="110" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="236" y="110" font-size="14" font-weight="600">Wiki</text><text x="236" y="128" fill="#c4d8ea">wiki.mjs</text>
+<rect x="226" y="168" width="110" height="64" rx="6" fill="#0f3157" stroke="#ffffff" stroke-dasharray="4 3"/>
+<text x="236" y="190" font-size="14" font-weight="600">Upkeep jobs</text><text x="236" y="208" fill="#c4d8ea">scheduled/</text><text x="236" y="224">you install it</text>
+<rect x="226" y="248" width="110" height="64" rx="6" fill="#0f3157" stroke="#8fd3ff"/>
+<text x="236" y="270" font-size="14" font-weight="600">Test queue</text><text x="236" y="288" fill="#c4d8ea">queue.mjs</text>
+<rect x="226" y="328" width="110" height="64" rx="6" fill="#0f3157" stroke="#ffffff" stroke-dasharray="4 3"/>
+<text x="236" y="350" font-size="14" font-weight="600">PR steward</text><text x="236" y="368" fill="#c4d8ea">pr-sweep.mjs</text><text x="236" y="384">you install it</text>
+</g>
+<g stroke="#8fd3ff" stroke-width="2" marker-end="url(#ah)">
+<line x1="126" y1="72" x2="126" y2="86"/><line x1="126" y1="152" x2="126" y2="166"/><line x1="126" y1="232" x2="126" y2="246"/><line x1="126" y1="312" x2="126" y2="326"/><line x1="126" y1="392" x2="126" y2="406"/><line x1="126" y1="472" x2="126" y2="486"/>
+</g>
+<g stroke="#c4d8ea" stroke-width="1.5" stroke-dasharray="3 3">
+<line x1="216" y1="120" x2="226" y2="120"/><line x1="216" y1="200" x2="226" y2="200"/><line x1="216" y1="280" x2="226" y2="280"/><line x1="216" y1="360" x2="226" y2="360"/>
+</g>
+</svg>
+</div>
+</div>
+</header>
+
+<nav class="toc" aria-label="Sections">
+<div class="scroll">
+<a href="#start">Start here</a><a href="#parts">Each part</a><a href="#gate">Work gate</a><a href="#pstack">pstack</a><a href="#autonomy">Autonomy</a>
+</div>
+</nav>
+
+<section class="band" id="start">
+<div class="wrap sec">
+<div class="lead">
+<h2>Start here</h2>
+<p>What the harness is, how the parts connect, and where each one lives on disk.</p>
+</div>
+<div>
+<div class="row">
+<h3>In plain words</h3>
+<ul>
+<li>You talk to one hub chat. It starts a worker session for each task. Each worker gets its own git worktree.</li>
+<li>A worker types <code>/until-ready</code>. Then a Stop hook sends it back to work until the project's checks pass. Then it asks before it opens a PR.</li>
+<li>A PreToolUse hook, <code>walls.mjs</code>, reads every Bash and PowerShell command. It blocks pushes to other remotes, <code>gh</code> calls on other repos, and merges that fail <code>pr-check</code>.</li>
+<li>A wiki keeps facts between chats. Job prompts can resume paused chats, review the day, review and fix PRs, and clean up. You create each job yourself.</li>
+<li>pstack is the working style that workers follow. The gate checks two of its skills ran.</li>
+</ul>
+</div>
+<div class="row">
+<h3>The four hooks</h3>
+<p>All four run from the main checkout, <code>~/Projects/claude-harness</code>.</p>
+<dl class="kv">
+<dt>UserPromptSubmit</dt><dd><code>cos.mjs hook</code>. Adds a note when a prompt names a project in another folder. Warns when a chat grows too big.</dd>
+<dt>SessionStart</dt><dd><code>cos.mjs coord --hook</code>. Lists claimed and running work.</dd>
+<dt>Stop</dt><dd><code>gate/qa-gate.mjs</code>. Runs the project's checks when a session with the gate on tries to stop.</dd>
+<dt>PreToolUse</dt><dd><code>walls.mjs</code>, on Bash and PowerShell. Blocks commands that break your rules.</dd>
+</dl>
+</div>
+<div class="row">
+<h3>Where each part lives</h3>
+<table class="stack">
+<thead><tr><th>Part</th><th>Where on disk</th></tr></thead>
+<tbody>
+<tr><td>Harness code</td><td><code>~\Projects\claude-harness</code></td></tr>
+<tr><td>Hub skill</td><td><code>skills/cos/</code>, linked at <code>~/.claude/skills/cos</code></td></tr>
+<tr><td>Walls</td><td><code>walls.mjs</code></td></tr>
+<tr><td>Gate</td><td><code>gate/qa-gate.mjs</code>, <code>skills/until-ready/</code></td></tr>
+<tr><td>Work gate</td><td><code>gates/&lt;project-id&gt;.json</code> in the harness or an extras folder</td></tr>
+<tr><td>Wiki</td><td><code>wiki/</code> in the harness folder, git-ignored</td></tr>
+<tr><td>Job prompts</td><td><code>scheduled/*.md</code></td></tr>
+<tr><td>Helper agents</td><td><code>~/.claude/agents/</code>: reader, history-reader, test-runner</td></tr>
+<tr><td>Global rules</td><td><code>~/.claude/CLAUDE.md</code>, <code>~/.claude/pstack-models.md</code></td></tr>
+<tr><td>pstack</td><td><code>~/.claude/plugins/cache/pstack-claude/pstack</code></td></tr>
+<tr><td>Test queue state</td><td><code>~/.claude/harness-queue</code></td></tr>
+<tr><td>Worktrees</td><td><code>.claude/worktrees/</code> under each repo.</td></tr>
+</tbody>
+</table>
+</div>
+<div class="next"><a href="#parts">Next: each part in depth</a></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="parts">
+<div class="wrap sec">
+<div class="lead">
+<h2>Each part in depth</h2>
+<p>For each part: what it does, its file and a real code quote.</p>
+</div>
+<div>
+
+<div class="row" id="p-hub">
+<h3>Hub</h3>
+<p><code>cos.mjs</code> and <code>skills/cos/</code>. The hub chat reads <code>projects.json</code>, starts worker sessions, and tracks them. Its hook adds a wrong-folder note and a chat-size warning (<code>size-guard.mjs</code>).</p>
+<pre><code>// The hub is the session started in the harness folder itself, not a worktree under it.
+const isHubCwd = (cwd) =&gt; {</code></pre>
+</div>
+
+<div class="row" id="p-walls">
+<h3>Walls</h3>
+<p><code>walls.mjs</code>, a PreToolUse hook on Bash and PowerShell. It first converts a PowerShell command to shell syntax, so both shells meet the same checks.</p>
+<pre><code>//   1. `git push` goes only to `origin` (a named remote, a URL, or the branch's default push remote).
+//   2. `gh pr ...` and `gh repo ...` name the repo (-R/--repo) and it is the owner/repo of the folder's origin.
+//   3. `cos.mjs pr-automerge` and `HARNESS_AUTOMERGE=1 gh pr merge` are refused: the PR steward never merges.</code></pre>
+<p class="src">walls.mjs</p>
+<ul>
+<li><code>gh pr merge</code> runs only when <code>cos.mjs pr-check</code> passes.</li>
+<li>Rules 4 to 6 need a flag on that one command, set after your yes:<ul><li><code>HARNESS_OWNER_GO_LIVE=1</code> for production.</li><li><code>HARNESS_OWNER_SPEND=1</code> for paid resources.</li><li><code>HARNESS_OWNER_PUSH=1</code> for a public branch.</li></ul></li>
+</ul>
+</div>
+
+<div class="row" id="p-gate">
+<h3>Gate and /until-ready</h3>
+<p><code>gate/qa-gate.mjs</code> and <code>skills/until-ready/</code>. <code>/until-ready</code> turns the gate on for one session. Each time Claude tries to stop, the hook runs the checks. On a failure it sends Claude back with the output, up to 5 tries. Then one more step, "pstack evidence", checks that deslop and no-comments ran on the final diff.</p>
+<pre><code>// Stop hook: while a session has the gate on (/until-ready), Claude can't end
+// its turn until the project's checks pass. On failure it sends Claude back to</code></pre>
+<p class="src">gate/qa-gate.mjs</p>
+<p>The gate reads <code>.claude/gate.json</code> in the project. With no such file, it uses <code>gates/&lt;project-id&gt;.json</code> in the harness or in an extras folder that <code>projects.json</code> lists, so a repo does not have to carry gate files.</p>
+<h4>What a failure looks like</h4>
+<p class="small mut">These messages come from a test of one gate. Each fault was put in on purpose. Paths, file names, test names and counts are replaced.</p>
+<p><strong>Every failed try starts with this.</strong> Any step.</p>
+<pre><code>Gate, try 1 of 5: "&lt;check&gt;" failed in &lt;worktree&gt;. Gate on for &lt;n&gt; min. Stops at 5 tries or the same failure twice. Goal: &lt;goal&gt;
+Project rules:
+- Don't edit tests to get through the gate.
+- Don't commit gate files or .claude/loop/ to this repo.
+Fix the cause, never the check, then end your turn again and the gate reruns.
+Before you end your turn, append one line to &lt;main&gt;\.claude\loop\&lt;session&gt;.deadends.md saying what you tried and what came of it, so later tries don't repeat it.</code></pre>
+<p><strong>Lint.</strong> A let variable that never changes.</p>
+<pre><code>&lt;worktree&gt;\frontend\src\lib\example.ts
+  3:5  error  'total' is never reassigned. Use 'const' instead  prefer-const
+...
+✖ &lt;n&gt; problems (1 error, &lt;n&gt; warnings)
+[ELIFECYCLE] Command failed with exit code 1.</code></pre>
+<p><strong>Build.</strong> A string put into a number.</p>
+<pre><code>src/lib/example.ts(3,14): error TS2322: Type 'string' is not assignable to type 'number'.
+[ELIFECYCLE] Command failed with exit code 1.
+$ next build
+Failed to type check.</code></pre>
+<p><strong>Leak scan.</strong> A fake secret key in the code.</p>
+<pre><code>&lt;worktree&gt;\frontend\.next\static: &lt;n&gt; files
+  ! stripe test secret key in chunks\&lt;chunk&gt;.js: sk_test_...(28 chars)
+
+leak-scan: &lt;n&gt; finding(s)</code></pre>
+<p><strong>Backend tests.</strong> A value removed from the code.</p>
+<pre><code>&lt;n&gt; new failing ids in &lt;n&gt; shards. Those shards run again.
+FAILED tests/test_example.py::test_unit_name[pct]
+FAILED tests/test_example.py::test_format[12.5-pct]
+Failures: base &lt;n&gt;, head &lt;n&gt;, new &lt;n&gt;, fixed 0.</code></pre>
+<p><strong>Security audit.</strong> A new route with no sign-in that returns user data.</p>
+<pre><code>critical confirmed backend/app/main.py:&lt;line&gt; Unauthenticated endpoint returns every user's email and password hash
+  fix: Delete the &lt;name&gt; route and handler. Adding authentication is not enough, because password hashes should never be returned by an API. ...
+FAIL: 1 confirmed high+ finding</code></pre>
+<p><strong>pstack evidence.</strong> No deslop or no-comments run.</p>
+<pre><code>pstack evidence missing:
+- pstack:deslop was never run in this session. Run the pstack:deslop skill on the diff, fix what it finds, then record it: node ~/Projects/claude-harness/gate/until-ready.mjs ran deslop "&lt;what it found or changed&gt;"
+- pstack:no-comments was never run in this session. ...</code></pre>
+<p><strong>Try limits.</strong> The same failure twice, or a fifth failed try.</p>
+<pre><code>Gate: "backend tests" failed the same way twice in a row (&lt;signature&gt;), so more tries won't help. Stop and report to the hub (with no hub, to the owner): the goal, what is blocking you, what you tried, and this output. Commit and push the branch so the work isn't lost. Ask the owner before any draft PR.
+
+Gate: "backend tests" still fails after 5 tries. Stop and report to the hub (with no hub, to the owner): ...</code></pre>
+<p>After 5 failed tries the gate stops sending Claude back.</p>
+<h4>When the gate runs</h4>
+<ul><li>It is not on a timer. The Stop hook runs it only when a worker with <code>/until-ready</code> on tries to stop.</li><li>It gives at most 5 failed tries (it also stops after the same failure twice in a row). It caches the base result once per base commit.</li><li>A machine-wide queue runs one heavy job at a time.</li><li>A slow step can have <code>"full": true</code>. The Stop hook skips it. <code>node gate/qa-gate.mjs full</code> runs every step once, before a PR goes ready.</li></ul>
+</div>
+
+<div class="row" id="p-steward">
+<h3>PR steward</h3>
+<p><code>pr-sweep.mjs</code>, <code>pr-policy.mjs</code>, <code>scheduled/pr-steward.md</code>. It is not a skill. A scheduled task runs the prompt. The prompt calls <code>pr-sweep</code> to plan each open PR. It runs reviewers and fixers. It never merges. It tells you which PRs are ready for your yes.</p>
+<pre><code>// The PR steward's planner: looks at every open PR across the projects in projects.json and says what the steward
+// should do with each. It plans and prints; it never merges, pushes or comments. The scheduled task (scheduled/pr-steward.md)</code></pre>
+<p class="src">pr-sweep.mjs</p>
+<ul>
+<li>How walls runs a PR check: <code>walls.mjs</code> starts <code>cos.mjs pr-check &lt;PR&gt;</code>. Walls allows the merge only when the first line says PASS.</li>
+<li>Schedule: weekdays at 9:00 and 15:00, cron <code>0 9,15 * * 1-5</code>.</li>
+</ul>
+</div>
+
+<div class="row" id="p-wiki">
+<h3>Wiki</h3>
+<p><code>wiki.mjs</code> and <code>skills/wiki/</code>. It lives in <code>wiki/</code> in the main harness checkout.</p>
+<pre><code>    const wikiDir = resolve(flags.wiki ?? join(mainCheckout(SELF_DIR), 'wiki'));</code></pre>
+<p class="src">wiki.mjs</p>
+<ul>
+<li>Git ignores <code>wiki/</code>, so GitHub has no copy. In a private repo, <code>git add -f</code> makes git track it.</li>
+<li>The wiki holds decisions and open work. Auto-memory holds how you work.</li>
+</ul>
+<p class="src">Sources: <a href="https://code.claude.com/docs/en/memory">memory</a>, <a href="https://code.claude.com/docs/en/skills">skills</a>, <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">context engineering</a>, <a href="https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices">skill best practices</a>.</p>
+</div>
+
+<div class="row" id="p-upkeep">
+<h3>Upkeep jobs</h3>
+<p><code>scheduled/*.md</code> are prompts for desktop scheduled tasks. Each file says: "The owner creates the task; no session creates it on its own."</p>
+<table class="stack">
+<thead><tr><th>Prompt</th><th>Proposed schedule</th><th>Cron</th></tr></thead>
+<tbody>
+<tr><td><code>daily-review.md</code></td><td>daily 7:30</td><td><code>30 7 * * *</code></td></tr>
+<tr><td><code>morning-brief.md</code></td><td>weekdays</td><td><code>0 8 * * 1-5</code></td></tr>
+<tr><td><code>pr-steward.md</code></td><td>weekdays, 9:00 and 15:00</td><td><code>0 9,15 * * 1-5</code></td></tr>
+<tr><td><code>resume-paused.md</code></td><td>every 30 min</td><td><code>*/30 * * * *</code></td></tr>
+<tr><td><code>cleanup.md</code></td><td>1st and 15th, 9:00</td><td><code>0 9 1,15 * *</code></td></tr>
+</tbody>
+</table>
+<h4>Daily review and morning brief</h4>
+<dl class="kv">
+<dt>Daily review, 7:30</dt><dd>"What did the agents do wrong yesterday?" The harness checks itself. It reads the last 24 hours of sessions and follows <code>REVIEW.md</code>. It fixes repeated mistakes with a hook, rule or check. It runs the leak scan on your sites. It writes <code>reports/&lt;date&gt;.md</code> and commits it. You read it only when it flags something.</dd>
+<dt>Morning brief, 8:00</dt><dd>"What needs you today?" It is for you and changes no project. It runs <code>cos.mjs status</code>, lists open sessions, reads the daily review and lints the wiki. It writes <code>reports/cos-&lt;date&gt;.md</code> for the hub to read to you.</dd>
+</dl>
+</div>
+
+<div class="row" id="p-limits">
+<h3>Limits and usage resume</h3>
+<p><code>limits.mjs</code> and <code>scheduled/resume-paused.md</code>. <code>limits.mjs</code> reads transcripts in <code>~/.claude/projects</code>. It finds chats that stopped at a usage limit and works out when each limit resets. With no reset time it assumes 5 hours. The job then wakes each due chat with one fixed message.</p>
+<pre><code>// Finds Claude Code sessions that stopped at a usage limit, and when each limit resets.
+export const RESUME_TASK_MARKER = 'This is the resume-paused-sessions task.';</code></pre>
+<p class="src">limits.mjs. The marker stops the job from waking its own runs.</p>
+<h4>Windows limits</h4>
+<ul>
+<li>A closed laptop lid can still put the PC to sleep.</li>
+<li>Tasks run only with the app open and the PC awake. On wake you get one catch-up run (<a href="https://code.claude.com/docs/en/desktop-scheduled-tasks">doc</a>).</li>
+<li>Windows Update can restart the PC. It is not checked whether the app reopens.</li>
+<li>Closing the app takes Remote Control offline.</li>
+<li>Time zones are fine, because reset times are absolute.</li>
+<li>With usage credits on, work at a limit may spend credits instead of pausing.</li>
+</ul>
+</div>
+
+<div class="row" id="p-worktrees">
+<h3>Worktrees and cleanup</h3>
+<p><code>worktrees.mjs</code> lists each linked worktree: dirty files, commits ahead, merged or gone, and age. <code>cos.mjs worktrees</code> shows them. <code>cleanup.mjs</code> reports disk use, stale worktrees, old files and leftover processes. The <code>cleanup.md</code> job also lists idle sessions. <code>--apply</code> archives old files. It removes no worktree. It prints the one remove command for your yes.</p>
+<pre><code> * The state of one inspected worktree. 'work': a removal would lose something. 'stale': nothing would be lost, it is
+ * merged and older than a day (a fresh one may belong to a session just starting), so the owner may say yes to its
+ * removal.</code></pre>
+<p class="src">worktrees.mjs</p>
+</div>
+
+<div class="row" id="p-queue">
+<h3>Test queue</h3>
+<p><code>gate/queue.mjs</code> is one queue for the whole machine. Many sessions then do not run heavy tests at once. The default is 1 slot. A live run keeps its slot, however long it takes.</p>
+<pre><code>// Machine-wide queue for heavy runs (tests, gates), so many sessions don't all
+// run them at once. A holder is a file in &lt;stateDir&gt;/slots; waiters are ticket
+// files in &lt;stateDir&gt;/wait, served oldest first.</code></pre>
+<p class="src">gate/queue.mjs. The test-runner agent runs every command through it.</p>
+</div>
+
+<div class="next"><a href="#start">Back: start here</a><a href="#gate">Next: the work gate</a></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="gate">
+<div class="wrap sec">
+<div class="lead">
+<h2>The work gate</h2>
+<p>Six checks. The gate lives outside the work repo: <code>gates/&lt;project-id&gt;.json</code>.</p>
+</div>
+<div>
+<div class="row">
+<h3>Before the steps</h3>
+<p>"prepare" works out the base result once per base commit. The base is the merge-base of your branch and <code>origin/main</code>. It caches the result in <code>~/.claude/harness-gate/&lt;project-id&gt;</code>. Rules for the worker: "Don't edit tests to get through the gate." Tries: 5.</p>
+</div>
+<div class="row">
+<table class="stack">
+<thead><tr><th>Step</th><th>What runs</th><th>Pass means</th></tr></thead>
+<tbody>
+<tr><td>backend tests</td><td>pytest in Docker, with no network and read-only mounts</td><td>The branch adds no failing test id that the base lacks. The base branch can have failing tests, so this compares; it does not need zero. A new failure that passes on a shard rerun counts as flaky.</td></tr>
+<tr><td>frontend lint</td><td><code>corepack pnpm install --frozen-lockfile</code>, then <code>pnpm lint</code></td><td>Exit code 0.</td></tr>
+<tr><td>frontend build</td><td><code>pnpm build</code></td><td>Exit code 0.</td></tr>
+<tr><td>frontend leak scan</td><td><code>gate/leak-scan.mjs</code> on <code>frontend/.next/static</code></td><td>No key shapes in the files that ship.</td></tr>
+<tr><td>security audit</td><td><code>gate/security-audit.mjs</code>: headless Claude Code with the security-audit skill on the diff, on Opus, 600 s</td><td>No confirmed finding at high or above.</td></tr>
+<tr><td>pstack evidence</td><td>Added by <code>qa-gate.mjs</code> to every gate</td><td>A <code>pstack:deslop</code> and a <code>pstack:no-comments</code> Skill call in the transcript, plus markers made on the current tree.</td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="next"><a href="#parts">Back: each part</a><a href="#pstack">Next: pstack</a></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="pstack">
+<div class="wrap sec">
+<div class="lead">
+<h2>pstack and poteto-mode</h2>
+<p>pstack is a plugin. poteto-mode is its main skill. The harness checks two of its skills at the gate.</p>
+</div>
+<div>
+<div class="row">
+<h3>What pstack is</h3>
+<p>The plugin is "pstack (Claude Code port)", MIT license. It is a Claude Code port of pstack for Cursor. It brings skills, agents and a SessionStart hook that loads its routing.</p>
+</div>
+<div class="row">
+<h3>What poteto-mode does</h3>
+<ul>
+<li><strong>Non-negotiables.</strong> Restate the goal first. Name the data shape before code. Unslop all prose. Run <code>/deslop</code> before a commit and no-comments before a review. Prove it works.</li>
+<li><strong>Playbooks.</strong> Files such as feature, bug-fix, shipping, autonomous-run and pause-safely (<code>skills/poteto-mode/playbooks/</code>). Workers follow them, so you need not read them all. Two are worth a skim: autonomous-run (what a worker does when you are not watching) and pause-safely (how a chat stops at a limit).</li>
+<li><strong>Autonomy.</strong> "Just do it" for reversible work. "Always pause" for irreversible writes such as deploys, data deletion and customer messages.</li>
+<li><strong>Subagents.</strong> Delegate to <code>pstack:poteto-agent</code>, with a model set per role in <code>~/.claude/pstack-models.md</code>.</li>
+</ul>
+</div>
+<div class="row">
+<h3>Where the harness uses it</h3>
+<table class="stack">
+<thead><tr><th>Where</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>~/.claude/CLAUDE.md</code>, "Build with pstack"</td><td>Load poteto-mode for anything beyond a one-line change.</td></tr>
+<tr><td><code>cos.mjs</code></td><td>Each new project's CLAUDE.md tells workers to load <code>pstack:poteto-mode</code>, delegate to <code>pstack:poteto-agent</code>, run deslop and no-comments, and add a "## pstack checklist".</td></tr>
+<tr><td><code>gate/qa-gate.mjs</code></td><td><code>PSTACK_SKILLS = ["deslop", "no-comments"]</code> drives the "pstack evidence" gate step.</td></tr>
+<tr><td><code>cos-tools.mjs</code></td><td><code>pr-check</code> needs a "## pstack checklist" with five ticked items.</td></tr>
+<tr><td><code>review-record.mjs</code></td><td><code>SENIOR_REVIEWS = ['thermos', 'interrogate']</code> for risky PRs.</td></tr>
+<tr><td><code>install.sh</code></td><td>Links <code>global/pstack-models.md</code> into <code>~/.claude</code>.</td></tr>
+</tbody>
+</table>
+<p>What no code checks: that a worker followed poteto-mode. RULES.md calls it "hook, warn only".</p>
+</div>
+<div class="next"><a href="#gate">Back: work gate</a><a href="#autonomy">Next: autonomy</a></div>
+</div>
+</div>
+</section>
+
+<section class="band" id="autonomy">
+<div class="wrap sec">
+<div class="lead">
+<h2>Autonomy: your phone, and work that starts itself</h2>
+<p>Phone control works through Remote Control and the Claude app. Auto-resume needs one scheduled task and a PC that stays awake.</p>
+</div>
+<div>
+<div class="row">
+<h3>Goal 1: start sessions and decide from your phone</h3>
+<div class="box sky">
+<h4 style="margin-top:0">What Duet is</h4>
+<p>Claude Duet is an Anthropic app. You message Claude the way you message a person. It runs on its own computer in the cloud and keeps working after you close the app. It runs on iPhone, Android, Mac and the web at claude.ai/duet, on Pro, Max, Ultra and Team plans.</p>
+<ul>
+<li>It can start a Claude Code session and send a message to one. It asks you first, unless you allow it always. For a session on your computer, it may ask you to limit the chat to trusted devices.</li>
+<li>It asks before important actions, such as sending email.</li>
+<li>Its morning brief and check-ins count to your weekly limit, not the 5-hour one.</li>
+</ul>
+<p class="src">Source: <a href="https://support.claude.com/en/articles/17631495-get-started-with-claude-duet">support.claude.com, Get started with Claude Duet</a>.</p>
+</div>
+<table class="stack">
+<thead><tr><th>Option</th><th>What it does</th><th>What it needs</th></tr></thead>
+<tbody>
+<tr><td>Remote Control</td><td>Drive or start a session on your PC from the Claude app (Code tab, Devices) or claude.ai/code. Your local files and MCP servers stay available. Hooks, walls included, still run, because the session runs on your PC. The PC must be awake and the app running. <a href="https://code.claude.com/docs/en/remote-control">Doc</a>.</td><td>The desktop setting.</td></tr>
+<tr><td>Push notifications</td><td>A push when a task finishes or needs a decision. In <code>/config</code>: "Push when Claude decides" and "Push when actions required". No push while you type at the terminal.</td><td>Turn on both toggles.</td></tr>
+<tr><td>Approve from the phone</td><td>The phone answers permission prompts in Manual, Accept edits, Plan and Auto modes. It has no Bypass mode. <a href="https://code.claude.com/docs/en/mobile">Doc</a>.</td><td>Remote Control.</td></tr>
+<tr><td>Cloud sessions</td><td>Run with your PC off, on a GitHub clone. No local Outlook, Teams or files. <a href="https://code.claude.com/docs/en/claude-code-on-the-web">Doc</a>.</td><td>GitHub-only work.</td></tr>
+<tr><td>Duet</td><td>A cloud agent for decisions and messages. It can start and message Claude Code sessions.</td><td>Run the test below first.</td></tr>
+</tbody>
+</table>
+<h4>Duet to hub: the 10-minute test</h4>
+<ol><li>Turn on Remote Control for the hub chat (<code>/remote-control</code>).</li><li>From Duet on your phone, ask it to send the hub a harmless question, such as "what PRs are open?".</li><li>Check that the hub answers and that Duet shows the reply.</li></ol>
+<p>Not confirmed: that replies come back into Duet, the exact path (a guess: Remote Control), and that Duet can reach a chat that is already running. If the test fails, message the hub from the Claude app (Code, then Devices).</p>
+<h4>Set up Remote Control</h4>
+<ol>
+<li><strong>Desktop app.</strong> Settings, Code, "Use Remote Control from your phone and other devices": pick <strong>Continue and start new sessions</strong>.</li>
+<li><strong>Folders.</strong> Add your project folders and the harness to the Folders list.</li>
+<li><strong>Current chat.</strong> In the hub chat, type <code>/remote-control</code>.</li>
+<li><strong>Phone.</strong> Install the Claude app with the same account and org. Allow notifications. Go to Code, Devices, your PC.</li>
+<li><strong>Push.</strong> Turn on "Push when actions required" and "Push when Claude decides". The settings keys are <code>inputNeededNotifEnabled</code> and <code>agentPushNotifEnabled</code>.</li>
+<li><strong>PC awake.</strong> Plug it in, set the lid on power to "Do nothing", keep the app open with "Keep computer awake" on.</li>
+</ol>
+<p>Missing chats on the phone are expected. A local chat shows only while Remote Control is connected for it. Cloud chats and local chats are separate lists. Docs: <a href="https://code.claude.com/docs/en/remote-control">Remote Control</a>, <a href="https://code.claude.com/docs/en/desktop">desktop app</a>.</p>
+<p>The GitHub phone app is fine to read and review PRs. A merge you make there skips walls and the <code>pr-check</code> merge wall.</p>
+<h4>PRs, emails and Teams messages</h4>
+<ul>
+<li><strong>PRs</strong> work through Remote Control. The worker runs <code>gh</code> on your PC, so walls still checks each command.</li>
+<li>Your rule: email and messages go out only after two explicit yeses. When a project declares nothing, your global rules count anything that emails or messages people as public (CLAUDE.md, Releases).</li>
+</ul>
+</div>
+
+<div class="row">
+<h3>Goal 2: start work when the usage window resets</h3>
+<h4>Layer 1, built in: auto-continue</h4>
+<p>Claude Code v2.1.234 and later waits in an open session and continues after the reset. It is on by default. <a href="https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset">Doc</a>.</p>
+<ul>
+<li>Not automatic in Remote Control sessions or teammate sessions.</li>
+<li>Not offered for background sessions or <code>-p</code> runs. Not automatic when the reset is more than 24 hours away.</li>
+<li>It stops after three continuations; then use <code>/rate-limit-options</code>. Permission prompts still stop the task. If the limit reset while the PC slept for more than 30 minutes, it waits for Enter. If you exit, the wait ends.</li>
+<li>The doc does not say whether desktop app chats auto-continue. That is why <code>resume-paused.md</code> exists.</li>
+</ul>
+<h4>Layer 2, the harness: resume-paused</h4>
+<p>Every 30 minutes the job runs four steps:</p>
+<ul>
+<li>Run <code>cos.mjs paused --json --due</code> to list chats whose limit has reset.</li>
+<li>Match each to its desktop chat: by <code>localId</code>, else by title and folder. Skip a chat that matches 0 or 2+ rows.</li>
+<li>Send one fixed message: "Your usage limit has reset. Continue the task you were working on…"</li>
+<li>Run <code>cos.mjs paused --mark</code> so the chat is not woken twice. Archive the job's own old runs, about 48 a day.</li>
+</ul>
+<p>The app must stay open and the PC awake. Hourly is enough for most people (<a href="https://code.claude.com/docs/en/desktop-scheduled-tasks">doc</a>).</p>
+</div>
+
+<div class="row">
+<h3>What 24/7 needs</h3>
+<dl class="kv">
+<dt>Power</dt><dd>Keep it plugged in, and set it not to sleep on AC power.</dd>
+<dt>Lid</dt><dd>"Closing the laptop lid still puts it to sleep", even with the app's keep-awake setting (<a href="https://code.claude.com/docs/en/desktop-scheduled-tasks">doc</a>). Set "When I close the lid" on AC to "Do nothing", or keep the lid open.</dd>
+<dt>Keep-awake</dt><dd>In the desktop app, turn on Keep computer awake (Settings &gt; Desktop app, or Settings &gt; This computer &gt; System). PowerToys Awake works only while you are signed in (<a href="https://learn.microsoft.com/en-us/windows/powertoys/awake">Microsoft</a>).</dd>
+<dt>App open</dt><dd>Local tasks run only while the desktop app runs and the PC is awake. A missed run gets one catch-up run when the app starts or the PC wakes. If you quit the app, Remote Control goes offline.</dd>
+<dt>Restarts</dt><dd>Updates can restart the PC outside active hours, and deadlines override active hours (<a href="https://learn.microsoft.com/en-us/windows/deployment/update/waas-restart">Microsoft</a>). After a restart nothing runs until you sign in and the app starts, so add the app to startup apps.</dd>
+<dt>Network</dt><dd>Use a stable connection. <code>claude remote-control</code> server mode exits after about 10 minutes offline. A desktop or interactive session reconnects by itself.</dd>
+<dt>Docker</dt><dd>Docker Desktop must run for the work gate's backend tests.</dd>
+</dl>
+</div>
+
+<div class="row">
+<h3>Risks, and guard rails that must stay</h3>
+<table class="stack">
+<thead><tr><th>Risk</th><th>Guard rail</th></tr></thead>
+<tbody>
+<tr><td>A tap on your phone is an approval.</td><td>Keep walls and the deny rules on. Never use Bypass mode.</td></tr>
+<tr><td>A send goes out without you.</td><td>Never pick "Always allow" on a send tool. Keep send tools out of scheduled tasks. Keep the two-yes rule.</td></tr>
+<tr><td>Someone else steers your sessions.</td><td>Turn on Require trusted devices in your settings (<a href="https://code.claude.com/docs/en/remote-control">doc</a>, Trusted Devices).</td></tr>
+<tr><td>Transcripts leave the PC.</td><td>While Remote Control is on, the transcript is stored on Anthropic servers (same doc). Keep secrets out of chats.</td></tr>
+<tr><td>Usage runs out overnight.</td><td>Start one job at a time and check usage.</td></tr>
+<tr><td>A merge you did not see.</td><td>The steward never merges. A merge from the GitHub app skips walls.</td></tr>
+<tr><td>An open, unlocked laptop.</td><td>Lock the screen with Win+L. Tasks and Remote Control keep running.</td></tr>
+</tbody>
+</table>
+<h4>Keep these on</h4><ul><li>walls.mjs and the deny rules.</li><li>The <code>pr-check</code> merge wall.</li><li>Your yes for anything public.</li><li>Two yeses for email and messages.</li><li>No PR reviewer without your yes.</li></ul>
+</div>
+
+<div class="next"><a href="#pstack">Back: pstack</a><a href="#start">Top: start here</a></div>
+</div>
+</div>
+</section>
+
+</body>
+</html>
