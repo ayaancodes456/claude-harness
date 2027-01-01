@@ -29,17 +29,11 @@ code{font:.86em/1.4 ui-monospace,Consolas,"Cascadia Mono",monospace;color:#e6f5f
 pre{background:var(--deep);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto;font:14px/1.5 ui-monospace,Consolas,"Cascadia Mono",monospace;margin:8px 0 12px;color:#e6f5ff}
 pre code{overflow-wrap:normal;white-space:pre;font-size:inherit}
 .src{font-size:14px;color:var(--mut);margin:-4px 0 12px}
-.st{display:inline-block;font-size:14px;line-height:1;padding:6px 10px;border-radius:99px;border:1px solid;white-space:nowrap;vertical-align:middle;font-weight:400}
 .live{color:var(--sky);border-color:var(--sky)}
 .pr{color:var(--pink);border-color:var(--pink)}
 .off{color:#fff;border:1px dashed #fff}
 .hero{padding-top:clamp(28px,5vw,72px)}
 .lede{font-size:clamp(18px,2vw,21px);color:var(--mut);max-width:40ch}
-.read{font-size:14px;color:var(--mut);margin-top:18px}
-.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:18px;border-top:1px solid var(--line);padding-top:18px;margin-top:24px}
-.fig b{display:block;font-weight:300;font-size:clamp(36px,5vw,48px);line-height:1;color:var(--sky);margin-bottom:6px}
-.fig b.pk{color:var(--pink)}
-.fig span{font-size:15px;color:var(--mut);display:block}
 .dia svg{width:100%;max-width:470px;height:auto;display:block;margin:24px auto 0}
 @media(min-width:900px){.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:56px;align-items:center}.dia svg{margin-top:0}}
 nav.toc{background:var(--deep);border-block:1px solid var(--line)}
@@ -66,10 +60,6 @@ th{font-weight:600;color:var(--mut);font-size:15px}
 #dV{font-weight:600;margin:6px 0 0}
 #dV.bad{color:var(--pink)}
 button.copy{min-height:44px;padding:0 18px;font:inherit;font-size:15px;background:transparent;color:var(--sky);border:1px solid var(--sky);border-radius:99px;cursor:pointer;margin-top:6px}
-.plan{counter-reset:p;list-style:none;padding:0}
-.plan li{counter-increment:p;border-top:1px solid var(--line);padding:14px 0;max-width:none;display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:0 10px}
-.plan li::before{content:counter(p);font-weight:300;font-size:30px;line-height:1;color:var(--sky)}
-.plan .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .next{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
 .next a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:99px;text-decoration:none;color:var(--ink)}
 footer{background:var(--deep);border-top:1px solid var(--line)}
@@ -170,7 +160,7 @@ footer{background:var(--deep);border-top:1px solid var(--line)}
 <tr><td>Hub skill</td><td><code>skills/cos/</code>, linked at <code>~/.claude/skills/cos</code></td></tr>
 <tr><td>Walls</td><td><code>walls.mjs</code></td></tr>
 <tr><td>Gate</td><td><code>gate/qa-gate.mjs</code>, <code>skills/until-ready/</code></td></tr>
-<tr><td>Work gate</td><td><code>gates/&lt;project-id&gt;.json</code> in the harness</td></tr>
+<tr><td>Work gate</td><td><code>gates/&lt;project-id&gt;.json</code> in the harness or an extras folder</td></tr>
 <tr><td>Wiki</td><td><code>wiki/</code> in the harness folder, git-ignored</td></tr>
 <tr><td>Job prompts</td><td><code>scheduled/*.md</code></td></tr>
 <tr><td>Helper agents</td><td><code>~/.claude/agents/</code>: reader, history-reader, test-runner</td></tr>
@@ -220,7 +210,7 @@ const isHubCwd = (cwd) =&gt; {</code></pre>
 <pre><code>// Stop hook: while a session has the gate on (/until-ready), Claude can't end
 // its turn until the project's checks pass. On failure it sends Claude back to</code></pre>
 <p class="src">gate/qa-gate.mjs</p>
-<p>The gate reads <code>.claude/gate.json</code> in the project. With no such file, it uses <code>gates/&lt;project-id&gt;.json</code> in the harness, so a repo does not have to carry gate files.</p>
+<p>The gate reads <code>.claude/gate.json</code> in the project. With no such file, it uses <code>gates/&lt;project-id&gt;.json</code> in the harness or in an extras folder that <code>projects.json</code> lists, so a repo does not have to carry gate files.</p>
 <h4>What a failure looks like</h4>
 <p class="small mut">These messages come from a test of one gate. Each fault was put in on purpose. Paths, file names, test names and counts are replaced.</p>
 <p><strong>Every failed try starts with this.</strong> Any step.</p>
@@ -265,7 +255,7 @@ FAIL: 1 confirmed high+ finding</code></pre>
 Gate: "backend tests" still fails after 5 tries. Stop and report to the hub (with no hub, to the owner): ...</code></pre>
 <p>After 5 failed tries the gate stops sending Claude back.</p>
 <h4>When the gate runs</h4>
-<ul><li>It is not on a timer. It runs only when a worker with <code>/until-ready</code> on tries to stop.</li><li>It gives at most 5 failed tries (it also stops after the same failure twice in a row). It caches the base result once per base commit.</li><li>A machine-wide queue runs one heavy job at a time.</li><li>A slow step can have <code>"full": true</code>. The Stop hook skips it. <code>node gate/qa-gate.mjs full</code> runs every step once, before a PR goes ready.</li></ul>
+<ul><li>It is not on a timer. The Stop hook runs it only when a worker with <code>/until-ready</code> on tries to stop.</li><li>It gives at most 5 failed tries (it also stops after the same failure twice in a row). It caches the base result once per base commit.</li><li>A machine-wide queue runs one heavy job at a time.</li><li>A slow step can have <code>"full": true</code>. The Stop hook skips it. <code>node gate/qa-gate.mjs full</code> runs every step once, before a PR goes ready.</li></ul>
 </div>
 
 <div class="row" id="p-steward">
@@ -331,7 +321,7 @@ export const RESUME_TASK_MARKER = 'This is the resume-paused-sessions task.';</c
 
 <div class="row" id="p-worktrees">
 <h3>Worktrees and cleanup</h3>
-<p><code>worktrees.mjs</code> lists each linked worktree: dirty files, commits ahead, merged or gone, and age. <code>cos.mjs worktrees</code> shows them. <code>cleanup.mjs</code> reports disk use, stale worktrees, idle sessions and old files. <code>--apply</code> archives old files. It removes no worktree. It prints the one remove command for your yes.</p>
+<p><code>worktrees.mjs</code> lists each linked worktree: dirty files, commits ahead, merged or gone, and age. <code>cos.mjs worktrees</code> shows them. <code>cleanup.mjs</code> reports disk use, stale worktrees, old files and leftover processes. The <code>cleanup.md</code> job also lists idle sessions. <code>--apply</code> archives old files. It removes no worktree. It prints the one remove command for your yes.</p>
 <pre><code> * The state of one inspected worktree. 'work': a removal would lose something. 'stale': nothing would be lost, it is
  * merged and older than a day (a fresh one may belong to a session just starting), so the owner may say yes to its
  * removal.</code></pre>
@@ -356,7 +346,7 @@ export const RESUME_TASK_MARKER = 'This is the resume-paused-sessions task.';</c
 <div class="wrap sec">
 <div class="lead">
 <h2>The work gate</h2>
-<p>Six checks. The gate lives in the harness, never in the work repo: <code>gates/&lt;project-id&gt;.json</code>.</p>
+<p>Six checks. The gate lives outside the work repo: <code>gates/&lt;project-id&gt;.json</code>.</p>
 </div>
 <div>
 <div class="row">
